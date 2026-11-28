@@ -49,7 +49,11 @@
     historySelectedDate: '',
     expandedHistoryDates: {},
     scanImagePreviewUrl: '',
-    aiReviewDraft: null
+    aiReviewDraft: null,
+    settingsBaseline: null,
+    settingsDraft: null,
+    pendingSettingsExitAction: null,
+    pendingReplaceBackupJson: ''
   };
 
   let confirmCallback = null;
@@ -158,6 +162,8 @@
       return true;
     }
     const order = [
+      'replaceConfirmModal',
+      'unsavedSettingsModal',
       'geminiKeyModal',
       'aiScanReviewModal',
       'aiPasteMemoModal',
@@ -169,7 +175,6 @@
       'paymentSettleModal',
       'customerFormModal',
       'customerProfileModal',
-      'settingsModal',
       'backupModal',
       'shortcutsModal'
     ];
@@ -213,9 +218,26 @@
   }
 
   // =========================================================================
-  // View Switching (Review / Ledger / History) & Browser History View Stack
+  // View Switching (Review / Ledger / Scan / History / Settings) & Back Stack
   // =========================================================================
-  function switchView(viewName, ledgerTab = state.ledgerTab, { fromPopstate = false } = {}) {
+  function switchView(viewName, ledgerTab = state.ledgerTab, { fromPopstate = false, bypassSettingsGuard = false } = {}) {
+    if (
+      state.currentView === 'settings' &&
+      !bypassSettingsGuard &&
+      viewName !== 'settings' &&
+      isSettingsDirty()
+    ) {
+      if (fromPopstate) {
+        try {
+          window.history.pushState({ view: 'settings' }, '', '#settings');
+        } catch (_e) {}
+      }
+      state.pendingSettingsExitAction = () =>
+        switchView(viewName, ledgerTab, { fromPopstate: false, bypassSettingsGuard: true });
+      openModal('unsavedSettingsModal');
+      return;
+    }
+
     const prevView = state.currentView;
     const prevTab = state.ledgerTab;
     state.currentView = viewName;
@@ -235,10 +257,12 @@
     const viewLedger = $('#viewLedger');
     const viewHistory = $('#viewHistory');
     const viewScan = $('#viewScan');
+    const viewSettings = $('#viewSettings');
     const btnReview = $('#btnNavReview');
     const btnLedger = $('#btnNavLedger');
     const btnScan = $('#btnNavScan');
     const btnHistory = $('#btnOpenHistory');
+    const btnSettings = $('#btnOpenSettings');
 
     const navInactive = 'px-2.5 py-1.5 bg-white/10 hover:bg-white/20 rounded-md text-white text-xs font-semibold transition-colors';
     const navActive = 'px-3 py-1.5 bg-white text-[#8B1527] rounded-md text-xs font-black transition-all shadow-sm';
@@ -247,10 +271,12 @@
     viewLedger.classList.add('hidden');
     viewHistory?.classList.add('hidden');
     viewScan?.classList.add('hidden');
+    viewSettings?.classList.add('hidden');
     btnReview.className = navInactive;
     btnLedger.className = navInactive;
     if (btnScan) btnScan.className = navInactive;
     if (btnHistory) btnHistory.className = navInactive;
+    if (btnSettings) btnSettings.className = navInactive;
 
     if (viewName === 'ledger') {
       viewLedger.classList.remove('hidden');
@@ -265,6 +291,10 @@
       if (btnHistory) btnHistory.className = navActive;
       state.expandedHistoryDates = {};
       renderHistoryView();
+    } else if (viewName === 'settings') {
+      viewSettings?.classList.remove('hidden');
+      if (btnSettings) btnSettings.className = navActive;
+      openSettingsView();
     } else {
       viewReview.classList.remove('hidden');
       btnReview.className = navActive;
@@ -2231,52 +2261,228 @@
   }
 
   // =========================================================================
-  // Settings & Backup Modals
+  // Settings Screen (Collapsible Sections, Draft Snapshot & Save/Discard Guard)
   // =========================================================================
-  function openSettingsModal() {
-    const p = DB.getBusinessProfile();
-    $('#cfgShopNameHindi').value = p.shopNameHindi || '';
-    $('#cfgShopNameEnglish').value = p.shopNameEnglish || '';
-    $('#cfgTagline').value = p.tagline || '';
-    $('#cfgPhone').value = p.phoneNumber || '';
-    $('#cfgGstin').value = Domain.cleanGstin(p.gstin);
-    $('#cfgAddress1').value = p.addressLine1 || '';
-    $('#cfgAddress2').value = p.addressLine2 || '';
-    $('#cfgUpiVpa').value = p.upiVpa || '';
-    $('#cfgSignerName').value = p.authorizedSignatory || '';
-    $('#cfgNextMemoNum').value = p.nextMemoNumber || 1001;
-    $('#cfgEnableTax').checked = Boolean(p.enableTax);
-    $('#cfgTaxRate').value = p.taxPercentage || 0;
-    $('#cfgTerms').value = p.termsAndFooter || '';
-    openModal('settingsModal');
+  function captureSettingsSnapshot(profile = DB.getBusinessProfile(), apiKey = DB.getGeminiApiKey()) {
+    return {
+      shopNameHindi: String(profile.shopNameHindi || ''),
+      shopNameEnglish: String(profile.shopNameEnglish || ''),
+      tagline: String(profile.tagline || ''),
+      phoneNumber: String(profile.phoneNumber || ''),
+      gstin: Domain.cleanGstin(profile.gstin),
+      addressLine1: String(profile.addressLine1 || ''),
+      addressLine2: String(profile.addressLine2 || ''),
+      upiVpa: String(profile.upiVpa || ''),
+      authorizedSignatory: String(profile.authorizedSignatory || ''),
+      nextMemoNumber: parseInt(profile.nextMemoNumber, 10) || 1001,
+      enableTax: Boolean(profile.enableTax),
+      taxPercentage: Number(profile.taxPercentage) || 0,
+      termsAndFooter: String(profile.termsAndFooter || ''),
+      billExportLayout: profile.billExportLayout === 'modern_receipt' ? 'modern_receipt' : 'classic_nursery',
+      scanEngine: profile.scanEngine === 'other_ai' ? 'other_ai' : 'gemini',
+      translationMode: profile.translationMode || 'english_with_hindi',
+      rateNameStyle: profile.rateNameStyle || 'roman_with_hindi',
+      geminiModel: String(profile.geminiModel || 'gemini-3.5-flash'),
+      geminiApiKey: String(apiKey || '')
+    };
   }
 
-  async function saveSettingsFromModal() {
-    const p = DB.getBusinessProfile();
-    const gstin = Domain.cleanGstin($('#cfgGstin').value);
-    if (gstin && !Domain.isValidGstin(gstin)) {
-      showToast('GSTIN must be blank or 15 alphanumeric characters', 'error');
-      return;
+  function applySettingsDraftToDom(d) {
+    if (!d) return;
+    $('#cfgShopNameHindi').value = d.shopNameHindi;
+    $('#cfgShopNameEnglish').value = d.shopNameEnglish;
+    $('#cfgPhone').value = d.phoneNumber;
+    $('#cfgGstin').value = d.gstin;
+    $('#cfgNextMemoNum').value = d.nextMemoNumber;
+    $('#cfgTerms').value = d.termsAndFooter;
+    $('#cfgAddress1').value = d.addressLine1;
+    $('#cfgAddress2').value = d.addressLine2;
+    $('#cfgTagline').value = d.tagline;
+    $('#cfgSignerName').value = d.authorizedSignatory;
+    $('#cfgEnableTax').checked = Boolean(d.enableTax);
+    $('#cfgTaxRate').value = d.taxPercentage > 0 ? formatEditable(d.taxPercentage) : '';
+    $('#cfgUpiVpa').value = d.upiVpa;
+    $('#cfgGeminiApiKey').value = d.geminiApiKey;
+    $('#cfgGeminiModel').value = d.geminiModel;
+
+    renderSettingsChipsAndValidation();
+  }
+
+  function readSettingsDomIntoDraft() {
+    if (!state.settingsDraft) return;
+    state.settingsDraft = {
+      ...state.settingsDraft,
+      shopNameHindi: String($('#cfgShopNameHindi')?.value || '').trim(),
+      shopNameEnglish: String($('#cfgShopNameEnglish')?.value || '').trim(),
+      phoneNumber: String($('#cfgPhone')?.value || '').trim(),
+      gstin: Domain.cleanGstin($('#cfgGstin')?.value || ''),
+      nextMemoNumber: parseInt($('#cfgNextMemoNum')?.value, 10) || 1001,
+      termsAndFooter: String($('#cfgTerms')?.value || '').trim(),
+      addressLine1: String($('#cfgAddress1')?.value || '').trim(),
+      addressLine2: String($('#cfgAddress2')?.value || '').trim(),
+      tagline: String($('#cfgTagline')?.value || '').trim(),
+      authorizedSignatory: String($('#cfgSignerName')?.value || '').trim(),
+      enableTax: Boolean($('#cfgEnableTax')?.checked),
+      taxPercentage: parseFloat($('#cfgTaxRate')?.value) || 0,
+      upiVpa: String($('#cfgUpiVpa')?.value || '').trim(),
+      geminiApiKey: String($('#cfgGeminiApiKey')?.value || '').trim(),
+      geminiModel: String($('#cfgGeminiModel')?.value || '').trim() || 'gemini-3.5-flash'
+    };
+    renderSettingsChipsAndValidation();
+    updateSettingsSaveBar();
+  }
+
+  function renderSettingsChipsAndValidation() {
+    const d = state.settingsDraft;
+    if (!d) return;
+
+    const gstinErr = $('#cfgGstinError');
+    if (gstinErr) {
+      if (d.gstin && !Domain.isValidGstin(d.gstin)) gstinErr.classList.remove('hidden');
+      else gstinErr.classList.add('hidden');
     }
 
+    document.querySelectorAll('.cfg-layout-chip').forEach(btn => {
+      const active = btn.dataset.layout === d.billExportLayout;
+      btn.className = active
+        ? 'cfg-layout-chip py-2 px-2.5 rounded-xl font-bold border border-[#8B1527] bg-[#8B1527] text-white text-center'
+        : 'cfg-layout-chip py-2 px-2.5 rounded-xl font-semibold border border-gray-300 bg-white text-gray-700 text-center';
+    });
+    document.querySelectorAll('.cfg-engine-chip').forEach(btn => {
+      const active = btn.dataset.engine === d.scanEngine;
+      btn.className = active
+        ? 'cfg-engine-chip px-3.5 py-1.5 bg-[#8B1527] text-white'
+        : 'cfg-engine-chip px-3.5 py-1.5 bg-white text-gray-700';
+    });
+    document.querySelectorAll('.cfg-trans-chip').forEach(btn => {
+      const active = btn.dataset.mode === d.translationMode;
+      btn.className = active
+        ? 'cfg-trans-chip px-3 py-1.5 rounded-full font-bold border border-[#8B1527] bg-[#8B1527] text-white'
+        : 'cfg-trans-chip px-3 py-1.5 rounded-full font-semibold border border-gray-300 bg-white text-gray-700';
+    });
+    document.querySelectorAll('.cfg-style-chip').forEach(btn => {
+      const active = btn.dataset.style === d.rateNameStyle;
+      btn.className = active
+        ? 'cfg-style-chip px-3 py-1.5 rounded-full font-bold border border-[#8B1527] bg-[#8B1527] text-white'
+        : 'cfg-style-chip px-3 py-1.5 rounded-full font-semibold border border-gray-300 bg-white text-gray-700';
+    });
+  }
+
+  function isSettingsDirty() {
+    if (!state.settingsBaseline || !state.settingsDraft) return false;
+    return JSON.stringify(state.settingsBaseline) !== JSON.stringify(state.settingsDraft);
+  }
+
+  function updateSettingsSaveBar() {
+    const bar = $('#settingsSaveBar');
+    if (!bar) return;
+    if (isSettingsDirty()) bar.classList.remove('hidden');
+    else bar.classList.add('hidden');
+  }
+
+  function setSettingsSectionOpen(secKey, open) {
+    const idMap = {
+      shop: 'secShopBody',
+      upi: 'secUpiBody',
+      ai: 'secAiBody',
+      server: 'secServerBody',
+      backup: 'secBackupBody'
+    };
+    const body = document.getElementById(idMap[secKey]);
+    const toggle = document.querySelector(`.settings-sec-toggle[data-sec="${secKey}"]`);
+    const chev = toggle?.querySelector('.settings-sec-chevron');
+    if (!body) return;
+    if (open) {
+      body.classList.remove('hidden');
+      if (chev) chev.textContent = '▾';
+    } else {
+      body.classList.add('hidden');
+      if (chev) chev.textContent = '▸';
+    }
+  }
+
+  async function refreshSettingsServerInfo() {
+    const countsEl = $('#cfgServerCounts');
+    const urlsEl = $('#cfgServerUrlsList');
+    const badgeEl = $('#cfgServerStatusBadge');
+    const conn = DB.getConnectionStatus();
+    if (badgeEl) {
+      badgeEl.textContent = conn.isBackendOnline ? 'Server connected' : 'Offline - browser only';
+      badgeEl.className = conn.isBackendOnline
+        ? 'px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#E6F4EA] text-[#1B6B3A]'
+        : 'px-2.5 py-1 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800';
+    }
+    try {
+      const res = await fetch('/api/server-info', { cache: 'no-cache' });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const info = await res.json();
+      if (countsEl) {
+        countsEl.textContent = `Bills: ${info.billsCount} • Customers: ${info.customersCount} • Plant Rates: ${info.ratesCount}`;
+      }
+      if (urlsEl) {
+        const urls = [...(info.lanUrls || []), info.hostUrl].filter(Boolean);
+        urlsEl.innerHTML = urls.map(u => `
+          <div class="flex items-center justify-between gap-2 bg-gray-50 border border-gray-200 rounded-lg px-2.5 py-1.5">
+            <span class="truncate text-gray-800">${escapeHtml(u)}</span>
+            <button type="button" data-url="${escapeHtml(u)}" class="btn-copy-server-url px-2 py-0.5 bg-[#FDF2F4] text-[#8B1527] rounded font-bold shrink-0">Copy</button>
+          </div>
+        `).join('') || '<div class="text-gray-500">Local server only</div>';
+        urlsEl.querySelectorAll('.btn-copy-server-url').forEach(btn => {
+          btn.addEventListener('click', async () => {
+            try {
+              await navigator.clipboard.writeText(btn.dataset.url);
+              showToast('Copied server URL', 'success');
+            } catch (_e) {}
+          });
+        });
+      }
+    } catch (_e) {
+      if (countsEl) {
+        countsEl.textContent = `Bills: ${DB.getAllMemos().length} • Customers: ${DB.getAllCustomers().length} • Plant Rates: ${DB.getAllRates().length}`;
+      }
+    }
+  }
+
+  function openSettingsView() {
+    // Only "Shop & bill" open at first
+    ['shop', 'upi', 'ai', 'server', 'backup'].forEach(k => setSettingsSectionOpen(k, k === 'shop'));
+    state.settingsBaseline = captureSettingsSnapshot();
+    state.settingsDraft = { ...state.settingsBaseline };
+    applySettingsDraftToDom(state.settingsDraft);
+    updateSettingsSaveBar();
+    refreshSettingsServerInfo();
+  }
+
+  function discardSettingsDraft() {
+    if (!state.settingsBaseline) return;
+    state.settingsDraft = { ...state.settingsBaseline };
+    applySettingsDraftToDom(state.settingsDraft);
+    updateSettingsSaveBar();
+    showToast('Discarded unsaved settings', 'info');
+  }
+
+  async function saveSettingsFromView() {
+    readSettingsDomIntoDraft();
+    const d = state.settingsDraft;
+    if (!d) return false;
+    if (d.gstin && !Domain.isValidGstin(d.gstin)) {
+      setSettingsSectionOpen('shop', true);
+      showToast('GSTIN must be blank or 15 alphanumeric characters', 'error');
+      return false;
+    }
+
+    const p = DB.getBusinessProfile();
+    const { geminiApiKey, ...serverFields } = d;
     const updated = await DB.saveBusinessProfile({
       ...p,
-      shopNameHindi: $('#cfgShopNameHindi').value.trim(),
-      shopNameEnglish: $('#cfgShopNameEnglish').value.trim(),
-      tagline: $('#cfgTagline').value.trim(),
-      phoneNumber: $('#cfgPhone').value.trim(),
-      gstin,
-      addressLine1: $('#cfgAddress1').value.trim(),
-      addressLine2: $('#cfgAddress2').value.trim(),
-      upiVpa: $('#cfgUpiVpa').value.trim(),
-      authorizedSignatory: $('#cfgSignerName').value.trim(),
-      nextMemoNumber: parseInt($('#cfgNextMemoNum').value, 10) || p.nextMemoNumber || 1001,
-      enableTax: Boolean($('#cfgEnableTax').checked),
-      taxPercentage: parseFloat($('#cfgTaxRate').value) || 0,
-      termsAndFooter: $('#cfgTerms').value.trim()
+      ...serverFields
     });
+    DB.setGeminiApiKey(geminiApiKey);
 
-    closeModal('settingsModal');
+    state.settingsBaseline = captureSettingsSnapshot(updated, geminiApiKey);
+    state.settingsDraft = { ...state.settingsBaseline };
+    updateSettingsSaveBar();
+    syncSlipThemeFromProfile();
     updateNavbarShopInfo();
     if (!state.currentMemoId) {
       state.memoNumber = String(updated.nextMemoNumber || state.memoNumber);
@@ -2284,6 +2490,16 @@
     }
     recalculateTotalsAndRender();
     showToast('Settings saved', 'success');
+    return true;
+  }
+
+  function attemptLeaveSettings(onProceed) {
+    if (state.currentView === 'settings' && isSettingsDirty()) {
+      state.pendingSettingsExitAction = onProceed;
+      openModal('unsavedSettingsModal');
+      return;
+    }
+    onProceed();
   }
 
   // =========================================================================
@@ -2774,7 +2990,8 @@
     $('#btnPrintMemo')?.addEventListener('click', () => handleSaveMemo(true));
 
     $('#btnOpenHistory')?.addEventListener('click', openHistoryView);
-    $('#btnOpenSettings')?.addEventListener('click', openSettingsModal);
+    $('#btnOpenSettings')?.addEventListener('click', () => switchView('settings'));
+    $('#btnSettingsBack')?.addEventListener('click', () => attemptLeaveSettings(() => switchView('review')));
     $('#btnOpenBackup')?.addEventListener('click', () => openModal('backupModal'));
     $('#btnOpenShortcuts')?.addEventListener('click', () => openModal('shortcutsModal'));
 
@@ -3068,6 +3285,8 @@
         switchView('history', state.ledgerTab, { fromPopstate: true });
       } else if (st.view === 'scan') {
         switchView('scan', state.ledgerTab, { fromPopstate: true });
+      } else if (st.view === 'settings') {
+        switchView('settings', state.ledgerTab, { fromPopstate: true });
       } else if (state.currentView !== 'review') {
         switchView('review', state.ledgerTab, { fromPopstate: true });
       }
@@ -3315,8 +3534,168 @@
       $('#btnDownloadBackup')?.click();
     });
 
-    // Settings modal & Recalculate All Customers
-    $('#btnSaveSettings')?.addEventListener('click', saveSettingsFromModal);
+    // Settings Screen (Collapsible Sections + Draft Save/Discard + Replace Guard)
+    document.querySelectorAll('.settings-sec-toggle').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const key = btn.dataset.sec;
+        const idMap = { shop: 'secShopBody', upi: 'secUpiBody', ai: 'secAiBody', server: 'secServerBody', backup: 'secBackupBody' };
+        const body = document.getElementById(idMap[key]);
+        if (body) setSettingsSectionOpen(key, body.classList.contains('hidden'));
+      });
+    });
+
+    document.querySelectorAll('.cfg-draft-input, .cfg-draft-check').forEach(el => {
+      el.addEventListener('input', readSettingsDomIntoDraft);
+      el.addEventListener('change', readSettingsDomIntoDraft);
+    });
+    document.querySelectorAll('.cfg-layout-chip').forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (!state.settingsDraft) return;
+        state.settingsDraft.billExportLayout = btn.dataset.layout;
+        renderSettingsChipsAndValidation();
+        updateSettingsSaveBar();
+      });
+    });
+    document.querySelectorAll('.cfg-engine-chip').forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (!state.settingsDraft) return;
+        state.settingsDraft.scanEngine = btn.dataset.engine;
+        renderSettingsChipsAndValidation();
+        updateSettingsSaveBar();
+      });
+    });
+    document.querySelectorAll('.cfg-trans-chip').forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (!state.settingsDraft) return;
+        state.settingsDraft.translationMode = btn.dataset.mode;
+        renderSettingsChipsAndValidation();
+        updateSettingsSaveBar();
+      });
+    });
+    document.querySelectorAll('.cfg-style-chip').forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (!state.settingsDraft) return;
+        state.settingsDraft.rateNameStyle = btn.dataset.style;
+        renderSettingsChipsAndValidation();
+        updateSettingsSaveBar();
+      });
+    });
+
+    $('#btnSettingsOpenQr')?.addEventListener('click', () => {
+      const vpa = String($('#cfgUpiVpa')?.value || '').trim();
+      if (!Domain.isValidUpiVpa(vpa)) {
+        showToast('Enter a valid UPI ID (e.g. name@bank) first', 'error');
+        return;
+      }
+      openUpiQrModal(0, 'Nursery Payment');
+    });
+
+    $('#btnSettingsDetectModels')?.addEventListener('click', async () => {
+      const key = String($('#cfgGeminiApiKey')?.value || DB.getGeminiApiKey() || '').trim();
+      const box = $('#cfgDetectedModelsList');
+      if (!key) {
+        showToast('Enter your Gemini API key above first', 'error');
+        return;
+      }
+      try {
+        showToast('Detecting Flash models from Gemini...', 'info');
+        const models = await window.CashmemoGeminiService.listFlashModels(key);
+        if (box) {
+          box.innerHTML = '';
+          models.forEach(m => {
+            const chip = document.createElement('button');
+            chip.type = 'button';
+            chip.textContent = m;
+            chip.className = 'px-2.5 py-1 rounded-full bg-[#FDF2F4] text-[#8B1527] border border-[#8B1527]/30 font-mono text-[11px] font-bold hover:bg-[#8B1527] hover:text-white';
+            chip.addEventListener('click', () => {
+              $('#cfgGeminiModel').value = m;
+              readSettingsDomIntoDraft();
+            });
+            box.appendChild(chip);
+          });
+        }
+        showToast(`Detected ${models.length} Flash model(s)`, 'success');
+      } catch (err) {
+        showToast(err.message || 'Model detection failed', 'error');
+      }
+    });
+
+    $('#btnSettingsSave')?.addEventListener('click', saveSettingsFromView);
+    $('#btnSettingsDiscard')?.addEventListener('click', discardSettingsDraft);
+
+    $('#btnUnsavedKeepEditing')?.addEventListener('click', () => {
+      state.pendingSettingsExitAction = null;
+      closeModal('unsavedSettingsModal');
+    });
+    $('#btnUnsavedDiscard')?.addEventListener('click', () => {
+      closeModal('unsavedSettingsModal');
+      discardSettingsDraft();
+      const act = state.pendingSettingsExitAction;
+      state.pendingSettingsExitAction = null;
+      if (typeof act === 'function') act();
+    });
+    $('#btnUnsavedSave')?.addEventListener('click', async () => {
+      const ok = await saveSettingsFromView();
+      if (!ok) return;
+      closeModal('unsavedSettingsModal');
+      const act = state.pendingSettingsExitAction;
+      state.pendingSettingsExitAction = null;
+      if (typeof act === 'function') act();
+    });
+
+    $('#btnSettingsExportJson')?.addEventListener('click', () => $('#btnDownloadBackup')?.click());
+    $('#settingsBackupMergeInput')?.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file) return;
+      try {
+        const res = await DB.importFullBackup(await file.text(), 'merge');
+        if (res && res.success) {
+          refreshSettingsServerInfo();
+          updateNavbarShopInfo();
+          updateLedgerTabCounts();
+          showToast('Backup merged successfully', 'success');
+        } else {
+          showToast(res?.error || 'Restore failed', 'error');
+        }
+      } catch (err) {
+        showToast(`Invalid backup file: ${err.message}`, 'error');
+      }
+    });
+
+    $('#settingsBackupReplaceInput')?.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file) return;
+      try {
+        state.pendingReplaceBackupJson = await file.text();
+        $('#replaceConfirmInput').value = '';
+        $('#btnConfirmReplaceOk').disabled = true;
+        openModal('replaceConfirmModal');
+      } catch (err) {
+        showToast(`Failed reading file: ${err.message}`, 'error');
+      }
+    });
+    $('#replaceConfirmInput')?.addEventListener('input', (e) => {
+      $('#btnConfirmReplaceOk').disabled = String(e.target.value || '').trim() !== 'REPLACE';
+    });
+    $('#btnConfirmReplaceOk')?.addEventListener('click', async () => {
+      if (String($('#replaceConfirmInput').value || '').trim() !== 'REPLACE') return;
+      const jsonText = state.pendingReplaceBackupJson;
+      state.pendingReplaceBackupJson = '';
+      closeModal('replaceConfirmModal');
+      const res = await DB.importFullBackup(jsonText, 'replace');
+      if (res && res.success) {
+        openSettingsView();
+        updateNavbarShopInfo();
+        updateLedgerTabCounts();
+        resetBlankMemo();
+        showToast('Backup replaced (snapshot saved first)', 'success');
+      } else {
+        showToast(res?.error || 'Replace failed', 'error');
+      }
+    });
+
     $('#btnRecalculateAllCustomers')?.addEventListener('click', () => {
       showConfirmDialog({
         title: 'Recalculate All Customers?',
@@ -3328,6 +3707,7 @@
           updateLedgerTabCounts();
           renderCustomerList();
           refreshCustomerLedgerIndicator();
+          refreshSettingsServerInfo();
           showToast(`Recalculated ${updated.length} customers from bills`, 'success');
         }
       });
@@ -3392,7 +3772,10 @@
         onEscape: () => {
           hideAllRateSuggestions();
           hideCustomerSuggestions();
-          closeTopModal();
+          if (closeTopModal()) return;
+          if (state.currentView === 'settings') {
+            attemptLeaveSettings(() => switchView('review'));
+          }
         },
         onSaveAndPrint: () => handleSaveMemo(true),
         onSaveOnly: () => handleSaveMemo(false),

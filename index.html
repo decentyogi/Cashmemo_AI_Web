@@ -575,6 +575,248 @@
     </div>
   </section>
 
+  <!-- ================= VIEW 5: SETTINGS (COLLAPSIBLE SECTIONS + DRAFT BAR) ================= -->
+  <section id="viewSettings" class="no-print flex-1 max-w-4xl w-full mx-auto p-4 sm:p-6 space-y-3 pb-24 hidden">
+    <div class="bg-white rounded-xl shadow-sm border border-[#E2D9D0] p-4 flex items-center justify-between">
+      <div>
+        <h2 class="text-base font-black text-[#1F1A1C]">Settings</h2>
+        <div class="text-xs text-[#6B5F63]">Changes stay as a draft until you tap Save</div>
+      </div>
+      <button type="button" id="btnSettingsBack" class="px-3.5 py-1.5 rounded-full border border-gray-300 text-xs font-bold text-gray-700 hover:bg-gray-50">
+        ← Back
+      </button>
+    </div>
+
+    <!-- 1. Shop & bill (OPEN at first) -->
+    <div class="bg-white rounded-xl shadow-sm border border-[#E2D9D0] overflow-hidden">
+      <button type="button" data-sec="shop" class="settings-sec-toggle w-full px-4 py-3 bg-[#FFFDF9] flex items-center justify-between text-left border-b border-gray-100">
+        <div>
+          <div class="text-sm font-black text-[#8B1527]">Shop &amp; bill</div>
+          <div class="text-[11px] text-[#6B5F63]">Business identity, GSTIN, memo numbering, layout &amp; tax</div>
+        </div>
+        <span class="settings-sec-chevron text-xs font-black text-[#8B1527]">▾</span>
+      </button>
+      <div id="secShopBody" class="settings-sec-body p-4 space-y-3 text-xs">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block font-bold text-gray-700 mb-1">Shop Name (Hindi / Main)</label>
+            <input type="text" id="cfgShopNameHindi" class="cfg-draft-input w-full border border-gray-300 rounded-xl px-3 py-2 font-bold" />
+          </div>
+          <div>
+            <label class="block font-bold text-gray-700 mb-1">Shop Name (English)</label>
+            <input type="text" id="cfgShopNameEnglish" class="cfg-draft-input w-full border border-gray-300 rounded-xl px-3 py-2 font-semibold" />
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block font-bold text-gray-700 mb-1">Mobile / Phone</label>
+            <input type="text" id="cfgPhone" class="cfg-draft-input w-full border border-gray-300 rounded-xl px-3 py-2 font-mono" />
+          </div>
+          <div>
+            <label class="block font-bold text-gray-700 mb-1">GSTIN (optional, 15 characters)</label>
+            <input type="text" id="cfgGstin" maxlength="15" class="cfg-draft-input w-full border border-gray-300 rounded-xl px-3 py-2 font-mono uppercase" placeholder="Leave blank if none" />
+            <div id="cfgGstinError" class="hidden text-[11px] font-semibold text-[#C62828] mt-1">GSTIN must be blank or 15 alphanumeric characters</div>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block font-bold text-gray-700 mb-1">Next Memo #</label>
+            <input type="number" id="cfgNextMemoNum" class="cfg-draft-input w-full border border-gray-300 rounded-xl px-3 py-2 font-mono font-bold" />
+          </div>
+          <div>
+            <label class="block font-bold text-gray-700 mb-1">Default Bill Layout</label>
+            <div class="grid grid-cols-2 gap-2">
+              <button type="button" data-layout="classic_nursery" class="cfg-layout-chip py-2 px-2.5 rounded-xl font-bold border border-[#8B1527] bg-[#8B1527] text-white text-center">Classic Nursery Bill</button>
+              <button type="button" data-layout="modern_receipt" class="cfg-layout-chip py-2 px-2.5 rounded-xl font-semibold border border-gray-300 bg-white text-gray-700 text-center">Modern Receipt</button>
+            </div>
+          </div>
+        </div>
+
+        <div>
+          <label class="block font-bold text-gray-700 mb-1">Bill Footer Message</label>
+          <input type="text" id="cfgTerms" class="cfg-draft-input w-full border border-gray-300 rounded-xl px-3 py-2" />
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-gray-100">
+          <div>
+            <label class="block font-bold text-gray-700 mb-1">Address Line 1</label>
+            <input type="text" id="cfgAddress1" class="cfg-draft-input w-full border border-gray-300 rounded-xl px-3 py-2" />
+          </div>
+          <div>
+            <label class="block font-bold text-gray-700 mb-1">Address Line 2</label>
+            <input type="text" id="cfgAddress2" class="cfg-draft-input w-full border border-gray-300 rounded-xl px-3 py-2" />
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block font-bold text-gray-700 mb-1">Tagline / Specialization</label>
+            <input type="text" id="cfgTagline" class="cfg-draft-input w-full border border-gray-300 rounded-xl px-3 py-2" />
+          </div>
+          <div>
+            <label class="block font-bold text-gray-700 mb-1">Signer / Nursery Name</label>
+            <input type="text" id="cfgSignerName" class="cfg-draft-input w-full border border-gray-300 rounded-xl px-3 py-2" />
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3 pt-1">
+          <label class="flex items-center space-x-2 font-bold text-gray-700">
+            <input type="checkbox" id="cfgEnableTax" class="cfg-draft-check rounded text-[#8B1527]" />
+            <span>Enable Default GST Tax</span>
+          </label>
+          <div>
+            <label class="block font-bold text-gray-700 mb-1">Default Tax %</label>
+            <input type="number" id="cfgTaxRate" min="0" step="any" class="cfg-draft-input w-full border border-gray-300 rounded-xl px-3 py-1.5 font-mono" />
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 2. UPI & QR -->
+    <div class="bg-white rounded-xl shadow-sm border border-[#E2D9D0] overflow-hidden">
+      <button type="button" data-sec="upi" class="settings-sec-toggle w-full px-4 py-3 bg-[#FFFDF9] flex items-center justify-between text-left border-b border-gray-100">
+        <div>
+          <div class="text-sm font-black text-[#1F1A1C]">UPI &amp; QR</div>
+          <div class="text-[11px] text-[#6B5F63]">UPI payment ID &amp; QR code manager</div>
+        </div>
+        <span class="settings-sec-chevron text-xs font-black text-gray-500">▸</span>
+      </button>
+      <div id="secUpiBody" class="settings-sec-body p-4 space-y-3 text-xs hidden">
+        <div>
+          <label class="block font-bold text-gray-700 mb-1">UPI ID (VPA)</label>
+          <input type="text" id="cfgUpiVpa" class="cfg-draft-input w-full border border-gray-300 rounded-xl px-3 py-2 font-mono" placeholder="name@bank (blank = no QR printed)" />
+        </div>
+        <button type="button" id="btnSettingsOpenQr" class="px-4 py-2 bg-[#E6F4EA] text-[#1B6B3A] border border-[#1B6B3A]/30 rounded-full font-bold hover:bg-[#d2ebd9]">
+          📱 Open UPI QR Manager
+        </button>
+      </div>
+    </div>
+
+    <!-- 3. AI scanning -->
+    <div class="bg-white rounded-xl shadow-sm border border-[#E2D9D0] overflow-hidden">
+      <button type="button" data-sec="ai" class="settings-sec-toggle w-full px-4 py-3 bg-[#FFFDF9] flex items-center justify-between text-left border-b border-gray-100">
+        <div>
+          <div class="text-sm font-black text-[#1F1A1C]">AI scanning</div>
+          <div class="text-[11px] text-[#6B5F63]">Gemini model, browser-local key, translation &amp; rate style</div>
+        </div>
+        <span class="settings-sec-chevron text-xs font-black text-gray-500">▸</span>
+      </button>
+      <div id="secAiBody" class="settings-sec-body p-4 space-y-3 text-xs hidden">
+        <div>
+          <label class="block font-bold text-gray-700 mb-1">Default Scan Engine</label>
+          <div class="inline-flex rounded-full border border-[#8B1527]/40 overflow-hidden font-bold">
+            <button type="button" data-engine="gemini" class="cfg-engine-chip px-3.5 py-1.5 bg-[#8B1527] text-white">Gemini</button>
+            <button type="button" data-engine="other_ai" class="cfg-engine-chip px-3.5 py-1.5 bg-white text-gray-700">Other AI</button>
+          </div>
+        </div>
+
+        <div>
+          <label class="block font-bold text-gray-700 mb-1">Bill Translation Mode</label>
+          <div class="flex flex-wrap gap-1.5">
+            <button type="button" data-mode="english_with_hindi" class="cfg-trans-chip px-3 py-1.5 rounded-full font-bold border border-[#8B1527] bg-[#8B1527] text-white">English + Hindi</button>
+            <button type="button" data-mode="english_only" class="cfg-trans-chip px-3 py-1.5 rounded-full font-semibold border border-gray-300 bg-white text-gray-700">English only</button>
+            <button type="button" data-mode="hindi_only" class="cfg-trans-chip px-3 py-1.5 rounded-full font-semibold border border-gray-300 bg-white text-gray-700">Hindi only</button>
+          </div>
+        </div>
+
+        <div>
+          <label class="block font-bold text-gray-700 mb-1">Plant Rate Name Style</label>
+          <div class="flex flex-wrap gap-1.5">
+            <button type="button" data-style="roman_with_hindi" class="cfg-style-chip px-3 py-1.5 rounded-full font-bold border border-[#8B1527] bg-[#8B1527] text-white">Roman + Hindi</button>
+            <button type="button" data-style="english_with_hindi" class="cfg-style-chip px-3 py-1.5 rounded-full font-semibold border border-gray-300 bg-white text-gray-700">English + Hindi</button>
+            <button type="button" data-style="as_written" class="cfg-style-chip px-3 py-1.5 rounded-full font-semibold border border-gray-300 bg-white text-gray-700">As written</button>
+          </div>
+        </div>
+
+        <div>
+          <label class="block font-bold text-gray-700 mb-1">Gemini API Key (saved in this browser only)</label>
+          <input type="password" id="cfgGeminiApiKey" class="cfg-draft-input w-full border border-gray-300 rounded-xl px-3 py-2 font-mono" placeholder="AIza..." />
+        </div>
+
+        <div>
+          <label class="block font-bold text-gray-700 mb-1">Gemini Model</label>
+          <div class="flex gap-2">
+            <input type="text" id="cfgGeminiModel" class="cfg-draft-input flex-1 border border-gray-300 rounded-xl px-3 py-2 font-mono" placeholder="gemini-3.5-flash" />
+            <button type="button" id="btnSettingsDetectModels" class="px-4 py-2 bg-[#FDF2F4] text-[#8B1527] border border-[#8B1527]/30 rounded-xl font-bold hover:bg-[#8B1527] hover:text-white">
+              Detect
+            </button>
+          </div>
+          <div id="cfgDetectedModelsList" class="flex flex-wrap gap-1.5 mt-2"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 4. Server & sync -->
+    <div class="bg-white rounded-xl shadow-sm border border-[#E2D9D0] overflow-hidden">
+      <button type="button" data-sec="server" class="settings-sec-toggle w-full px-4 py-3 bg-[#FFFDF9] flex items-center justify-between text-left border-b border-gray-100">
+        <div>
+          <div class="text-sm font-black text-[#1F1A1C]">Server &amp; sync</div>
+          <div class="text-[11px] text-[#6B5F63]">Phone sync address, live record counts &amp; ledger repair</div>
+        </div>
+        <span class="settings-sec-chevron text-xs font-black text-gray-500">▸</span>
+      </button>
+      <div id="secServerBody" class="settings-sec-body p-4 space-y-3 text-xs hidden">
+        <div class="flex flex-wrap items-center justify-between gap-2 bg-[#F8F5F0] border border-[#E2D9D0] rounded-xl p-3">
+          <div>
+            <div class="font-bold text-gray-800">Sync Server Status</div>
+            <div id="cfgServerCounts" class="text-[11px] font-mono text-[#6B5F63] mt-0.5">Loading counts...</div>
+          </div>
+          <span id="cfgServerStatusBadge" class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#E6F4EA] text-[#1B6B3A]">Server connected</span>
+        </div>
+
+        <div>
+          <div class="font-bold text-gray-700 mb-1">Server Addresses for Android App Sync:</div>
+          <div id="cfgServerUrlsList" class="space-y-1.5 font-mono text-[11px]"></div>
+        </div>
+
+        <div class="pt-2 border-t border-gray-100">
+          <button type="button" id="btnRecalculateAllCustomers" class="w-full py-2.5 px-4 border border-[#8B1527] text-[#8B1527] hover:bg-[#FDF2F4] rounded-xl text-xs font-bold">
+            🔄 Recalculate all customers from bills
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 5. Backup & restore -->
+    <div class="bg-white rounded-xl shadow-sm border border-[#E2D9D0] overflow-hidden">
+      <button type="button" data-sec="backup" class="settings-sec-toggle w-full px-4 py-3 bg-[#FFFDF9] flex items-center justify-between text-left border-b border-gray-100">
+        <div>
+          <div class="text-sm font-black text-[#1F1A1C]">Backup &amp; restore</div>
+          <div class="text-[11px] text-[#6B5F63]">Export JSON backup, merge safely, or replace all data</div>
+        </div>
+        <span class="settings-sec-chevron text-xs font-black text-gray-500">▸</span>
+      </button>
+      <div id="secBackupBody" class="settings-sec-body p-4 space-y-3 text-xs hidden">
+        <button type="button" id="btnSettingsExportJson" class="w-full py-2.5 bg-[#8B1527] hover:bg-[#5E0B19] text-white font-bold rounded-xl shadow-sm">
+          ⬇️ Export Backup JSON
+        </button>
+        <div class="p-3 bg-gray-50 border border-gray-200 rounded-xl space-y-2">
+          <div class="font-bold text-gray-800">Restore JSON (Merge by ID — newer wins, nothing deleted)</div>
+          <input type="file" id="settingsBackupMergeInput" accept=".json" class="w-full text-xs cursor-pointer" />
+        </div>
+        <div class="p-3 bg-red-50/70 border border-red-200 rounded-xl space-y-2">
+          <div class="font-bold text-[#C62828]">Replace All Data from JSON (requires typing REPLACE)</div>
+          <input type="file" id="settingsBackupReplaceInput" accept=".json" class="w-full text-xs cursor-pointer" />
+        </div>
+      </div>
+    </div>
+
+    <!-- Sticky Unsaved Draft Bar -->
+    <div id="settingsSaveBar" class="sticky bottom-2 z-20 hidden bg-[#FFFDF9]/95 backdrop-blur border-2 border-[#8B1527]/35 rounded-2xl shadow-xl px-4 py-3 flex items-center justify-between gap-3">
+      <span class="text-xs font-black text-[#8B1527]">Unsaved changes</span>
+      <div class="flex items-center gap-2">
+        <button type="button" id="btnSettingsDiscard" class="px-5 py-2 rounded-full border border-gray-300 bg-white hover:bg-gray-50 text-gray-800 text-xs font-bold flex items-center justify-center text-center">
+          Discard
+        </button>
+        <button type="button" id="btnSettingsSave" class="px-5 py-2 rounded-full bg-[#8B1527] hover:bg-[#5E0B19] text-white text-xs font-bold flex items-center justify-center text-center shadow-sm">
+          Save
+        </button>
+      </div>
+    </div>
+  </section>
+
   <!-- ================= MODALS & DIALOGS ================= -->
 
   <!-- 2. CUSTOMER ADD / EDIT DIALOG (Replaces prompt()) -->
@@ -703,93 +945,40 @@
     </div>
   </div>
 
-  <!-- 6. BUSINESS SETTINGS MODAL (Upgraded in Phase 7) -->
-  <div id="settingsModal" class="modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 hidden">
-    <div class="bg-white rounded-xl shadow-2xl max-w-xl w-full max-h-[90vh] flex flex-col overflow-hidden">
-      <div class="p-4 bg-[#8B1527] text-white flex justify-between items-center">
-        <h2 class="text-base font-black">Business Header & Preferences</h2>
-        <button class="btn-close-modal p-1.5 hover:bg-white/20 rounded-md text-white">✕</button>
+  <!-- 6. UNSAVED SETTINGS CHANGES DIALOG -->
+  <div id="unsavedSettingsModal" class="modal-backdrop fixed inset-0 z-[60] flex items-center justify-center p-4 hidden">
+    <div class="bg-[#FFFDF9] rounded-2xl shadow-2xl max-w-sm w-full overflow-hidden border border-[#E2D9D0]">
+      <div class="p-4 border-b border-gray-200">
+        <h3 class="text-base font-bold text-[#1F1A1C]">Unsaved changes</h3>
       </div>
+      <div class="p-4 text-xs text-gray-700">
+        You have modified settings that are not saved yet. Save before leaving?
+      </div>
+      <div class="p-3 bg-gray-50 border-t border-gray-200 flex flex-wrap justify-end gap-2">
+        <button type="button" id="btnUnsavedKeepEditing" class="px-3.5 py-2 bg-gray-200 text-gray-800 rounded-lg text-xs font-bold text-center">Keep editing</button>
+        <button type="button" id="btnUnsavedDiscard" class="px-3.5 py-2 bg-[#FFF1F2] text-[#C62828] border border-[#C62828]/30 rounded-lg text-xs font-bold text-center">Discard</button>
+        <button type="button" id="btnUnsavedSave" class="px-4 py-2 bg-[#8B1527] text-white rounded-lg text-xs font-bold text-center">Save</button>
+      </div>
+    </div>
+  </div>
 
-      <div class="flex-1 overflow-y-auto p-4 space-y-3 text-xs">
-        <div class="grid grid-cols-2 gap-3">
-          <div>
-            <label class="block font-bold text-gray-700 mb-1">Shop Name (Hindi / Main)</label>
-            <input type="text" id="cfgShopNameHindi" class="w-full border border-gray-300 rounded px-2.5 py-1.5 font-bold" />
-          </div>
-          <div>
-            <label class="block font-bold text-gray-700 mb-1">Shop Name (English)</label>
-            <input type="text" id="cfgShopNameEnglish" class="w-full border border-gray-300 rounded px-2.5 py-1.5" />
-          </div>
-        </div>
-
+  <!-- 6B. FULL BACKUP REPLACE CONFIRM MODAL -->
+  <div id="replaceConfirmModal" class="modal-backdrop fixed inset-0 z-[60] flex items-center justify-center p-4 hidden">
+    <div class="bg-[#FFFDF9] rounded-2xl shadow-2xl max-w-sm w-full overflow-hidden border border-[#C62828]/40">
+      <div class="p-4 bg-[#C62828] text-white flex justify-between items-center">
+        <h3 class="text-base font-black">Replace All Data?</h3>
+        <button class="btn-close-modal p-1 hover:bg-white/20 rounded text-white">✕</button>
+      </div>
+      <div class="p-4 space-y-3 text-xs">
+        <p class="text-gray-700">A snapshot will be saved in <code>data/snapshots/</code> first, and all current bills, customers, rates &amp; settings will be replaced by this backup file.</p>
         <div>
-          <label class="block font-bold text-gray-700 mb-1">Tagline / Specialization Note</label>
-          <textarea id="cfgTagline" rows="2" class="w-full border border-gray-300 rounded px-2.5 py-1.5"></textarea>
-        </div>
-
-        <div class="grid grid-cols-2 gap-3">
-          <div>
-            <label class="block font-bold text-gray-700 mb-1">Mobile / Phone</label>
-            <input type="text" id="cfgPhone" class="w-full border border-gray-300 rounded px-2.5 py-1.5" />
-          </div>
-          <div>
-            <label class="block font-bold text-gray-700 mb-1">GSTIN (optional)</label>
-            <input type="text" id="cfgGstin" class="w-full border border-gray-300 rounded px-2.5 py-1.5 font-mono" placeholder="Leave blank if none" />
-          </div>
-        </div>
-
-        <div>
-          <label class="block font-bold text-gray-700 mb-1">Address Line 1</label>
-          <input type="text" id="cfgAddress1" class="w-full border border-gray-300 rounded px-2.5 py-1.5" />
-        </div>
-
-        <div>
-          <label class="block font-bold text-gray-700 mb-1">Address Line 2</label>
-          <input type="text" id="cfgAddress2" class="w-full border border-gray-300 rounded px-2.5 py-1.5" />
-        </div>
-
-        <div class="grid grid-cols-2 gap-3">
-          <div>
-            <label class="block font-bold text-gray-700 mb-1">UPI ID (For Live Vector QR)</label>
-            <input type="text" id="cfgUpiVpa" class="w-full border border-gray-300 rounded px-2.5 py-1.5 font-mono" placeholder="name@bank" />
-          </div>
-          <div>
-            <label class="block font-bold text-gray-700 mb-1">Signer / Nursery Name</label>
-            <input type="text" id="cfgSignerName" class="w-full border border-gray-300 rounded px-2.5 py-1.5" />
-          </div>
-        </div>
-
-        <div class="grid grid-cols-3 gap-3 border-t border-gray-200 pt-3">
-          <div>
-            <label class="block font-bold text-gray-700 mb-1">Next Memo #</label>
-            <input type="number" id="cfgNextMemoNum" class="w-full border border-gray-300 rounded px-2.5 py-1.5 font-mono font-bold" />
-          </div>
-          <div class="flex items-center space-x-2 pt-4">
-            <input type="checkbox" id="cfgEnableTax" class="rounded text-[#8B1527]" />
-            <label for="cfgEnableTax" class="font-bold text-gray-700">Enable Tax</label>
-          </div>
-          <div>
-            <label class="block font-bold text-gray-700 mb-1">Default Tax %</label>
-            <input type="number" id="cfgTaxRate" class="w-full border border-gray-300 rounded px-2.5 py-1.5" />
-          </div>
-        </div>
-
-        <div>
-          <label class="block font-bold text-gray-700 mb-1">Bill Footer Message</label>
-          <input type="text" id="cfgTerms" class="w-full border border-gray-300 rounded px-2.5 py-1.5" />
-        </div>
-
-        <div class="border-t border-gray-200 pt-3">
-          <button type="button" id="btnRecalculateAllCustomers" class="w-full py-2 px-3 border border-[#8B1527] text-[#8B1527] hover:bg-[#FDF2F4] rounded-lg text-xs font-bold">
-            🔄 Recalculate all customers from bills
-          </button>
+          <label class="block font-bold text-[#C62828] mb-1">Type REPLACE to confirm</label>
+          <input type="text" id="replaceConfirmInput" class="w-full border border-gray-300 rounded-xl px-3 py-2 font-mono font-bold uppercase" placeholder="REPLACE" />
         </div>
       </div>
-
-      <div class="p-4 bg-gray-50 border-t border-gray-200 flex justify-end space-x-2">
+      <div class="p-3 bg-gray-50 border-t border-gray-200 flex justify-end gap-2">
         <button class="btn-close-modal px-4 py-2 bg-gray-200 text-gray-700 rounded-lg text-xs font-semibold">Cancel</button>
-        <button id="btnSaveSettings" class="px-5 py-2 bg-[#8B1527] hover:bg-[#5E0B19] text-white rounded-lg text-xs font-bold">Save Settings</button>
+        <button type="button" id="btnConfirmReplaceOk" class="px-4 py-2 bg-[#C62828] text-white rounded-lg text-xs font-bold disabled:opacity-40" disabled>Replace All</button>
       </div>
     </div>
   </div>
