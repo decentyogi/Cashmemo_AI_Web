@@ -231,6 +231,29 @@
     return '\uFEFF' + [header, ...rows].join('\r\n');
   }
 
+  function exportMemosCsv(memos) {
+    const header = 'MemoNumber,Date,CustomerName,CustomerMobile,CustomerAddress,Tier,ItemsCount,Subtotal,Discount,TaxAmount,PreviousDues,GrandTotal,PaidAmount,BalanceDue,PaymentMethod,StatusNote';
+    const rows = (memos || []).map(m => [
+      csvEscape(m.memoNumber || ''),
+      csvEscape(m.date || ''),
+      csvEscape(m.customerName || ''),
+      csvEscape(m.customerMobile || ''),
+      csvEscape(m.customerAddress || ''),
+      csvEscape(m.isWholesale ? 'Wholesale' : 'Retail'),
+      csvEscape(Array.isArray(m.items) ? m.items.length : 0),
+      csvEscape(Number(m.subtotal) || 0),
+      csvEscape(Number(m.discount) || 0),
+      csvEscape(Number(m.taxAmount) || 0),
+      csvEscape(Number(m.previousDues) || 0),
+      csvEscape(Number(m.grandTotal) || 0),
+      csvEscape(Number(m.paidAmount) || 0),
+      csvEscape(Number(m.balanceDue) || 0),
+      csvEscape(m.paymentMethod || ''),
+      csvEscape(m.paymentStatusNote || '')
+    ].join(','));
+    return '\uFEFF' + [header, ...rows].join('\r\n');
+  }
+
   function parseMemoText(rawText) {
     const cleaned = stripCodeFences(rawText);
     if (!cleaned) return null;
@@ -377,6 +400,7 @@
     stripCodeFences,
     parseRateList,
     exportPlantRatesCsv,
+    exportMemosCsv,
     parseMemoText,
     AiPrompts
   };

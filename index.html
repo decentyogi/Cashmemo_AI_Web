@@ -22,8 +22,8 @@
         <div>
           <div class="flex items-center space-x-2">
             <h1 id="navShopHindi" class="text-lg font-black tracking-wide leading-tight">विशाल नर्सरी</h1>
-            <span id="connectionStatusChip" class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-100 border border-emerald-300/30">
-              ● Server connected
+            <span id="connectionStatusChip" class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-white/15 text-white/90 border border-white/25">
+              ● Connecting...
             </span>
           </div>
           <div id="navShopEnglish" class="text-[11px] text-white/85 font-medium">Vishal Nursery • Cashmemo AI</div>
@@ -458,49 +458,64 @@
     </div>
   </section>
 
-  <!-- ================= MODALS & DIALOGS ================= -->
-
-  <!-- 1. HISTORY DRAWER (Upgraded to full screen in Phase 4) -->
-  <div id="historyDrawer" class="drawer-backdrop fixed inset-0 z-50 flex justify-end hidden">
-    <div class="w-full max-w-md bg-white h-full shadow-2xl flex flex-col drawer-panel">
-      <div class="p-4 bg-[#8B1527] text-white flex justify-between items-center">
+  <!-- ================= VIEW 3: HISTORY DASHBOARD ================= -->
+  <section id="viewHistory" class="no-print flex-1 max-w-5xl w-full mx-auto p-4 sm:p-6 space-y-4 hidden">
+    <div class="bg-white rounded-xl shadow-sm border border-[#E2D9D0] p-4 space-y-4">
+      <!-- Top Header + Export CSV / Backup JSON -->
+      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 pb-3">
         <div>
-          <h2 class="text-base font-black">Past Cash Memos</h2>
-          <div class="text-xs text-white/80">Persistent storage in ./data/bills.json</div>
+          <h2 class="text-base font-black text-[#1F1A1C]">Sales History &amp; Ledger Summary</h2>
+          <div class="text-xs text-[#6B5F63]">Date groups start collapsed — tap any date to view bills</div>
         </div>
-        <button class="btn-close-modal p-1.5 hover:bg-white/20 rounded-md text-white">✕</button>
-      </div>
-
-      <div class="grid grid-cols-3 gap-2 p-3 bg-gray-50 border-b border-gray-200 text-center">
-        <div class="bg-white p-2 rounded border border-gray-200">
-          <div class="text-[10px] text-gray-500 font-bold uppercase">Total Sales</div>
-          <div id="historyKpiTotalSales" class="font-mono text-xs font-bold text-gray-900">₹ 0</div>
-        </div>
-        <div class="bg-white p-2 rounded border border-gray-200">
-          <div class="text-[10px] text-gray-500 font-bold uppercase">Collected</div>
-          <div id="historyKpiCollected" class="font-mono text-xs font-bold text-emerald-700">₹ 0</div>
-        </div>
-        <div class="bg-white p-2 rounded border border-gray-200">
-          <div class="text-[10px] text-gray-500 font-bold uppercase">Carry Forward</div>
-          <div id="historyKpiPendingDues" class="font-mono text-xs font-bold text-red-700">₹ 0</div>
+        <div class="flex flex-wrap items-center gap-2">
+          <button type="button" id="btnExportHistoryCsv" class="px-3.5 py-2 border border-[#8B1527] text-[#8B1527] hover:bg-[#FDF2F4] rounded-full text-xs font-bold">
+            📄 Export CSV
+          </button>
+          <button type="button" id="btnExportHistoryBackupJson" class="px-3.5 py-2 bg-[#8B1527] hover:bg-[#5E0B19] text-white rounded-full text-xs font-bold shadow-sm">
+            ⬇️ Backup JSON
+          </button>
         </div>
       </div>
 
-      <div class="p-3 border-b border-gray-200 space-y-2">
-        <input type="text" id="historySearchInput" class="w-full text-xs border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-1 focus:ring-[#8B1527]" placeholder="Search by Memo #, Name, Mobile, Date..." />
-        <div class="flex justify-between items-center text-xs">
-          <span class="text-gray-500 font-medium">Filter:</span>
-          <select id="historyFilterSelect" class="border border-gray-300 rounded px-2 py-1 text-xs font-medium">
-            <option value="ALL">All</option>
-            <option value="PENDING_DUE">Pending Due</option>
-            <option value="PAID">Paid</option>
-          </select>
+      <!-- KPI Pills -->
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-center">
+        <div class="bg-[#FFFDF9] p-3 rounded-xl border border-[#E2D9D0]">
+          <div class="text-[11px] text-[#6B5F63] font-bold uppercase tracking-wider">Total Sales</div>
+          <div id="historyKpiTotalSales" class="font-mono text-base font-black text-[#1F1A1C] mt-0.5">₹ 0</div>
+        </div>
+        <div class="bg-[#E6F4EA]/50 p-3 rounded-xl border border-[#1B6B3A]/25">
+          <div class="text-[11px] text-[#1B6B3A] font-bold uppercase tracking-wider">Collected</div>
+          <div id="historyKpiCollected" class="font-mono text-base font-black text-[#1B6B3A] mt-0.5">₹ 0</div>
+        </div>
+        <div class="bg-[#FFF1F2]/60 p-3 rounded-xl border border-[#C62828]/25">
+          <div class="text-[11px] text-[#C62828] font-bold uppercase tracking-wider">Carry Forward</div>
+          <div id="historyKpiPendingDues" class="font-mono text-base font-black text-[#C62828] mt-0.5">₹ 0</div>
         </div>
       </div>
 
-      <div id="historyListContainer" class="flex-1 overflow-y-auto p-3 space-y-2.5"></div>
+      <!-- Search, Calendar Date Filter & Filter Chips -->
+      <div class="space-y-2.5">
+        <div class="flex flex-col sm:flex-row gap-2">
+          <input type="text" id="historySearchInput" class="flex-1 text-xs border border-gray-300 rounded-xl px-3.5 py-2 focus:outline-none focus:ring-1 focus:ring-[#8B1527]" placeholder="Search memo #, customer, mobile, address, date, or plant item..." />
+          <div class="flex items-center gap-1.5 shrink-0">
+            <input type="date" id="historyDateInput" class="text-xs border border-gray-300 rounded-xl px-2.5 py-1.5 bg-white font-mono text-gray-700" title="Filter by bill date" />
+            <button type="button" id="btnClearHistoryDate" class="hidden px-2.5 py-1.5 bg-gray-200 hover:bg-gray-300 text-gray-800 rounded-xl text-xs font-bold">Clear</button>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2 text-xs">
+          <button type="button" data-filter="ALL" class="history-filter-chip px-3 py-1 rounded-full font-bold bg-[#8B1527] text-white">All</button>
+          <button type="button" data-filter="PENDING_DUE" class="history-filter-chip px-3 py-1 rounded-full font-semibold bg-gray-100 text-gray-700 hover:bg-gray-200">Pending Due</button>
+          <button type="button" data-filter="PAID" class="history-filter-chip px-3 py-1 rounded-full font-semibold bg-gray-100 text-gray-700 hover:bg-gray-200">Paid</button>
+        </div>
+      </div>
     </div>
-  </div>
+
+    <!-- Date-Grouped Bills Container -->
+    <div id="historyListContainer" class="space-y-2.5"></div>
+  </section>
+
+  <!-- ================= MODALS & DIALOGS ================= -->
 
   <!-- 2. CUSTOMER ADD / EDIT DIALOG (Replaces prompt()) -->
   <div id="customerFormModal" class="modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 hidden">

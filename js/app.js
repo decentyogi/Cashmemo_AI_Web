@@ -44,7 +44,10 @@
     ratesSort: 'az',             // 'az' | 'recent' | 'price_asc' | 'price_desc'
     ratesSelectedCategory: 'ALL',
     rateReviewItems: [],
-    rateReviewPolicy: 'ADD_NEW_AND_UPDATE_EXISTING'
+    rateReviewPolicy: 'ADD_NEW_AND_UPDATE_EXISTING',
+    historyFilter: 'ALL',
+    historySelectedDate: '',
+    expandedHistoryDates: {}
   };
 
   let confirmCallback = null;
@@ -162,8 +165,7 @@
       'customerProfileModal',
       'settingsModal',
       'backupModal',
-      'shortcutsModal',
-      'historyDrawer'
+      'shortcutsModal'
     ];
     for (const id of order) {
       const el = document.getElementById(id);
@@ -205,7 +207,7 @@
   }
 
   // =========================================================================
-  // View Switching (Review / Ledger) & Browser History View Stack
+  // View Switching (Review / Ledger / History) & Browser History View Stack
   // =========================================================================
   function switchView(viewName, ledgerTab = state.ledgerTab, { fromPopstate = false } = {}) {
     const prevView = state.currentView;
@@ -225,20 +227,33 @@
 
     const viewReview = $('#viewReview');
     const viewLedger = $('#viewLedger');
+    const viewHistory = $('#viewHistory');
     const btnReview = $('#btnNavReview');
     const btnLedger = $('#btnNavLedger');
+    const btnHistory = $('#btnOpenHistory');
+
+    const navInactive = 'px-2.5 py-1.5 bg-white/10 hover:bg-white/20 rounded-md text-white text-xs font-semibold transition-colors';
+    const navActive = 'px-3 py-1.5 bg-white text-[#8B1527] rounded-md text-xs font-black transition-all shadow-sm';
+
+    viewReview.classList.add('hidden');
+    viewLedger.classList.add('hidden');
+    viewHistory?.classList.add('hidden');
+    btnReview.className = navInactive;
+    btnLedger.className = navInactive;
+    if (btnHistory) btnHistory.className = navInactive;
 
     if (viewName === 'ledger') {
-      viewReview.classList.add('hidden');
       viewLedger.classList.remove('hidden');
-      btnReview.className = 'px-3 py-1.5 bg-white/10 hover:bg-white/20 rounded-md text-white text-xs font-semibold transition-all';
-      btnLedger.className = 'px-3 py-1.5 bg-white text-[#8B1527] rounded-md text-xs font-black transition-all shadow-sm';
+      btnLedger.className = navActive;
       switchLedgerTab(state.ledgerTab);
+    } else if (viewName === 'history') {
+      viewHistory?.classList.remove('hidden');
+      if (btnHistory) btnHistory.className = navActive;
+      state.expandedHistoryDates = {};
+      renderHistoryView();
     } else {
-      viewLedger.classList.add('hidden');
       viewReview.classList.remove('hidden');
-      btnReview.className = 'px-3 py-1.5 bg-white text-[#8B1527] rounded-md text-xs font-black transition-all shadow-sm';
-      btnLedger.className = 'px-2.5 py-1.5 bg-white/10 hover:bg-white/20 rounded-md text-white text-xs font-semibold transition-colors';
+      btnReview.className = navActive;
       refreshCustomerLedgerIndicator();
     }
   }
@@ -1169,7 +1184,6 @@
     if (!memo) return;
     const profile = DB.getBusinessProfile();
     closeModal('customerProfileModal');
-    closeModal('historyDrawer');
     switchView('review');
 
     state.currentMemoId = null;
@@ -1215,7 +1229,6 @@
   function loadMemoIntoEditor(memo) {
     if (!memo) return;
     closeModal('customerProfileModal');
-    closeModal('historyDrawer');
     switchView('review');
 
     state.currentMemoId = memo.id;
@@ -1332,7 +1345,7 @@
         }, 80);
       } else {
         resetBlankMemo();
-        openHistoryDrawer();
+        switchView('history');
       }
       return saved;
     } catch (e) {
@@ -1976,16 +1989,83 @@
     showToast(`Imported: ${res.added || 0} added, ${res.updated || 0} updated`, 'success');
   }
 
-  function openHistoryDrawer() {
-    renderHistoryDrawer();
-    openModal('historyDrawer');
+  function openHistoryView() {
+    switchView('history');
   }
 
-  function renderHistoryDrawer() {
+  function parseDdMmYyyySortKey(dateStr) {
+    const m = String(dateStr || '').trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+    if (!m) return 0;
+    const dd = parseInt(m[1], 10) || 0;
+    const mm = parseInt(m[2], 10) || 0;
+    const yyyy = parseInt(m[3], 10) || 0;
+    return yyyy * 10000 + mm * 100 + dd;
+  }
+
+  function isoDateToDdMmYyyy(iso) {
+    const m = String(iso || '').trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return '';
+    return `${m[3]}/${m[2]}/${m[1]}`;
+  }
+
+  function buildBillShareSummaryText(memo) {
+    const due = Number(memo.balanceDue) || 0;
+    const lines = [
+      `Memo #${memo.memoNumber || ''} (${memo.date || ''})`,
+      memo.customerName ? `Customer: ${memo.customerName}` : '',
+      memo.customerMobile ? `Mobile: ${memo.customerMobile}` : '',
+      ...(Array.isArray(memo.items) ? memo.items : []).map((it, i) => {
+        const q = Number(it.quantity !== undefined ? it.quantity : it.qty) || 0;
+        const r = Number(it.rate) || 0;
+        const amt = Number(it.amount) || Domain.round2(q * r);
+        return `${i + 1}. ${it.description || ''} (${q} × ₹${r} = ₹${amt})`;
+      }),
+      `Grand Total: ${formatInr(memo.grandTotal || 0)}`,
+      (Number(memo.previousDues) || 0) > 0 ? `Previous Dues: ${formatInr(memo.previousDues)}` : '',
+      `Paid: ${formatInr(memo.paidAmount || 0)}`,
+      due > 0.009 ? `Balance Due: ${formatInr(due)}` : 'Status: PAID'
+    ];
+    return lines.filter(Boolean).join('\n');
+  }
+
+  async function shareBillTextSummary(memo) {
+    const text = buildBillShareSummaryText(memo);
+    if (navigator.share) {
+      try {
+        await navigator.share({ title: `Memo #${memo.memoNumber}`, text });
+        return;
+      } catch (_e) {}
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast('Copied bill summary to clipboard', 'success');
+    } catch (_e) {
+      showToast('Bill summary copied', 'info');
+    }
+  }
+
+  function renderHistoryFilterChipsUi() {
+    document.querySelectorAll('.history-filter-chip').forEach(btn => {
+      const active = btn.dataset.filter === state.historyFilter;
+      btn.className = active
+        ? 'history-filter-chip px-3 py-1 rounded-full font-bold bg-[#8B1527] text-white'
+        : 'history-filter-chip px-3 py-1 rounded-full font-semibold bg-gray-100 text-gray-700 hover:bg-gray-200';
+    });
+  }
+
+  function renderHistoryView() {
     const q = $('#historySearchInput')?.value || '';
-    const filter = $('#historyFilterSelect')?.value || 'ALL';
+    const filter = state.historyFilter || 'ALL';
+    const ddMmYyyy = isoDateToDdMmYyyy(state.historySelectedDate);
+    const clearBtn = $('#btnClearHistoryDate');
+    if (clearBtn) {
+      if (state.historySelectedDate) clearBtn.classList.remove('hidden');
+      else clearBtn.classList.add('hidden');
+    }
+    renderHistoryFilterChipsUi();
+
     const allMemos = DB.getAllMemos();
-    const filtered = DB.searchMemos(q, filter, '');
+    const filtered = DB.searchMemos(q, filter, ddMmYyyy);
 
     let totalSales = 0;
     let totalCollected = 0;
@@ -2001,56 +2081,146 @@
     $('#historyKpiPendingDues').textContent = formatInr(carryForward, false);
 
     const container = $('#historyListContainer');
+    if (!container) return;
     container.innerHTML = '';
+
     if (filtered.length === 0) {
-      container.innerHTML = `<div class="text-center py-8 text-xs text-gray-500">No cash memos found.</div>`;
+      container.innerHTML = `<div class="bg-white rounded-xl border border-[#E2D9D0] p-10 text-center text-xs text-gray-500">No matching cash memos found.</div>`;
       return;
     }
 
+    // Group bills by date string; every date group is collapsed by default
+    const groupsMap = new Map();
     filtered.forEach(m => {
-      const due = Number(m.balanceDue) || 0;
-      const card = document.createElement('div');
-      card.className = 'p-3 rounded-xl border border-gray-200 bg-[#FFFDF9] space-y-1.5 text-xs';
-      card.innerHTML = `
-        <div class="flex justify-between items-start gap-2">
+      const key = String(m.date || 'Unknown Date').trim() || 'Unknown Date';
+      if (!groupsMap.has(key)) groupsMap.set(key, []);
+      groupsMap.get(key).push(m);
+    });
+
+    const sortedDateKeys = Array.from(groupsMap.keys()).sort((a, b) => {
+      const diff = parseDdMmYyyySortKey(b) - parseDdMmYyyySortKey(a);
+      if (diff !== 0) return diff;
+      return b.localeCompare(a);
+    });
+
+    sortedDateKeys.forEach(dateKey => {
+      const bills = groupsMap.get(dateKey);
+      const isExpanded = Boolean(state.expandedHistoryDates[dateKey]);
+
+      let grpSales = 0;
+      let grpCollected = 0;
+      let grpDue = 0;
+      bills.forEach(b => {
+        grpSales += (Number(b.grandTotal) || 0) + (Number(b.previousDues) || 0);
+        grpCollected += Number(b.paidAmount) || 0;
+        grpDue += Number(b.balanceDue) || 0;
+      });
+
+      const groupWrap = document.createElement('div');
+      groupWrap.className = 'bg-white rounded-xl border border-[#E2D9D0] overflow-hidden shadow-sm';
+      groupWrap.dataset.dateGroup = dateKey;
+
+      const headerBtn = document.createElement('button');
+      headerBtn.type = 'button';
+      headerBtn.className = 'history-date-header w-full px-4 py-3 bg-[#FFFDF9] hover:bg-[#FDF2F4]/60 flex flex-wrap items-center justify-between gap-2 text-left transition-colors';
+      headerBtn.innerHTML = `
+        <div class="flex items-center gap-2.5">
+          <span class="text-xs font-black text-[#8B1527]">${isExpanded ? '▾' : '▸'}</span>
           <div>
-            <div class="font-bold text-gray-900">
-              Memo #${escapeHtml(m.memoNumber)}
-              ${m.isWholesale ? '<span class="ml-1 px-1.5 py-0.5 text-[10px] rounded bg-[#E6F4EA] text-[#1B6B3A]">Wholesale</span>' : ''}
-            </div>
-            <div class="text-[11px] text-gray-600">${escapeHtml(m.customerName || '—')} ${m.customerMobile ? `• ${escapeHtml(m.customerMobile)}` : ''}</div>
-            <div class="text-[10px] text-gray-400">${escapeHtml(m.date)}</div>
-          </div>
-          <div class="text-right font-mono">
-            <div class="font-bold text-gray-900">₹${escapeHtml(formatNumberIn(m.grandTotal, false))}</div>
-            <div class="text-[11px] font-bold ${due > 0.009 ? 'text-[#C62828]' : 'text-[#1B6B3A]'}">
-              ${due > 0.009 ? `Due: ₹${escapeHtml(formatNumberIn(due, false))}` : 'Paid'}
-            </div>
+            <div class="text-xs font-black text-[#1F1A1C]">Sales on ${escapeHtml(dateKey)}</div>
+            <div class="text-[11px] font-semibold text-[#6B5F63]">${bills.length} ${bills.length === 1 ? 'Bill' : 'Bills'}</div>
           </div>
         </div>
-        <div class="flex justify-end gap-2 pt-1 border-t border-gray-100">
-          <button type="button" class="btn-hist-edit px-2.5 py-1 bg-[#FDF2F4] text-[#8B1527] rounded font-bold">Edit</button>
-          <button type="button" class="btn-hist-dup px-2.5 py-1 bg-gray-100 text-gray-800 hover:bg-gray-200 rounded font-bold">Duplicate</button>
-          <button type="button" class="btn-hist-del px-2.5 py-1 text-[#C62828] hover:bg-red-50 rounded font-bold">Delete</button>
+        <div class="flex flex-wrap items-center gap-3 font-mono text-[11px]">
+          <span class="text-gray-700 font-bold">Sales: ${escapeHtml(formatInr(grpSales, false))}</span>
+          <span class="text-[#1B6B3A] font-bold">Collected: ${escapeHtml(formatInr(grpCollected, false))}</span>
+          <span class="font-bold ${grpDue > 0.009 ? 'text-[#C62828]' : 'text-[#1B6B3A]'}">
+            ${grpDue > 0.009 ? `Due: ${escapeHtml(formatInr(grpDue, false))}` : 'Settled'}
+          </span>
         </div>
       `;
-      card.querySelector('.btn-hist-edit').addEventListener('click', () => loadMemoIntoEditor(m));
-      card.querySelector('.btn-hist-dup').addEventListener('click', () => duplicateMemoToEditor(m));
-      card.querySelector('.btn-hist-del').addEventListener('click', () => {
-        showConfirmDialog({
-          title: 'Delete Cash Memo?',
-          message: `Delete Memo #${m.memoNumber}? Linked customer dues will be recalculated.`,
-          okLabel: 'Delete',
-          onConfirm: async () => {
-            await DB.deleteMemo(m.id);
-            renderHistoryDrawer();
-            updateLedgerTabCounts();
-            if (state.currentMemoId === m.id) resetBlankMemo();
-            showToast(`Deleted Memo #${m.memoNumber}`, 'info');
-          }
-        });
+      headerBtn.addEventListener('click', () => {
+        state.expandedHistoryDates[dateKey] = !state.expandedHistoryDates[dateKey];
+        renderHistoryView();
       });
-      container.appendChild(card);
+      groupWrap.appendChild(headerBtn);
+
+      if (isExpanded) {
+        const listBody = document.createElement('div');
+        listBody.className = 'p-3 border-t border-gray-100 space-y-2.5 bg-gray-50/40';
+        bills.forEach(m => {
+          const due = Number(m.balanceDue) || 0;
+          const synced = m.isSynced !== false;
+          const card = document.createElement('div');
+          card.className = 'p-3.5 rounded-xl border border-[#E2D9D0] bg-white space-y-2 text-xs';
+          card.innerHTML = `
+            <div class="flex flex-wrap justify-between items-start gap-2">
+              <div class="space-y-0.5 min-w-0">
+                <div class="flex flex-wrap items-center gap-1.5">
+                  <span class="font-black text-sm text-[#1F1A1C]">#${escapeHtml(m.memoNumber)}</span>
+                  <span class="px-2 py-0.5 text-[10px] font-bold rounded-full ${m.isWholesale ? 'bg-[#E6F4EA] text-[#1B6B3A]' : 'bg-[#FDF2F4] text-[#8B1527]'}">
+                    ${m.isWholesale ? 'Wholesale' : 'Retail'}
+                  </span>
+                  <span class="px-2 py-0.5 text-[10px] font-bold rounded-full ${due > 0.009 ? 'bg-[#FFF1F2] text-[#C62828]' : 'bg-[#E6F4EA] text-[#1B6B3A]'}">
+                    ${due > 0.009 ? `Due: ${escapeHtml(formatInr(due, false))}` : 'Paid'}
+                  </span>
+                  <span class="px-2 py-0.5 text-[10px] font-semibold rounded-full ${synced ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-800'}">
+                    ${synced ? 'Synced' : 'Offline'}
+                  </span>
+                </div>
+                <div class="text-xs font-bold text-gray-800">${escapeHtml(m.customerName || '—')} ${m.customerMobile ? `• ${escapeHtml(m.customerMobile)}` : ''}</div>
+                ${m.customerAddress ? `<div class="text-[11px] text-gray-500">${escapeHtml(m.customerAddress)}</div>` : ''}
+              </div>
+              <div class="text-right font-mono shrink-0">
+                <div class="text-sm font-black text-[#1F1A1C]">${escapeHtml(formatInr(m.grandTotal, false))}</div>
+                <div class="text-[11px] text-[#1B6B3A] font-semibold">Paid: ${escapeHtml(formatInr(m.paidAmount || 0, false))}</div>
+                ${m.paymentStatusNote ? `<div class="text-[10px] text-gray-500 font-sans">${escapeHtml(m.paymentStatusNote)}</div>` : ''}
+              </div>
+            </div>
+            <div class="flex flex-wrap justify-end gap-1.5 pt-2 border-t border-gray-100 text-[11px]">
+              <button type="button" class="btn-hist-edit px-2.5 py-1 bg-[#FDF2F4] text-[#8B1527] hover:bg-[#8B1527] hover:text-white rounded-lg font-bold">Edit</button>
+              <button type="button" class="btn-hist-dup px-2.5 py-1 bg-gray-100 text-gray-800 hover:bg-gray-200 rounded-lg font-bold">Duplicate</button>
+              <button type="button" class="btn-hist-print px-2.5 py-1 bg-amber-100 text-amber-900 hover:bg-amber-200 rounded-lg font-bold">Print</button>
+              <button type="button" class="btn-hist-jpeg px-2.5 py-1 bg-gray-100 text-gray-800 hover:bg-gray-200 rounded-lg font-bold">Send as JPEG</button>
+              <button type="button" class="btn-hist-pdf px-2.5 py-1 bg-gray-100 text-gray-800 hover:bg-gray-200 rounded-lg font-bold">Send as PDF</button>
+              <button type="button" class="btn-hist-text px-2.5 py-1 bg-gray-100 text-gray-800 hover:bg-gray-200 rounded-lg font-bold">Share Text</button>
+              <button type="button" class="btn-hist-del px-2.5 py-1 text-[#C62828] hover:bg-red-50 rounded-lg font-bold">Delete</button>
+            </div>
+          `;
+
+          card.querySelector('.btn-hist-edit').addEventListener('click', () => loadMemoIntoEditor(m));
+          card.querySelector('.btn-hist-dup').addEventListener('click', () => duplicateMemoToEditor(m));
+          card.querySelector('.btn-hist-print').addEventListener('click', () => {
+            loadMemoIntoEditor(m);
+            setTimeout(() => window.print(), 100);
+          });
+          card.querySelector('.btn-hist-jpeg').addEventListener('click', () => {
+            showToast('JPEG export will be connected in Phase 5; use Print for now', 'info');
+          });
+          card.querySelector('.btn-hist-pdf').addEventListener('click', () => {
+            showToast('PDF export will be connected in Phase 5; use Print for now', 'info');
+          });
+          card.querySelector('.btn-hist-text').addEventListener('click', () => shareBillTextSummary(m));
+          card.querySelector('.btn-hist-del').addEventListener('click', () => {
+            showConfirmDialog({
+              title: 'Delete Cash Memo?',
+              message: `Delete Memo #${m.memoNumber}? Linked customer dues will be recalculated.`,
+              okLabel: 'Delete',
+              onConfirm: async () => {
+                await DB.deleteMemo(m.id);
+                renderHistoryView();
+                updateLedgerTabCounts();
+                if (state.currentMemoId === m.id) resetBlankMemo();
+                showToast(`Deleted Memo #${m.memoNumber}`, 'info');
+              }
+            });
+          });
+          listBody.appendChild(card);
+        });
+        groupWrap.appendChild(listBody);
+      }
+
+      container.appendChild(groupWrap);
     });
   }
 
@@ -2291,7 +2461,7 @@
     $('#btnSaveMemo')?.addEventListener('click', () => handleSaveMemo(false));
     $('#btnPrintMemo')?.addEventListener('click', () => handleSaveMemo(true));
 
-    $('#btnOpenHistory')?.addEventListener('click', openHistoryDrawer);
+    $('#btnOpenHistory')?.addEventListener('click', openHistoryView);
     $('#btnOpenSettings')?.addEventListener('click', openSettingsModal);
     $('#btnOpenBackup')?.addEventListener('click', () => openModal('backupModal'));
     $('#btnOpenShortcuts')?.addEventListener('click', () => openModal('shortcutsModal'));
@@ -2514,6 +2684,8 @@
       const st = e.state || {};
       if (st.view === 'ledger') {
         switchView('ledger', st.ledgerTab || 'customers', { fromPopstate: true });
+      } else if (st.view === 'history') {
+        switchView('history', state.ledgerTab, { fromPopstate: true });
       } else if (state.currentView !== 'review') {
         switchView('review', state.ledgerTab, { fromPopstate: true });
       }
@@ -2730,9 +2902,37 @@
     });
     $('#btnConfirmRateImport')?.addEventListener('click', confirmRateImportReview);
 
-    // History drawer filters
-    $('#historySearchInput')?.addEventListener('input', renderHistoryDrawer);
-    $('#historyFilterSelect')?.addEventListener('change', renderHistoryDrawer);
+    // History view filters & exports
+    $('#historySearchInput')?.addEventListener('input', renderHistoryView);
+    $('#historyDateInput')?.addEventListener('change', (e) => {
+      state.historySelectedDate = e.target.value || '';
+      renderHistoryView();
+    });
+    $('#btnClearHistoryDate')?.addEventListener('click', () => {
+      state.historySelectedDate = '';
+      if ($('#historyDateInput')) $('#historyDateInput').value = '';
+      renderHistoryView();
+    });
+    document.querySelectorAll('.history-filter-chip').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.historyFilter = btn.dataset.filter || 'ALL';
+        renderHistoryView();
+      });
+    });
+    $('#btnExportHistoryCsv')?.addEventListener('click', () => {
+      const csv = window.CashmemoAiParser.exportMemosCsv(DB.getAllMemos());
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `cashmemos_${getTodayFormatted().replace(/\//g, '-')}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('Exported Bills CSV', 'success');
+    });
+    $('#btnExportHistoryBackupJson')?.addEventListener('click', () => {
+      $('#btnDownloadBackup')?.click();
+    });
 
     // Settings modal & Recalculate All Customers
     $('#btnSaveSettings')?.addEventListener('click', saveSettingsFromModal);
@@ -2818,7 +3018,7 @@
         onNewRow: () => {
           if (state.currentView === 'review') addRow(true);
         },
-        onToggleHistory: () => openHistoryDrawer(),
+        onToggleHistory: () => switchView('history'),
         onToggleCustomers: () => switchView('ledger', 'customers'),
         onToggleRates: () => switchView('ledger', 'rates')
       });
