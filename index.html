@@ -333,14 +333,91 @@
         <div id="customerListContainer" class="space-y-2.5"></div>
       </div>
 
-      <!-- Plant Rates Tab Content (placeholder upgraded in Phase 2) -->
+      <!-- Plant Rates Tab Content -->
       <div id="ledgerRatesPane" class="p-4 space-y-3 hidden">
-        <div class="flex flex-col sm:flex-row gap-2.5">
-          <button id="btnAddNewRateModal" class="px-4 py-2.5 bg-[#8B1527] hover:bg-[#5E0B19] text-white font-bold rounded-full text-xs flex items-center justify-center space-x-1.5 shadow-sm">
-            <span>+</span>
-            <span>Add Plant</span>
-          </button>
-          <input type="text" id="ratesSearchInput" class="flex-1 text-xs border border-gray-300 rounded-xl px-3.5 py-2 focus:outline-none focus:ring-1 focus:ring-[#8B1527]" placeholder="Search plants..." />
+        <!-- Top Actions Toolbar -->
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex flex-wrap items-center gap-2">
+            <button type="button" id="btnAddNewRateModal" class="px-4 py-2 bg-[#8B1527] hover:bg-[#5E0B19] text-white font-bold rounded-full text-xs flex items-center space-x-1.5 shadow-sm">
+              <span>+</span>
+              <span>Add Plant</span>
+            </button>
+
+            <div class="relative">
+              <button type="button" id="btnRatesScanList" class="px-3.5 py-2 border border-[#8B1527] text-[#8B1527] hover:bg-[#FDF2F4] font-bold rounded-full text-xs flex items-center space-x-1.5">
+                <span>📷</span>
+                <span>Scan list</span>
+              </button>
+              <div id="ratesScanMenu" class="hidden absolute left-0 mt-1 w-44 bg-white rounded-xl shadow-xl border border-gray-200 z-30 py-1 text-xs">
+                <button type="button" id="btnRatesScanCamera" class="w-full text-left px-3 py-2 hover:bg-[#FDF2F4] font-semibold">📷 Take photo</button>
+                <button type="button" id="btnRatesScanGallery" class="w-full text-left px-3 py-2 hover:bg-[#FDF2F4] font-semibold">🖼️ Choose image</button>
+              </div>
+              <input type="file" id="ratesScanFileInput" accept="image/*" class="hidden" />
+            </div>
+          </div>
+
+          <div class="relative">
+            <button type="button" id="btnRatesOverflowMenu" class="w-9 h-9 rounded-full border border-gray-300 hover:bg-gray-100 text-gray-700 font-black text-base flex items-center justify-center" title="Import / Export Rates">
+              ⋮
+            </button>
+            <div id="ratesOverflowDropdown" class="hidden absolute right-0 mt-1 w-48 bg-white rounded-xl shadow-xl border border-gray-200 z-30 py-1 text-xs">
+              <button type="button" id="btnImportRatesFile" class="w-full text-left px-3 py-2 hover:bg-[#FDF2F4] font-semibold">📥 Import JSON / CSV</button>
+              <button type="button" id="btnExportRatesCsv" class="w-full text-left px-3 py-2 hover:bg-[#FDF2F4] font-semibold">📄 Export CSV</button>
+              <button type="button" id="btnExportRatesJson" class="w-full text-left px-3 py-2 hover:bg-[#FDF2F4] font-semibold">📦 Export JSON</button>
+            </div>
+            <input type="file" id="ratesImportFileInput" accept=".json,.csv,.txt" class="hidden" />
+          </div>
+        </div>
+
+        <!-- Engine + Paste AI + Plant Name Style Strip -->
+        <div class="bg-[#FFFDF9] border border-[#E2D9D0] rounded-xl p-3 space-y-2.5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="inline-flex rounded-full border border-[#8B1527]/40 overflow-hidden text-xs font-bold">
+              <button type="button" id="btnRatesEngineGemini" class="px-3 py-1 bg-[#8B1527] text-white transition-colors">Gemini</button>
+              <button type="button" id="btnRatesEngineOther" class="px-3 py-1 bg-white text-gray-700 hover:bg-gray-50 transition-colors">Other AI</button>
+            </div>
+            <button type="button" id="btnPasteAiRates" class="px-3 py-1.5 bg-[#FDF2F4] hover:bg-[#f9e1e6] text-[#8B1527] border border-[#8B1527]/30 rounded-full text-xs font-bold flex items-center space-x-1">
+              <span>📋</span>
+              <span>Paste AI text</span>
+            </button>
+          </div>
+          <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+            <span class="text-[#6B5F63] font-semibold mr-1">Name style:</span>
+            <button type="button" data-style="roman_with_hindi" class="rate-style-chip px-2.5 py-1 rounded-full font-bold border border-[#8B1527] bg-[#8B1527] text-white">Roman + Hindi</button>
+            <button type="button" data-style="english_with_hindi" class="rate-style-chip px-2.5 py-1 rounded-full font-semibold border border-gray-300 bg-white text-gray-700">English + Hindi</button>
+            <button type="button" data-style="as_written" class="rate-style-chip px-2.5 py-1 rounded-full font-semibold border border-gray-300 bg-white text-gray-700">As written</button>
+          </div>
+        </div>
+
+        <!-- Sticky Search, Sort & Category Filter Bar -->
+        <div class="sticky top-[62px] z-10 bg-white/95 backdrop-blur py-2 space-y-2 border-b border-gray-100">
+          <div class="flex flex-col sm:flex-row gap-2">
+            <input type="text" id="ratesSearchInput" class="flex-1 text-xs border border-gray-300 rounded-xl px-3.5 py-2 focus:outline-none focus:ring-1 focus:ring-[#8B1527]" placeholder="Search plants by name or category..." />
+            <div class="flex items-center gap-2 shrink-0">
+              <select id="ratesSortSelect" class="text-xs border border-gray-300 rounded-xl px-2.5 py-2 bg-white font-semibold text-gray-700">
+                <option value="az">Sort: A to Z</option>
+                <option value="recent">Sort: Recently updated</option>
+                <option value="price_asc">Sort: Price low to high</option>
+                <option value="price_desc">Sort: Price high to low</option>
+              </select>
+              <span id="ratesCountLabel" class="text-[11px] font-bold text-[#6B5F63] px-1">0 plants</span>
+            </div>
+          </div>
+          <div id="ratesCategoryChips" class="hidden flex flex-wrap gap-1.5"></div>
+        </div>
+
+        <!-- Empty State (4 options) -->
+        <div id="ratesEmptyState" class="hidden bg-[#FFFDF9] border border-dashed border-[#E2D9D0] rounded-2xl p-6 text-center space-y-4">
+          <div>
+            <div class="text-base font-black text-[#1F1A1C]">No plant rates saved yet</div>
+            <div class="text-xs text-[#6B5F63] mt-1">Build your nursery rate catalog to enable fast autosuggest while billing.</div>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-w-lg mx-auto text-xs font-bold">
+            <button type="button" id="btnEmptyRateScan" class="p-3 rounded-xl border border-[#8B1527]/30 bg-[#FDF2F4] text-[#8B1527] hover:bg-[#8B1527] hover:text-white transition-colors">📷 Scan a list</button>
+            <button type="button" id="btnEmptyRatePaste" class="p-3 rounded-xl border border-[#8B1527]/30 bg-[#FDF2F4] text-[#8B1527] hover:bg-[#8B1527] hover:text-white transition-colors">📋 Paste AI text</button>
+            <button type="button" id="btnEmptyRateImport" class="p-3 rounded-xl border border-gray-300 bg-white text-gray-800 hover:bg-gray-50 transition-colors">📥 Import JSON / CSV</button>
+            <button type="button" id="btnEmptyRateManual" class="p-3 rounded-xl bg-[#8B1527] text-white hover:bg-[#5E0B19] transition-colors">+ Add manually</button>
+          </div>
         </div>
 
         <div id="ratesListContainer" class="space-y-2"></div>
@@ -676,6 +753,129 @@
     </div>
   </div>
 
+  <!-- 9. ADD / EDIT PLANT RATE MODAL -->
+  <div id="plantRateDialogModal" class="modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 hidden">
+    <div class="bg-[#FFFDF9] rounded-2xl shadow-2xl max-w-md w-full overflow-hidden border border-[#E2D9D0]">
+      <div class="p-4 bg-[#8B1527] text-white flex justify-between items-center">
+        <h2 id="plantRateDialogTitle" class="text-base font-black">Add Plant Rate</h2>
+        <button class="btn-close-modal p-1.5 hover:bg-white/20 rounded-md text-white">✕</button>
+      </div>
+      <div class="p-5 space-y-3 text-xs">
+        <div>
+          <label class="block font-bold text-gray-700 mb-1">Plant Name *</label>
+          <input type="text" id="rateFormName" class="w-full border border-gray-300 rounded-xl px-3 py-2 text-sm font-semibold focus:outline-none focus:ring-1 focus:ring-[#8B1527]" placeholder="e.g. Genda (गेंदा)" />
+          <div id="rateFormDupWarn" class="hidden text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 mt-1.5"></div>
+        </div>
+        <div>
+          <label class="block font-bold text-gray-700 mb-1">Category (optional)</label>
+          <input type="text" id="rateFormCategory" class="w-full border border-gray-300 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-[#8B1527]" placeholder="e.g. Flower, Fruit, Indoor" />
+          <div id="rateFormCatChips" class="flex flex-wrap gap-1.5 mt-2"></div>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block font-bold text-[#8B1527] mb-1">Retail Price (₹)</label>
+            <input type="number" id="rateFormRetail" min="0" step="any" class="w-full border border-gray-300 rounded-xl px-3 py-2 text-sm font-mono font-bold focus:outline-none focus:ring-1 focus:ring-[#8B1527]" placeholder="0" />
+          </div>
+          <div>
+            <label class="block font-bold text-[#1B6B3A] mb-1">Wholesale Price (₹)</label>
+            <input type="number" id="rateFormWholesale" min="0" step="any" class="w-full border border-gray-300 rounded-xl px-3 py-2 text-sm font-mono font-bold focus:outline-none focus:ring-1 focus:ring-[#8B1527]" placeholder="0" />
+          </div>
+        </div>
+        <div class="text-[11px] text-[#6B5F63]">At least one price (Retail or Wholesale) must be greater than 0.</div>
+      </div>
+      <div class="p-4 bg-gray-50 border-t border-gray-200 flex justify-between items-center">
+        <button type="button" id="btnDeletePlantRate" class="hidden px-3 py-2 text-[#C62828] hover:bg-red-50 rounded-lg text-xs font-bold">🗑️ Delete</button>
+        <div class="flex space-x-2 ml-auto">
+          <button class="btn-close-modal px-4 py-2 bg-gray-200 text-gray-700 rounded-lg text-xs font-semibold">Cancel</button>
+          <button id="btnSavePlantRate" class="px-5 py-2 bg-[#8B1527] hover:bg-[#5E0B19] text-white rounded-lg text-xs font-bold disabled:opacity-40">Save</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 10. PASTE AI TEXT FOR PLANT RATES MODAL -->
+  <div id="ratePasteAiModal" class="modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 hidden">
+    <div class="bg-[#FFFDF9] rounded-2xl shadow-2xl max-w-lg w-full overflow-hidden border border-[#E2D9D0]">
+      <div class="p-4 bg-[#8B1527] text-white flex justify-between items-center">
+        <h2 class="text-base font-black">Paste AI Rate List Text</h2>
+        <button class="btn-close-modal p-1.5 hover:bg-white/20 rounded-md text-white">✕</button>
+      </div>
+      <div class="p-5 space-y-3 text-xs">
+        <div class="flex items-center justify-between bg-white border border-[#E2D9D0] rounded-xl p-2.5">
+          <div>
+            <div class="font-bold text-gray-800">Using another AI (ChatGPT, Claude, etc.)?</div>
+            <div id="ratePromptStyleLabel" class="text-[11px] text-[#6B5F63]">Style: Roman + Hindi</div>
+          </div>
+          <button type="button" id="btnCopyRatePrompt" class="px-3 py-1.5 bg-[#FDF2F4] text-[#8B1527] font-bold rounded-lg border border-[#8B1527]/30 hover:bg-[#8B1527] hover:text-white">
+            📋 Copy Prompt
+          </button>
+        </div>
+        <details class="text-[11px] text-gray-600 bg-gray-50 border border-gray-200 rounded-xl p-2.5">
+          <summary class="font-bold cursor-pointer text-gray-700">Preview prompt sent to AI</summary>
+          <pre id="ratePromptPreviewText" class="mt-2 whitespace-pre-wrap font-mono text-[10px] text-gray-700"></pre>
+        </details>
+        <div>
+          <label class="block font-bold text-gray-700 mb-1">Paste extracted rate list (pipe / CSV / JSON / lines)</label>
+          <textarea id="ratePasteTextarea" rows="7" class="w-full border border-gray-300 rounded-xl p-3 font-mono text-xs focus:outline-none focus:ring-1 focus:ring-[#8B1527]" placeholder="Example:&#10;Genda (गेंदा) | Flower | 20 | 15&#10;Mango (आम) | Fruit | 120 | 90"></textarea>
+        </div>
+      </div>
+      <div class="p-4 bg-gray-50 border-t border-gray-200 flex justify-end space-x-2">
+        <button class="btn-close-modal px-4 py-2 bg-gray-200 text-gray-700 rounded-lg text-xs font-semibold">Cancel</button>
+        <button id="btnParseRatePaste" class="px-5 py-2 bg-[#8B1527] hover:bg-[#5E0B19] text-white rounded-lg text-xs font-bold">Parse & Review</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 11. RATE IMPORT REVIEW MODAL -->
+  <div id="rateImportReviewModal" class="modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 hidden">
+    <div class="bg-[#F8F5F0] rounded-2xl shadow-2xl max-w-3xl w-full max-h-[90vh] flex flex-col overflow-hidden border border-[#E2D9D0]">
+      <div class="p-4 bg-[#8B1527] text-white flex justify-between items-center">
+        <div>
+          <h2 class="text-base font-black">Review Imported Plant Rates</h2>
+          <div id="rateImportSummaryText" class="text-xs text-white/90 font-semibold mt-0.5">0 added, 0 updated, 0 unchanged</div>
+        </div>
+        <button class="btn-close-modal p-1.5 hover:bg-white/20 rounded-md text-white">✕</button>
+      </div>
+
+      <div class="p-3 bg-white border-b border-gray-200 space-y-2.5 text-xs">
+        <div class="flex flex-wrap gap-2">
+          <label class="flex items-center space-x-1.5 px-3 py-1.5 rounded-full border border-gray-300 cursor-pointer font-semibold">
+            <input type="radio" name="rateImportPolicy" value="ADD_NEW_AND_UPDATE_EXISTING" checked class="text-[#8B1527]" />
+            <span>Add new + update existing</span>
+          </label>
+          <label class="flex items-center space-x-1.5 px-3 py-1.5 rounded-full border border-gray-300 cursor-pointer font-semibold">
+            <input type="radio" name="rateImportPolicy" value="ADD_NEW_ONLY" class="text-[#8B1527]" />
+            <span>Add new only</span>
+          </label>
+          <label class="flex items-center space-x-1.5 px-3 py-1.5 rounded-full border border-gray-300 cursor-pointer font-semibold text-[#C62828]">
+            <input type="radio" name="rateImportPolicy" value="REPLACE_ALL" class="text-[#C62828]" />
+            <span>Replace all</span>
+          </label>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-1.5">
+            <button type="button" id="btnRateReviewSelectAll" class="px-2.5 py-1 bg-gray-100 hover:bg-gray-200 rounded-md font-bold">Select All</button>
+            <button type="button" id="btnRateReviewSelectNone" class="px-2.5 py-1 bg-gray-100 hover:bg-gray-200 rounded-md font-bold">Select None</button>
+          </div>
+          <button type="button" id="btnRateReviewSwapWR" class="px-3 py-1 bg-[#FDF2F4] text-[#8B1527] border border-[#8B1527]/30 rounded-md font-bold hover:bg-[#8B1527] hover:text-white">
+            ⇄ Swap W ↔ R
+          </button>
+        </div>
+      </div>
+
+      <div id="rateImportPreviewList" class="flex-1 overflow-y-auto p-3 space-y-2"></div>
+
+      <div class="p-4 bg-white border-t border-gray-200 flex justify-between items-center">
+        <span id="rateImportSelectedCount" class="text-xs font-bold text-[#6B5F63]">0 selected</span>
+        <div class="flex space-x-2">
+          <button class="btn-close-modal px-4 py-2 bg-gray-200 text-gray-700 rounded-lg text-xs font-semibold">Cancel</button>
+          <button id="btnConfirmRateImport" class="px-5 py-2 bg-[#1B6B3A] hover:bg-[#14522C] text-white rounded-lg text-xs font-bold">Import Selected</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Toast Notification Container -->
   <div id="toastContainer"></div>
 
@@ -685,6 +885,7 @@
   <script src="js/sampleData.js"></script>
   <script src="js/domain.js"></script>
   <script src="js/db.js"></script>
+  <script src="js/aiParser.js"></script>
   <script src="js/shortcuts.js"></script>
   <script src="js/app.js"></script>
 

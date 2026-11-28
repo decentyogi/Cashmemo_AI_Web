@@ -594,6 +594,103 @@
     return true;
   }
 
+  function simulateImportRates(entries, policy = 'ADD_NEW_AND_UPDATE_EXISTING', baseList = cachedRates) {
+    const cleanPolicy = String(policy || 'ADD_NEW_AND_UPDATE_EXISTING').toUpperCase();
+    const valid = (entries || []).filter(e =>
+      e && String(e.name || '').trim() && ((Number(e.retailPrice) || 0) > 0 || (Number(e.wholesalePrice) || 0) > 0)
+    );
+    const now = Date.now();
+
+    if (cleanPolicy === 'REPLACE_ALL') {
+      const next = valid.map((e, idx) => ({
+        id: e.id || ('pr_' + (now + idx) + '_' + Math.random().toString(36).substring(2, 6)),
+        name: String(e.name).trim(),
+        category: String(e.category || '').trim(),
+        retailPrice: Domain.round2(Math.max(0, Number(e.retailPrice) || 0)),
+        wholesalePrice: Domain.round2(Math.max(0, Number(e.wholesalePrice) || 0)),
+        updatedAt: now
+      }));
+      return { added: next.length, updated: 0, unchanged: 0, rates: next };
+    }
+
+    const result = (baseList || []).map(r => ({ ...r }));
+    let added = 0;
+    let updated = 0;
+    let unchanged = 0;
+
+    valid.forEach((e, idx) => {
+      const cleanName = String(e.name).trim();
+      const cleanCat = String(e.category || '').trim();
+      const retail = Domain.round2(Math.max(0, Number(e.retailPrice) || 0));
+      const wholesale = Domain.round2(Math.max(0, Number(e.wholesalePrice) || 0));
+
+      const matchIdx = result.findIndex(cur => Domain.PlantNameMatcher.matches(cur.name, cleanName));
+      if (matchIdx !== -1) {
+        if (cleanPolicy === 'ADD_NEW_ONLY') {
+          unchanged++;
+          return;
+        }
+        const cur = result[matchIdx];
+        const nextCat = cleanCat || cur.category || '';
+        const same = cur.name === cleanName &&
+          (cur.category || '') === nextCat &&
+          Math.abs((Number(cur.retailPrice) || 0) - retail) <= 0.009 &&
+          Math.abs((Number(cur.wholesalePrice) || 0) - wholesale) <= 0.009;
+        if (same) {
+          unchanged++;
+          return;
+        }
+        result[matchIdx] = {
+          ...cur,
+          name: cleanName,
+          category: nextCat,
+          retailPrice: retail,
+          wholesalePrice: wholesale,
+          updatedAt: now
+        };
+        updated++;
+      } else {
+        result.push({
+          id: e.id || ('pr_' + (now + idx) + '_' + Math.random().toString(36).substring(2, 6)),
+          name: cleanName,
+          category: cleanCat,
+          retailPrice: retail,
+          wholesalePrice: wholesale,
+          updatedAt: now
+        });
+        added++;
+      }
+    });
+
+    return { added, updated, unchanged, rates: result };
+  }
+
+  async function importPlantRates(entries, policy = 'ADD_NEW_AND_UPDATE_EXISTING') {
+    const cleanPolicy = String(policy || 'ADD_NEW_AND_UPDATE_EXISTING').toUpperCase();
+    if (isBackendOnline) {
+      try {
+        const res = await fetch('/api/rates/import', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ rates: entries, policy: cleanPolicy })
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const json = await res.json();
+        cachedRates = Array.isArray(json.rates) ? json.rates : cachedRates;
+        setLocal(STORAGE_KEYS.RATES, cachedRates);
+        setConnectionStatus(true, null);
+        return json;
+      } catch (e) {
+        setConnectionStatus(false, e.message);
+      }
+    }
+
+    const sim = simulateImportRates(entries, cleanPolicy, cachedRates);
+    cachedRates = sim.rates;
+    setLocal(STORAGE_KEYS.RATES, cachedRates);
+    return { success: true, ...sim };
+  }
+
   // --- Backup & Restore ---
   function exportFullBackup() {
     return JSON.stringify({
@@ -699,6 +796,8 @@
     getAllRates,
     saveRate,
     deleteRate,
+    simulateImportRates,
+    importPlantRates,
     exportFullBackup,
     importFullBackup
   };

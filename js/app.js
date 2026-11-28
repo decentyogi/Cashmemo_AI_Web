@@ -38,7 +38,11 @@
     activeProfileCustomerId: null,
     settlingCustomerId: null,
     activeRateDropdownRowIndex: -1,
-    editingRateId: null
+    editingRateId: null,
+    ratesSort: 'az',             // 'az' | 'recent' | 'price_asc' | 'price_desc'
+    ratesSelectedCategory: 'ALL',
+    rateReviewItems: [],
+    rateReviewPolicy: 'ADD_NEW_AND_UPDATE_EXISTING'
   };
 
   let confirmCallback = null;
@@ -147,6 +151,9 @@
       return true;
     }
     const order = [
+      'rateImportReviewModal',
+      'ratePasteAiModal',
+      'plantRateDialogModal',
       'paymentSettleModal',
       'customerFormModal',
       'customerProfileModal',
@@ -391,6 +398,42 @@
     return isWholesale ? (wholesale > 0 ? wholesale : retail) : retail;
   }
 
+  function renderRowRateStatus(rowIdx) {
+    const el = document.getElementById(`rowRateStatus_${rowIdx}`);
+    if (!el) return;
+    const item = state.items[rowIdx];
+    if (!item || !item.linkedRateId) {
+      el.innerHTML = '';
+      return;
+    }
+    const rateObj = DB.getAllRates().find(r => String(r.id) === String(item.linkedRateId));
+    if (!rateObj) {
+      el.innerHTML = '';
+      return;
+    }
+    const tierPrice = resolveTierPrice(rateObj, state.isWholesale);
+    const tierLabel = (state.isWholesale && Number(rateObj.wholesalePrice) > 0) ? 'wholesale' : 'retail';
+    const curPrice = Number(item.rate) || 0;
+    const isCustom = item.isCustomPrice || Math.abs(curPrice - tierPrice) > 0.009;
+
+    if (isCustom) {
+      el.innerHTML = `<button type="button" data-row="${rowIdx}" class="btn-reset-rate text-[#8B1527] hover:underline font-semibold text-left">Custom — saved ${tierLabel} ₹${escapeHtml(formatNumberIn(tierPrice, false))} (tap to reset)</button>`;
+      el.querySelector('.btn-reset-rate')?.addEventListener('click', () => {
+        item.rate = tierPrice;
+        item.isCustomPrice = false;
+        item.amount = Domain.round2((Number(item.quantity) || 0) * tierPrice);
+        const rateInp = document.querySelector(`.item-rate-input[data-row="${rowIdx}"]`);
+        if (rateInp) rateInp.value = formatEditable(tierPrice) || String(tierPrice);
+        const amtEl = document.getElementById(`rowAmount_${rowIdx}`);
+        if (amtEl) amtEl.textContent = formatInr(item.amount);
+        renderRowRateStatus(rowIdx);
+        recalculateTotalsAndRender();
+      });
+    } else {
+      el.innerHTML = `<span class="text-[#1B6B3A] font-semibold">Saved ${tierLabel} ₹${escapeHtml(formatNumberIn(tierPrice, false))}</span>`;
+    }
+  }
+
   function renderItemsTable() {
     const tbody = $('#itemsTableBody');
     if (!tbody) return;
@@ -402,12 +445,15 @@
       item.amount = Domain.round2(qtyNum * rateNum);
 
       const tr = document.createElement('tr');
-      tr.className = 'border-b border-gray-100 hover:bg-gray-50/60';
+      tr.className = 'border-b border-gray-100 hover:bg-gray-50/60 align-top';
       tr.innerHTML = `
-        <td class="p-1.5 text-center font-mono text-gray-500">${idx + 1}</td>
-        <td class="p-1.5 relative">
-          <input type="text" data-row="${idx}" class="item-desc-input w-full text-xs border border-gray-300 rounded px-2 py-1 focus:outline-none focus:ring-1 focus:ring-[#8B1527]" value="${escapeHtml(item.description)}" placeholder="Plant or item name" autocomplete="off" />
-          <div id="rateSuggest_${idx}" class="hidden absolute left-1.5 right-1.5 top-full bg-white shadow-xl border border-gray-200 rounded-lg z-20 max-h-56 overflow-y-auto"></div>
+        <td class="p-1.5 pt-2.5 text-center font-mono text-gray-500">${idx + 1}</td>
+        <td class="p-1.5">
+          <div class="relative">
+            <input type="text" data-row="${idx}" class="item-desc-input w-full text-xs border border-gray-300 rounded px-2 py-1 focus:outline-none focus:ring-1 focus:ring-[#8B1527]" value="${escapeHtml(item.description)}" placeholder="Plant or item name" autocomplete="off" />
+            <div id="rateSuggest_${idx}" class="hidden absolute left-0 right-0 top-full bg-white shadow-xl border border-gray-200 rounded-lg mt-0.5 z-20 max-h-64 overflow-y-auto"></div>
+          </div>
+          <div id="rowRateStatus_${idx}" class="mt-0.5 text-[10px] leading-tight px-0.5"></div>
         </td>
         <td class="p-1.5">
           <input type="number" min="0" step="any" data-row="${idx}" class="item-qty-input w-full text-xs font-mono border border-gray-300 rounded px-1.5 py-1 text-center focus:outline-none focus:ring-1 focus:ring-[#8B1527]" value="${escapeHtml(item.quantity === '' ? '' : item.quantity)}" />
@@ -415,14 +461,15 @@
         <td class="p-1.5">
           <input type="number" min="0" step="any" data-row="${idx}" class="item-rate-input w-full text-xs font-mono border border-gray-300 rounded px-1.5 py-1 text-right focus:outline-none focus:ring-1 focus:ring-[#8B1527]" value="${escapeHtml(item.rate === '' ? '' : item.rate)}" placeholder="0" />
         </td>
-        <td class="p-1.5 text-right font-mono font-semibold text-gray-800" id="rowAmount_${idx}">
+        <td class="p-1.5 pt-2 text-right font-mono font-semibold text-gray-800" id="rowAmount_${idx}">
           ${formatInr(item.amount)}
         </td>
-        <td class="p-1.5 text-center">
+        <td class="p-1.5 pt-2 text-center">
           <button type="button" data-row="${idx}" class="btn-delete-row text-gray-400 hover:text-[#C62828] px-1.5 py-0.5 rounded font-bold" title="Remove row">✕</button>
         </td>
       `;
       tbody.appendChild(tr);
+      renderRowRateStatus(idx);
     });
 
     bindItemRowEvents();
@@ -435,7 +482,14 @@
         const item = state.items[idx];
         if (!item) return;
         item.description = e.target.value;
-        item.linkedRateId = null;
+        if (item.linkedRateId) {
+          const linked = DB.getAllRates().find(r => String(r.id) === String(item.linkedRateId));
+          if (!linked || e.target.value.trim() !== String(linked.name || '').trim()) {
+            item.linkedRateId = null;
+            item.isCustomPrice = false;
+            renderRowRateStatus(idx);
+          }
+        }
         showRateSuggestions(idx, e.target.value);
         recalculateTotalsAndRender();
       });
@@ -445,6 +499,10 @@
         if (String(e.target.value || '').trim()) {
           showRateSuggestions(idx, e.target.value);
         }
+      });
+
+      inp.addEventListener('blur', () => {
+        setTimeout(() => hideAllRateSuggestions(), 150);
       });
 
       inp.addEventListener('keydown', (e) => {
@@ -486,10 +544,18 @@
         const item = state.items[idx];
         if (!item) return;
         item.rate = e.target.value === '' ? '' : (Number(e.target.value) || 0);
-        if (item.linkedRateId) item.isCustomPrice = true;
+        if (item.linkedRateId) {
+          const linked = DB.getAllRates().find(r => String(r.id) === String(item.linkedRateId));
+          const tierPrice = linked ? resolveTierPrice(linked, state.isWholesale) : 0;
+          item.isCustomPrice = !linked || Math.abs((Number(item.rate) || 0) - tierPrice) > 0.009;
+          renderRowRateStatus(idx);
+        }
         item.amount = Domain.round2((Number(item.quantity) || 0) * (Number(item.rate) || 0));
         const amtEl = document.getElementById(`rowAmount_${idx}`);
         if (amtEl) amtEl.textContent = formatInr(item.amount);
+        if (!document.getElementById(`rateSuggest_${idx}`)?.classList.contains('hidden')) {
+          showRateSuggestions(idx, item.description);
+        }
         recalculateTotalsAndRender();
       });
 
@@ -538,10 +604,38 @@
     const matches = getMatchingRates(cleanQ);
     box.innerHTML = '';
     if (matches.length === 0) {
-      const empty = document.createElement('div');
-      empty.className = 'p-2.5 text-[11px] text-gray-500';
-      empty.textContent = 'No saved plant matches';
-      box.appendChild(empty);
+      const curItem = state.items[rowIdx];
+      const curRate = Number(curItem?.rate) || 0;
+      const wrap = document.createElement('div');
+      wrap.className = 'p-2.5 text-[11px] text-gray-500 space-y-2';
+      wrap.innerHTML = `<div>No saved plant matches</div>`;
+      if (curRate > 0) {
+        const saveBtn = document.createElement('button');
+        saveBtn.type = 'button';
+        saveBtn.className = 'w-full px-2.5 py-1.5 rounded-lg bg-[#FDF2F4] hover:bg-[#8B1527] text-[#8B1527] hover:text-white border border-[#8B1527]/30 font-bold text-left transition-colors';
+        saveBtn.textContent = `Save '${cleanQ}' to Plant Rates`;
+        saveBtn.addEventListener('mousedown', async (e) => {
+          e.preventDefault();
+          const saved = await DB.saveRate({
+            name: cleanQ,
+            category: '',
+            retailPrice: curRate,
+            wholesalePrice: state.isWholesale ? curRate : 0,
+            updatedAt: Date.now()
+          });
+          if (curItem) {
+            curItem.description = saved.name;
+            curItem.linkedRateId = saved.id;
+            curItem.isCustomPrice = false;
+          }
+          hideAllRateSuggestions();
+          renderRowRateStatus(rowIdx);
+          updateLedgerTabCounts();
+          showToast(`Saved "${saved.name}" to Plant Rates`, 'success');
+        });
+        wrap.appendChild(saveBtn);
+      }
+      box.appendChild(wrap);
       box.classList.remove('hidden');
       state.activeRateDropdownRowIndex = rowIdx;
       return;
@@ -1235,49 +1329,358 @@
   }
 
   // =========================================================================
-  // Temporary Phase 1 Rates List & History Drawer (upgraded in Phase 2 & 4)
+  // Ledger -> Plant Rates Tab, CRUD Dialog, Export CSV/JSON & Paste/Import Review
   // =========================================================================
+  function formatShortUpdatedDate(ts) {
+    const ms = Number(ts) || 0;
+    if (ms <= 0) return '';
+    const d = new Date(ms);
+    if (Number.isNaN(d.getTime())) return '';
+    const dd = String(d.getDate()).padStart(2, '0');
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const yy = String(d.getFullYear()).slice(-2);
+    return `Updated ${dd}/${mm}/${yy}`;
+  }
+
+  function renderRateEngineControls() {
+    const profile = DB.getBusinessProfile();
+    const isGemini = (profile.scanEngine || 'gemini') !== 'other_ai';
+    const gBtn = $('#btnRatesEngineGemini');
+    const oBtn = $('#btnRatesEngineOther');
+    if (gBtn && oBtn) {
+      gBtn.className = isGemini
+        ? 'px-3 py-1 bg-[#8B1527] text-white transition-colors'
+        : 'px-3 py-1 bg-white text-gray-700 hover:bg-gray-50 transition-colors';
+      oBtn.className = !isGemini
+        ? 'px-3 py-1 bg-[#8B1527] text-white transition-colors'
+        : 'px-3 py-1 bg-white text-gray-700 hover:bg-gray-50 transition-colors';
+    }
+    const styleVal = profile.rateNameStyle || 'roman_with_hindi';
+    document.querySelectorAll('.rate-style-chip').forEach(btn => {
+      const active = btn.dataset.style === styleVal;
+      btn.className = active
+        ? 'rate-style-chip px-2.5 py-1 rounded-full font-bold border border-[#8B1527] bg-[#8B1527] text-white'
+        : 'rate-style-chip px-2.5 py-1 rounded-full font-semibold border border-gray-300 bg-white text-gray-700 hover:border-[#8B1527]/50';
+    });
+  }
+
+  function getDistinctRateCategories(ratesList = DB.getAllRates()) {
+    const set = new Set();
+    ratesList.forEach(r => {
+      const c = String(r.category || '').trim();
+      if (c) set.add(c);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' }));
+  }
+
   function renderRatesList() {
     const container = $('#ratesListContainer');
+    const emptyState = $('#ratesEmptyState');
+    const chipsBox = $('#ratesCategoryChips');
+    const countLabel = $('#ratesCountLabel');
     if (!container) return;
+
     updateLedgerTabCounts();
-    const q = String($('#ratesSearchInput')?.value || '').trim().toLowerCase();
-    const rates = DB.getAllRates().filter(r =>
-      !q || String(r.name || '').toLowerCase().includes(q) || String(r.category || '').toLowerCase().includes(q)
-    );
-    container.innerHTML = '';
-    if (rates.length === 0) {
-      container.innerHTML = `<div class="text-center py-8 text-xs text-gray-500">No plant rates saved.</div>`;
+    renderRateEngineControls();
+
+    const allRates = DB.getAllRates();
+    const categories = getDistinctRateCategories(allRates);
+
+    if (categories.length < 2) {
+      state.ratesSelectedCategory = 'ALL';
+      if (chipsBox) {
+        chipsBox.classList.add('hidden');
+        chipsBox.innerHTML = '';
+      }
+    } else if (chipsBox) {
+      if (state.ratesSelectedCategory !== 'ALL' && !categories.includes(state.ratesSelectedCategory)) {
+        state.ratesSelectedCategory = 'ALL';
+      }
+      chipsBox.classList.remove('hidden');
+      chipsBox.innerHTML = '';
+      ['ALL', ...categories].forEach(cat => {
+        const active = state.ratesSelectedCategory === cat;
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.textContent = cat === 'ALL' ? 'All Categories' : cat;
+        chip.className = active
+          ? 'px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#8B1527] text-white'
+          : 'px-2.5 py-1 rounded-full text-[11px] font-semibold bg-gray-100 text-gray-700 hover:bg-gray-200';
+        chip.addEventListener('click', () => {
+          state.ratesSelectedCategory = cat;
+          renderRatesList();
+        });
+        chipsBox.appendChild(chip);
+      });
+    }
+
+    if (allRates.length === 0) {
+      if (emptyState) emptyState.classList.remove('hidden');
+      container.innerHTML = '';
+      if (countLabel) countLabel.textContent = '0 plants';
       return;
     }
-    rates.forEach(r => {
-      const row = document.createElement('div');
-      row.className = 'p-3 rounded-xl border border-[#E2D9D0] bg-[#FFFDF9] flex items-center justify-between gap-2 text-xs';
-      row.innerHTML = `
-        <div class="min-w-0">
-          <div class="font-bold text-gray-900 truncate">${escapeHtml(r.name)}</div>
-          ${r.category ? `<div class="text-[11px] text-gray-500">${escapeHtml(r.category)}</div>` : ''}
+    if (emptyState) emptyState.classList.add('hidden');
+
+    const q = String($('#ratesSearchInput')?.value || '').trim().toLowerCase();
+    const sortMode = $('#ratesSortSelect')?.value || state.ratesSort || 'az';
+    state.ratesSort = sortMode;
+
+    let filtered = allRates.filter(r => {
+      if (state.ratesSelectedCategory !== 'ALL' && String(r.category || '').trim() !== state.ratesSelectedCategory) {
+        return false;
+      }
+      if (!q) return true;
+      return String(r.name || '').toLowerCase().includes(q) || String(r.category || '').toLowerCase().includes(q);
+    });
+
+    const effectivePrice = r => (Number(r.retailPrice) || 0) > 0 ? Number(r.retailPrice) : (Number(r.wholesalePrice) || 0);
+    filtered.sort((a, b) => {
+      if (sortMode === 'recent') {
+        const diff = (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0);
+        if (diff !== 0) return diff;
+      } else if (sortMode === 'price_asc') {
+        const diff = effectivePrice(a) - effectivePrice(b);
+        if (diff !== 0) return diff;
+      } else if (sortMode === 'price_desc') {
+        const diff = effectivePrice(b) - effectivePrice(a);
+        if (diff !== 0) return diff;
+      }
+      return String(a.name || '').localeCompare(String(b.name || ''), 'en', { sensitivity: 'base' });
+    });
+
+    if (countLabel) {
+      countLabel.textContent = filtered.length === 1 ? '1 plant' : `${filtered.length} plants`;
+    }
+
+    container.innerHTML = '';
+    if (filtered.length === 0) {
+      container.innerHTML = `<div class="text-center py-8 text-xs text-gray-500">No plants match your search or category filter.</div>`;
+      return;
+    }
+
+    filtered.forEach(r => {
+      const updatedLabel = formatShortUpdatedDate(r.updatedAt);
+      const card = document.createElement('div');
+      card.className = 'p-3.5 rounded-xl border border-[#E2D9D0] bg-[#FFFDF9] hover:border-[#8B1527]/50 transition-colors cursor-pointer flex items-center justify-between gap-3 text-xs';
+      card.innerHTML = `
+        <div class="min-w-0 flex-1 space-y-1">
+          <div class="font-bold text-sm text-[#1F1A1C] truncate">${escapeHtml(r.name)}</div>
+          <div class="flex flex-wrap items-center gap-1.5 text-[10px]">
+            ${r.category ? `<span class="px-2 py-0.5 rounded-full bg-[#FDF2F4] text-[#8B1527] font-bold">${escapeHtml(r.category)}</span>` : ''}
+            ${updatedLabel ? `<span class="text-[#6B5F63]">${escapeHtml(updatedLabel)}</span>` : ''}
+          </div>
         </div>
-        <div class="flex items-center gap-3 shrink-0 font-mono">
+        <div class="flex flex-col items-end gap-0.5 shrink-0 font-mono text-xs">
           <span class="text-[#1B6B3A] font-bold">W: ₹${escapeHtml(formatNumberIn(r.wholesalePrice || 0, false))}</span>
           <span class="text-[#8B1527] font-bold">R: ₹${escapeHtml(formatNumberIn(r.retailPrice || 0, false))}</span>
-          <button type="button" class="btn-del-rate text-gray-400 hover:text-[#C62828] px-1.5">🗑️</button>
         </div>
       `;
-      row.querySelector('.btn-del-rate').addEventListener('click', () => {
-        showConfirmDialog({
-          title: 'Delete Plant Rate?',
-          message: `Remove "${r.name}" from Plant Rates?`,
-          okLabel: 'Delete',
-          onConfirm: async () => {
-            await DB.deleteRate(r.id);
-            renderRatesList();
-            showToast(`Removed "${r.name}"`, 'info');
-          }
+      card.addEventListener('click', () => openPlantRateDialog(r));
+      container.appendChild(card);
+    });
+  }
+
+  function updatePlantRateDialogValidation() {
+    const name = String($('#rateFormName')?.value || '').trim();
+    const retail = Number($('#rateFormRetail')?.value) || 0;
+    const wholesale = Number($('#rateFormWholesale')?.value) || 0;
+
+    const dupWarn = $('#rateFormDupWarn');
+    if (dupWarn) {
+      const dup = name
+        ? DB.getAllRates().find(r =>
+          String(r.id) !== String(state.editingRateId || '') &&
+          Domain.PlantNameMatcher.matches(r.name, name)
+        )
+        : null;
+      if (dup) {
+        dupWarn.textContent = `Similar plant already in catalog: ${dup.name}`;
+        dupWarn.classList.remove('hidden');
+      } else {
+        dupWarn.classList.add('hidden');
+      }
+    }
+
+    const saveBtn = $('#btnSavePlantRate');
+    if (saveBtn) {
+      saveBtn.disabled = !(name.length > 0 && (retail > 0 || wholesale > 0));
+    }
+  }
+
+  function openPlantRateDialog(rateObj = null) {
+    state.editingRateId = rateObj ? rateObj.id : null;
+    $('#plantRateDialogTitle').textContent = rateObj ? 'Edit Plant Rate' : 'Add Plant Rate';
+    $('#rateFormName').value = rateObj ? (rateObj.name || '') : '';
+    $('#rateFormCategory').value = rateObj ? (rateObj.category || '') : '';
+    $('#rateFormRetail').value = rateObj && Number(rateObj.retailPrice) > 0 ? formatEditable(rateObj.retailPrice) : '';
+    $('#rateFormWholesale').value = rateObj && Number(rateObj.wholesalePrice) > 0 ? formatEditable(rateObj.wholesalePrice) : '';
+
+    const delBtn = $('#btnDeletePlantRate');
+    if (delBtn) {
+      if (rateObj) delBtn.classList.remove('hidden');
+      else delBtn.classList.add('hidden');
+    }
+
+    const chipsEl = $('#rateFormCatChips');
+    if (chipsEl) {
+      chipsEl.innerHTML = '';
+      const cats = getDistinctRateCategories().slice(0, 6);
+      cats.forEach(cat => {
+        const cBtn = document.createElement('button');
+        cBtn.type = 'button';
+        cBtn.textContent = cat;
+        cBtn.className = 'px-2 py-0.5 rounded-full bg-gray-100 hover:bg-[#FDF2F4] hover:text-[#8B1527] text-[11px] font-semibold border border-gray-200';
+        cBtn.addEventListener('click', () => {
+          $('#rateFormCategory').value = cat;
         });
+        chipsEl.appendChild(cBtn);
       });
+    }
+
+    updatePlantRateDialogValidation();
+    openModal('plantRateDialogModal');
+    setTimeout(() => $('#rateFormName')?.focus(), 40);
+  }
+
+  async function submitPlantRateDialog() {
+    const name = String($('#rateFormName').value || '').trim();
+    const category = String($('#rateFormCategory').value || '').trim();
+    const retailPrice = Domain.round2(Math.max(0, Number($('#rateFormRetail').value) || 0));
+    const wholesalePrice = Domain.round2(Math.max(0, Number($('#rateFormWholesale').value) || 0));
+    if (!name || (retailPrice <= 0 && wholesalePrice <= 0)) {
+      showToast('Enter a plant name and at least one price > 0', 'error');
+      return;
+    }
+
+    const saved = await DB.saveRate({
+      id: state.editingRateId || undefined,
+      name,
+      category,
+      retailPrice,
+      wholesalePrice,
+      updatedAt: Date.now()
+    });
+    closeModal('plantRateDialogModal');
+    state.editingRateId = null;
+    renderRatesList();
+    renderItemsTable();
+    recalculateTotalsAndRender();
+    showToast(`Saved "${saved.name}"`, 'success');
+  }
+
+  function openRatePasteModal() {
+    const profile = DB.getBusinessProfile();
+    const style = profile.rateNameStyle || 'roman_with_hindi';
+    const labels = {
+      roman_with_hindi: 'Roman + Hindi',
+      english_with_hindi: 'English + Hindi',
+      as_written: 'As written'
+    };
+    $('#ratePromptStyleLabel').textContent = `Style: ${labels[style] || 'Roman + Hindi'}`;
+    if (window.CashmemoAiParser) {
+      $('#ratePromptPreviewText').textContent = window.CashmemoAiParser.AiPrompts.getRateListPrompt(style);
+    }
+    $('#ratePasteTextarea').value = '';
+    openModal('ratePasteAiModal');
+    setTimeout(() => $('#ratePasteTextarea')?.focus(), 40);
+  }
+
+  function openRateImportReviewModal(parsedEntries) {
+    if (!parsedEntries || parsedEntries.length === 0) {
+      showToast('No valid plant rates found to review', 'error');
+      return;
+    }
+    state.rateReviewItems = parsedEntries.map(e => ({
+      selected: true,
+      name: String(e.name || '').trim(),
+      category: String(e.category || '').trim(),
+      retailPrice: Domain.round2(Math.max(0, Number(e.retailPrice) || 0)),
+      wholesalePrice: Domain.round2(Math.max(0, Number(e.wholesalePrice) || 0))
+    }));
+    state.rateReviewPolicy = 'ADD_NEW_AND_UPDATE_EXISTING';
+    document.querySelectorAll('input[name="rateImportPolicy"]').forEach(r => {
+      r.checked = r.value === state.rateReviewPolicy;
+    });
+    renderRateImportReviewList();
+    openModal('rateImportReviewModal');
+  }
+
+  function updateRateImportReviewSummary() {
+    const selected = state.rateReviewItems.filter(it => it.selected && it.name && (it.retailPrice > 0 || it.wholesalePrice > 0));
+    const sim = DB.simulateImportRates(selected, state.rateReviewPolicy);
+    $('#rateImportSummaryText').textContent = `${sim.added} added, ${sim.updated} updated, ${sim.unchanged} unchanged`;
+    $('#rateImportSelectedCount').textContent = `${selected.length} of ${state.rateReviewItems.length} selected`;
+    $('#btnConfirmRateImport').disabled = selected.length === 0;
+  }
+
+  function renderRateImportReviewList() {
+    const container = $('#rateImportPreviewList');
+    if (!container) return;
+    container.innerHTML = '';
+
+    state.rateReviewItems.forEach((item, idx) => {
+      const row = document.createElement('div');
+      row.className = 'bg-white border border-[#E2D9D0] rounded-xl p-2.5 flex flex-wrap items-center gap-2 text-xs';
+      row.innerHTML = `
+        <input type="checkbox" data-idx="${idx}" class="rev-rate-chk rounded text-[#8B1527]" ${item.selected ? 'checked' : ''} />
+        <input type="text" data-idx="${idx}" class="rev-rate-name flex-1 min-w-[140px] border border-gray-300 rounded-lg px-2 py-1 font-bold" value="${escapeHtml(item.name)}" placeholder="Name" />
+        <input type="text" data-idx="${idx}" class="rev-rate-cat w-28 border border-gray-300 rounded-lg px-2 py-1" value="${escapeHtml(item.category)}" placeholder="Category" />
+        <div class="flex items-center gap-1 font-mono">
+          <span class="text-[10px] font-bold text-[#8B1527]">R:</span>
+          <input type="number" step="any" min="0" data-idx="${idx}" class="rev-rate-ret w-20 border border-gray-300 rounded-lg px-2 py-1 text-right font-bold" value="${escapeHtml(item.retailPrice)}" />
+        </div>
+        <div class="flex items-center gap-1 font-mono">
+          <span class="text-[10px] font-bold text-[#1B6B3A]">W:</span>
+          <input type="number" step="any" min="0" data-idx="${idx}" class="rev-rate-wh w-20 border border-gray-300 rounded-lg px-2 py-1 text-right font-bold" value="${escapeHtml(item.wholesalePrice)}" />
+        </div>
+      `;
       container.appendChild(row);
     });
+
+    container.querySelectorAll('.rev-rate-chk').forEach(chk => {
+      chk.addEventListener('change', (e) => {
+        state.rateReviewItems[Number(e.target.dataset.idx)].selected = e.target.checked;
+        updateRateImportReviewSummary();
+      });
+    });
+    container.querySelectorAll('.rev-rate-name').forEach(inp => {
+      inp.addEventListener('input', (e) => {
+        state.rateReviewItems[Number(e.target.dataset.idx)].name = e.target.value.trim();
+        updateRateImportReviewSummary();
+      });
+    });
+    container.querySelectorAll('.rev-rate-cat').forEach(inp => {
+      inp.addEventListener('input', (e) => {
+        state.rateReviewItems[Number(e.target.dataset.idx)].category = e.target.value.trim();
+        updateRateImportReviewSummary();
+      });
+    });
+    container.querySelectorAll('.rev-rate-ret').forEach(inp => {
+      inp.addEventListener('input', (e) => {
+        state.rateReviewItems[Number(e.target.dataset.idx)].retailPrice = Math.max(0, Number(e.target.value) || 0);
+        updateRateImportReviewSummary();
+      });
+    });
+    container.querySelectorAll('.rev-rate-wh').forEach(inp => {
+      inp.addEventListener('input', (e) => {
+        state.rateReviewItems[Number(e.target.dataset.idx)].wholesalePrice = Math.max(0, Number(e.target.value) || 0);
+        updateRateImportReviewSummary();
+      });
+    });
+
+    updateRateImportReviewSummary();
+  }
+
+  async function confirmRateImportReview() {
+    const selected = state.rateReviewItems.filter(it => it.selected && it.name && (it.retailPrice > 0 || it.wholesalePrice > 0));
+    if (selected.length === 0) return;
+    const res = await DB.importPlantRates(selected, state.rateReviewPolicy);
+    closeModal('rateImportReviewModal');
+    renderRatesList();
+    renderItemsTable();
+    recalculateTotalsAndRender();
+    showToast(`Imported: ${res.added || 0} added, ${res.updated || 0} updated`, 'success');
   }
 
   function openHistoryDrawer() {
@@ -1756,11 +2159,169 @@
     });
     $('#btnConfirmSettle')?.addEventListener('click', submitSettleDue);
 
-    // Ledger -> Rates basic search (full dialog in Phase 2)
+    // Ledger -> Plant Rates Tab, CRUD Dialog, Export CSV/JSON & Paste/Import Review
     $('#ratesSearchInput')?.addEventListener('input', renderRatesList);
-    $('#btnAddNewRateModal')?.addEventListener('click', () => {
-      showToast('Full Plant Rate editor will be added in Phase 2', 'info');
+    $('#ratesSortSelect')?.addEventListener('change', renderRatesList);
+    $('#btnAddNewRateModal')?.addEventListener('click', () => openPlantRateDialog(null));
+    $('#btnEmptyRateManual')?.addEventListener('click', () => openPlantRateDialog(null));
+    $('#btnEmptyRateImport')?.addEventListener('click', () => $('#ratesImportFileInput')?.click());
+    $('#btnEmptyRatePaste')?.addEventListener('click', openRatePasteModal);
+    $('#btnPasteAiRates')?.addEventListener('click', openRatePasteModal);
+
+    $('#btnRatesEngineGemini')?.addEventListener('click', async () => {
+      await DB.saveBusinessProfile({ ...DB.getBusinessProfile(), scanEngine: 'gemini' });
+      renderRateEngineControls();
     });
+    $('#btnRatesEngineOther')?.addEventListener('click', async () => {
+      await DB.saveBusinessProfile({ ...DB.getBusinessProfile(), scanEngine: 'other_ai' });
+      renderRateEngineControls();
+    });
+    document.querySelectorAll('.rate-style-chip').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        await DB.saveBusinessProfile({ ...DB.getBusinessProfile(), rateNameStyle: btn.dataset.style });
+        renderRateEngineControls();
+      });
+    });
+
+    $('#btnRatesScanList')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      $('#ratesOverflowDropdown')?.classList.add('hidden');
+      $('#ratesScanMenu')?.classList.toggle('hidden');
+    });
+    $('#btnEmptyRateScan')?.addEventListener('click', () => {
+      const inp = $('#ratesScanFileInput');
+      if (inp) { inp.removeAttribute('capture'); inp.click(); }
+    });
+    $('#btnRatesScanCamera')?.addEventListener('click', () => {
+      $('#ratesScanMenu')?.classList.add('hidden');
+      const inp = $('#ratesScanFileInput');
+      if (inp) { inp.setAttribute('capture', 'environment'); inp.click(); }
+    });
+    $('#btnRatesScanGallery')?.addEventListener('click', () => {
+      $('#ratesScanMenu')?.classList.add('hidden');
+      const inp = $('#ratesScanFileInput');
+      if (inp) { inp.removeAttribute('capture'); inp.click(); }
+    });
+    $('#ratesScanFileInput')?.addEventListener('change', (e) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file) return;
+      showToast('OCR image scanning will connect in Phase 6 — use Paste AI text or Import CSV/JSON meanwhile', 'info');
+    });
+
+    $('#btnRatesOverflowMenu')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      $('#ratesScanMenu')?.classList.add('hidden');
+      $('#ratesOverflowDropdown')?.classList.toggle('hidden');
+    });
+    $('#btnImportRatesFile')?.addEventListener('click', () => {
+      $('#ratesOverflowDropdown')?.classList.add('hidden');
+      $('#ratesImportFileInput')?.click();
+    });
+    $('#btnExportRatesCsv')?.addEventListener('click', () => {
+      $('#ratesOverflowDropdown')?.classList.add('hidden');
+      const csv = window.CashmemoAiParser.exportPlantRatesCsv(DB.getAllRates());
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `plant_rates_${getTodayFormatted().replace(/\//g, '-')}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('Exported Plant Rates CSV', 'success');
+    });
+    $('#btnExportRatesJson')?.addEventListener('click', () => {
+      $('#ratesOverflowDropdown')?.classList.add('hidden');
+      const json = JSON.stringify(DB.getAllRates(), null, 2);
+      const blob = new Blob([json], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `plant_rates_${getTodayFormatted().replace(/\//g, '-')}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('Exported Plant Rates JSON', 'success');
+    });
+    $('#ratesImportFileInput')?.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const parsed = window.CashmemoAiParser.parseRateList(text);
+        openRateImportReviewModal(parsed);
+      } catch (err) {
+        showToast(`Failed reading rate file: ${err.message}`, 'error');
+      }
+    });
+
+    // Plant Rate Dialog
+    $('#rateFormName')?.addEventListener('input', updatePlantRateDialogValidation);
+    $('#rateFormRetail')?.addEventListener('input', updatePlantRateDialogValidation);
+    $('#rateFormWholesale')?.addEventListener('input', updatePlantRateDialogValidation);
+    $('#btnSavePlantRate')?.addEventListener('click', submitPlantRateDialog);
+    $('#btnDeletePlantRate')?.addEventListener('click', () => {
+      const id = state.editingRateId;
+      if (!id) return;
+      const rate = DB.getAllRates().find(r => String(r.id) === String(id));
+      showConfirmDialog({
+        title: 'Delete Plant Rate?',
+        message: `Remove "${rate ? rate.name : 'this plant'}" from Plant Rates?`,
+        okLabel: 'Delete',
+        onConfirm: async () => {
+          await DB.deleteRate(id);
+          closeModal('plantRateDialogModal');
+          state.editingRateId = null;
+          renderRatesList();
+          showToast('Deleted plant rate', 'info');
+        }
+      });
+    });
+
+    // Paste AI modal & Review modal
+    $('#btnCopyRatePrompt')?.addEventListener('click', async () => {
+      const text = $('#ratePromptPreviewText')?.textContent || '';
+      try {
+        await navigator.clipboard.writeText(text);
+        showToast('Copied AI rate-list prompt', 'success');
+      } catch (_e) {
+        showToast('Expand Preview prompt to copy manually', 'info');
+      }
+    });
+    $('#btnParseRatePaste')?.addEventListener('click', () => {
+      const raw = $('#ratePasteTextarea')?.value || '';
+      const parsed = window.CashmemoAiParser.parseRateList(raw);
+      if (parsed.length === 0) {
+        showToast('Could not detect any plant rates in pasted text', 'error');
+        return;
+      }
+      closeModal('ratePasteAiModal');
+      openRateImportReviewModal(parsed);
+    });
+
+    document.querySelectorAll('input[name="rateImportPolicy"]').forEach(radio => {
+      radio.addEventListener('change', (e) => {
+        state.rateReviewPolicy = e.target.value;
+        updateRateImportReviewSummary();
+      });
+    });
+    $('#btnRateReviewSelectAll')?.addEventListener('click', () => {
+      state.rateReviewItems.forEach(it => { it.selected = true; });
+      renderRateImportReviewList();
+    });
+    $('#btnRateReviewSelectNone')?.addEventListener('click', () => {
+      state.rateReviewItems.forEach(it => { it.selected = false; });
+      renderRateImportReviewList();
+    });
+    $('#btnRateReviewSwapWR')?.addEventListener('click', () => {
+      state.rateReviewItems.forEach(it => {
+        const tmp = it.retailPrice;
+        it.retailPrice = it.wholesalePrice;
+        it.wholesalePrice = tmp;
+      });
+      renderRateImportReviewList();
+    });
+    $('#btnConfirmRateImport')?.addEventListener('click', confirmRateImportReview);
 
     // History drawer filters
     $('#historySearchInput')?.addEventListener('input', renderHistoryDrawer);
@@ -1828,6 +2389,12 @@
       }
       if (!e.target.closest('#customerSuggestions') && e.target.id !== 'editorCustomerName') {
         hideCustomerSuggestions();
+      }
+      if (!e.target.closest('#ratesScanMenu') && !e.target.closest('#btnRatesScanList')) {
+        $('#ratesScanMenu')?.classList.add('hidden');
+      }
+      if (!e.target.closest('#ratesOverflowDropdown') && !e.target.closest('#btnRatesOverflowMenu')) {
+        $('#ratesOverflowDropdown')?.classList.add('hidden');
       }
     });
 

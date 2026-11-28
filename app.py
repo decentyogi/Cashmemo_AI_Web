@@ -21,6 +21,7 @@ from cashmemo_domain import (
     reconcile_customer_from_memos,
     reconcile_matched_customer,
     reconcile_all_customers,
+    plant_names_match,
 )
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -651,6 +652,111 @@ def delete_rate(rate_id):
         new_rates = [r for r in rates if str(r.get('id')) != str(rate_id)]
         write_json(rates_file, new_rates)
     return jsonify({"success": True, "deletedId": rate_id})
+
+
+@app.route('/api/rates/import', methods=['POST'])
+def import_rates():
+    """Import plant rates with PlantNameMatcher and policy (ADD_NEW_AND_UPDATE_EXISTING | ADD_NEW_ONLY | REPLACE_ALL)."""
+    data = request.get_json(silent=True) or {}
+    entries = data.get('rates') if isinstance(data.get('rates'), list) else []
+    policy = str(data.get('policy') or 'ADD_NEW_AND_UPDATE_EXISTING').strip().upper()
+    now_ms = int(time.time() * 1000)
+
+    clean_entries = []
+    for raw in entries:
+        if not isinstance(raw, dict):
+            continue
+        name = str(raw.get('name') or '').strip()
+        if not name:
+            continue
+        retail = round2(max(0.0, float(raw.get('retailPrice') or 0.0)))
+        wholesale = round2(max(0.0, float(raw.get('wholesalePrice') or 0.0)))
+        if retail <= 0 and wholesale <= 0:
+            continue
+        clean_entries.append({
+            "id": str(raw.get('id') or '').strip(),
+            "name": name,
+            "category": str(raw.get('category') or '').strip(),
+            "retailPrice": retail,
+            "wholesalePrice": wholesale,
+        })
+
+    with file_lock:
+        rates_file = data_path('rates.json')
+        existing = read_json(rates_file, [])
+        added = 0
+        updated = 0
+        unchanged = 0
+
+        if policy == 'REPLACE_ALL':
+            result_rates = []
+            for idx, entry in enumerate(clean_entries):
+                result_rates.append({
+                    "id": entry["id"] or f"pr_{now_ms + idx}_{os.urandom(2).hex()}",
+                    "name": entry["name"],
+                    "category": entry["category"],
+                    "retailPrice": entry["retailPrice"],
+                    "wholesalePrice": entry["wholesalePrice"],
+                    "updatedAt": now_ms,
+                })
+                added += 1
+            write_json(rates_file, result_rates)
+            return jsonify({
+                "success": True,
+                "added": added,
+                "updated": 0,
+                "unchanged": 0,
+                "rates": result_rates,
+            })
+
+        result_rates = list(existing)
+        for idx, entry in enumerate(clean_entries):
+            match_idx = None
+            for i, cur in enumerate(result_rates):
+                if plant_names_match(cur.get('name', ''), entry['name']):
+                    match_idx = i
+                    break
+
+            if match_idx is not None:
+                if policy == 'ADD_NEW_ONLY':
+                    unchanged += 1
+                    continue
+                cur = result_rates[match_idx]
+                same_cat = (entry['category'] or cur.get('category', '')) == cur.get('category', '')
+                same_ret = abs(float(cur.get('retailPrice') or 0) - entry['retailPrice']) <= 0.009
+                same_wh = abs(float(cur.get('wholesalePrice') or 0) - entry['wholesalePrice']) <= 0.009
+                same_name = cur.get('name', '') == entry['name']
+                if same_name and same_cat and same_ret and same_wh:
+                    unchanged += 1
+                    continue
+                result_rates[match_idx] = {
+                    **cur,
+                    "name": entry['name'],
+                    "category": entry['category'] or cur.get('category', ''),
+                    "retailPrice": entry['retailPrice'],
+                    "wholesalePrice": entry['wholesalePrice'],
+                    "updatedAt": now_ms,
+                }
+                updated += 1
+            else:
+                result_rates.append({
+                    "id": entry["id"] or f"pr_{now_ms + idx}_{os.urandom(2).hex()}",
+                    "name": entry["name"],
+                    "category": entry["category"],
+                    "retailPrice": entry["retailPrice"],
+                    "wholesalePrice": entry["wholesalePrice"],
+                    "updatedAt": now_ms,
+                })
+                added += 1
+
+        write_json(rates_file, result_rates)
+        return jsonify({
+            "success": True,
+            "added": added,
+            "updated": updated,
+            "unchanged": unchanged,
+            "rates": result_rates,
+        })
 
 
 # =========================================================================
