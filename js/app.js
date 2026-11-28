@@ -3807,16 +3807,30 @@
     }
   }
 
+  function syncStickyHeaderOffset() {
+    const nav = $('#appNavbar');
+    const hdr = $('#reviewStickyHeader');
+    if (nav && hdr) {
+      hdr.style.top = (nav.offsetHeight + 4) + 'px';
+    }
+  }
+
   async function bootstrap() {
     try {
       window.history.replaceState({ view: 'review', ledgerTab: 'customers' }, '', '#review');
     } catch (_e) {}
     DB.onConnectionStatusChange(updateConnectionChip);
     bindEvents();
+    syncStickyHeaderOffset();
+    window.addEventListener('resize', syncStickyHeaderOffset);
+    if (typeof ResizeObserver !== 'undefined' && $('#appNavbar')) {
+      new ResizeObserver(syncStickyHeaderOffset).observe($('#appNavbar'));
+    }
     syncSlipThemeFromProfile();
     resetBlankMemo();
     const conn = await DB.initDatabase();
     updateConnectionChip(conn);
+    syncStickyHeaderOffset();
     syncSlipThemeFromProfile();
     updateNavbarShopInfo();
     updateLedgerTabCounts();
