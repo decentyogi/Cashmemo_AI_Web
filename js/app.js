@@ -156,6 +156,7 @@
       return true;
     }
     const order = [
+      'upiQrModal',
       'shareSheetModal',
       'rateImportReviewModal',
       'ratePasteAiModal',
@@ -1573,14 +1574,13 @@
           loadMemoIntoEditor(bill);
         });
         row.querySelector('.btn-prof-bill-print').addEventListener('click', () => {
-          loadMemoIntoEditor(bill);
-          setTimeout(() => window.print(), 100);
+          printMemoDocument(bill);
         });
         row.querySelector('.btn-prof-bill-jpeg').addEventListener('click', () => {
-          showToast('JPEG export will be enabled in Phase 5; use Print for now', 'info');
+          exportBillJpegWithToast(bill);
         });
         row.querySelector('.btn-prof-bill-pdf').addEventListener('click', () => {
-          showToast('PDF export will be enabled in Phase 5; use Print for now', 'info');
+          exportBillPdfWithToast(bill);
         });
 
         listEl.appendChild(row);
@@ -2190,16 +2190,9 @@
 
           card.querySelector('.btn-hist-edit').addEventListener('click', () => loadMemoIntoEditor(m));
           card.querySelector('.btn-hist-dup').addEventListener('click', () => duplicateMemoToEditor(m));
-          card.querySelector('.btn-hist-print').addEventListener('click', () => {
-            loadMemoIntoEditor(m);
-            setTimeout(() => window.print(), 100);
-          });
-          card.querySelector('.btn-hist-jpeg').addEventListener('click', () => {
-            showToast('JPEG export will be connected in Phase 5; use Print for now', 'info');
-          });
-          card.querySelector('.btn-hist-pdf').addEventListener('click', () => {
-            showToast('PDF export will be connected in Phase 5; use Print for now', 'info');
-          });
+          card.querySelector('.btn-hist-print').addEventListener('click', () => printMemoDocument(m));
+          card.querySelector('.btn-hist-jpeg').addEventListener('click', () => exportBillJpegWithToast(m));
+          card.querySelector('.btn-hist-pdf').addEventListener('click', () => exportBillPdfWithToast(m));
           card.querySelector('.btn-hist-text').addEventListener('click', () => shareBillTextSummary(m));
           card.querySelector('.btn-hist-del').addEventListener('click', () => {
             showConfirmDialog({
@@ -2283,166 +2276,148 @@
   // =========================================================================
   // Slip Preview (Classic & Modern - NO hardcoded dummy fallbacks)
   // =========================================================================
+  function buildCurrentMemoSnapshot(calcInput = null) {
+    const calc = calcInput || getCalculation();
+    const validItems = state.items
+      .filter(it => String(it.description || '').trim() !== '' || (Number(it.rate) || 0) > 0)
+      .map(it => {
+        const q = Number(it.quantity !== undefined ? it.quantity : it.qty) || 0;
+        const r = Number(it.rate) || 0;
+        return {
+          description: String(it.description || '').trim(),
+          quantity: q,
+          rate: r,
+          amount: Domain.round2(q * r)
+        };
+      });
+
+    return {
+      memoNumber: $('#editorMemoNumber')?.value || state.memoNumber || '',
+      date: $('#editorDate')?.value || state.date || getTodayFormatted(),
+      customerName: $('#editorCustomerName')?.value || state.customerName || '',
+      customerMobile: $('#editorCustomerMobile')?.value || state.customerMobile || '',
+      customerAddress: $('#editorCustomerAddress')?.value || state.customerAddress || '',
+      items: validItems,
+      subtotal: calc.subtotal,
+      discount: Number(state.discount) || 0,
+      discountType: state.discountType,
+      taxPercentage: Number(state.taxPercentage) || 0,
+      taxAmount: calc.taxAmount,
+      previousDues: Number(state.previousDues) || 0,
+      grandTotal: calc.grandTotal,
+      paidAmount: calc.effectivePaid,
+      balanceDue: calc.balanceDue,
+      paymentMethod: state.paymentMethod || 'Cash',
+      paymentStatusNote: calc.balanceDue > 0.009 ? (String(state.dueNote || '').trim() || 'Carry Forward') : 'Fully Paid',
+      isWholesale: Boolean(state.isWholesale)
+    };
+  }
+
+  function getActiveLayoutKey() {
+    return state.slipTheme === 'modern' ? 'modern_receipt' : 'classic_nursery';
+  }
+
+  function exportBillJpegWithToast(memo) {
+    try {
+      const targetMemo = memo || buildCurrentMemoSnapshot();
+      const pages = window.CashmemoBillRenderer.exportBillAsJpegs(
+        targetMemo,
+        DB.getBusinessProfile(),
+        getActiveLayoutKey()
+      );
+      showToast(`Exported ${pages.length} JPEG ${pages.length === 1 ? 'page' : 'pages'}`, 'success');
+      return pages;
+    } catch (e) {
+      showToast(`JPEG export failed: ${e.message}`, 'error');
+      return [];
+    }
+  }
+
+  function exportBillPdfWithToast(memo) {
+    try {
+      const targetMemo = memo || buildCurrentMemoSnapshot();
+      const res = window.CashmemoBillRenderer.exportBillAsPdf(
+        targetMemo,
+        DB.getBusinessProfile(),
+        getActiveLayoutKey()
+      );
+      showToast(`Exported ${res.pagesCount}-page PDF`, 'success');
+      return res;
+    } catch (e) {
+      showToast(`PDF export failed: ${e.message}`, 'error');
+      return null;
+    }
+  }
+
+  function printMemoDocument(memo) {
+    const container = $('#slipPreviewContainer');
+    const targetMemo = memo || buildCurrentMemoSnapshot();
+    window.CashmemoBillRenderer.renderBillIntoElement(
+      container,
+      targetMemo,
+      DB.getBusinessProfile(),
+      getActiveLayoutKey()
+    );
+    const onAfter = () => {
+      window.removeEventListener('afterprint', onAfter);
+      renderSlipPreview();
+    };
+    window.addEventListener('afterprint', onAfter);
+    setTimeout(() => window.print(), 80);
+  }
+
+  function updateUpiQrModalView() {
+    const profile = DB.getBusinessProfile();
+    const rawAmt = String($('#upiQrAmountInput')?.value || '').trim();
+    const amt = rawAmt === '' ? 0 : Math.max(0, Number(rawAmt) || 0);
+    const note = state.upiQrNote || 'Nursery Bill';
+    const uri = Domain.buildUpiUri(
+      profile.upiVpa,
+      profile.shopNameEnglish || profile.shopNameHindi || 'Nursery',
+      amt,
+      note
+    );
+    $('#upiQrVpaLabel').textContent = profile.upiVpa || '';
+    $('#upiQrStatusText').textContent = amt > 0.009
+      ? `Fixed amount: ₹ ${window.CashmemoBillRenderer.formatIndianNumber(amt)} (${note})`
+      : 'Permanent QR (customer enters amount in UPI app)';
+
+    const box = $('#upiQrBox');
+    if (box && window.QRCode && uri) {
+      box.innerHTML = '';
+      new window.QRCode(box, {
+        text: uri,
+        width: 220,
+        height: 220,
+        colorDark: '#1F1A1C',
+        colorLight: '#FFFFFF',
+        correctLevel: window.QRCode.CorrectLevel.M
+      });
+    }
+  }
+
+  function openUpiQrModal(defaultAmount, note = 'Plant Purchase') {
+    const profile = DB.getBusinessProfile();
+    if (!Domain.isValidUpiVpa(profile.upiVpa)) {
+      showToast('Set a valid UPI ID in Settings first', 'error');
+      return;
+    }
+    state.upiQrNote = note;
+    $('#upiQrAmountInput').value = defaultAmount > 0.009 ? formatEditable(defaultAmount) : '';
+    updateUpiQrModalView();
+    openModal('upiQrModal');
+  }
+
   function renderSlipPreview(calcInput = null) {
     const container = $('#slipPreviewContainer');
-    if (!container) return;
-    const calc = calcInput || getCalculation();
-    const profile = DB.getBusinessProfile();
-    const memoNum = $('#editorMemoNumber')?.value || state.memoNumber || '';
-    const dateVal = $('#editorDate')?.value || state.date || '';
-    const custName = $('#editorCustomerName')?.value || state.customerName || '';
-    const custMobile = $('#editorCustomerMobile')?.value || state.customerMobile || '';
-    const custAddress = $('#editorCustomerAddress')?.value || state.customerAddress || '';
-    const cleanGstin = Domain.cleanGstin(profile.gstin);
-
-    const addressJoined = [profile.addressLine1, profile.addressLine2].filter(Boolean).join(', ');
-    const validItems = state.items.filter(it =>
-      String(it.description || '').trim() !== '' || (Number(it.rate) || 0) > 0
+    if (!container || !window.CashmemoBillRenderer) return;
+    const snapshot = buildCurrentMemoSnapshot(calcInput);
+    window.CashmemoBillRenderer.renderBillIntoElement(
+      container,
+      snapshot,
+      DB.getBusinessProfile(),
+      getActiveLayoutKey()
     );
-
-    const minRows = 10;
-    const rowsHtml = [];
-    for (let i = 0; i < Math.max(validItems.length, minRows); i++) {
-      const it = validItems[i];
-      if (it) {
-        const qVal = Number(it.quantity !== undefined ? it.quantity : it.qty) || 0;
-        const qtyStr = Number.isInteger(qVal) ? String(qVal) : Domain.round2(qVal);
-        rowsHtml.push(`
-          <tr>
-            <td class="text-center w-8">${i + 1}</td>
-            <td class="font-medium">${escapeHtml(it.description)}</td>
-            <td class="text-center font-mono">${escapeHtml(qtyStr)}</td>
-            <td class="text-right font-mono">${escapeHtml(formatNumberIn(it.rate))}</td>
-            <td class="text-right font-mono font-semibold">${escapeHtml(formatNumberIn(it.amount))}</td>
-          </tr>
-        `);
-      } else {
-        rowsHtml.push(`
-          <tr>
-            <td class="text-center text-transparent">.</td><td></td><td></td><td></td><td></td>
-          </tr>
-        `);
-      }
-    }
-
-    const wordsTarget = calc.totalPayable > 0 ? calc.totalPayable : calc.grandTotal;
-    const wordsText = window.NumberToWordsConverter
-      ? window.NumberToWordsConverter.convertToIndianRupees(wordsTarget)
-      : 'Zero Rupees Only';
-
-    const validUpi = Domain.isValidUpiVpa(profile.upiVpa);
-    const qrAmount = Domain.resolveBillQrAmount(calc.effectivePaid, calc.totalPayable, calc.balanceDue);
-    const isModern = state.slipTheme === 'modern';
-
-    const statusBadge = calc.balanceDue > 0.009
-      ? `<span class="inline-block px-2 py-0.5 text-[10px] font-bold rounded border border-[#C62828]/40 bg-[#FFF1F2] text-[#C62828]">Balance Due: ${escapeHtml(formatInr(calc.balanceDue))}</span>`
-      : `<span class="inline-block px-2 py-0.5 text-[10px] font-bold rounded border border-[#1B6B3A]/40 bg-[#E6F4EA] text-[#1B6B3A]">PAID</span>`;
-
-    const qrBlockHtml = validUpi
-      ? `<div class="text-center">
-           <div id="slipQrBox" class="upi-qr-container inline-block p-1 bg-white border border-gray-300 rounded"></div>
-           <div class="text-[9px] text-gray-600 font-mono mt-0.5">Scan & Pay (UPI)</div>
-         </div>`
-      : '';
-
-    container.innerHTML = `
-      <div class="cashmemo-slip ${isModern ? 'border border-gray-300 p-4' : ''}">
-        <div class="${isModern ? '' : 'cashmemo-slip-outer-border'}">
-          <div class="${isModern ? '' : 'cashmemo-slip-inner-border'} space-y-2.5 text-xs">
-            <div class="text-center border-b border-[#8B1527]/30 pb-2">
-              <div class="flex justify-between items-center text-[10px] font-bold mb-1">
-                <span>${isModern ? 'CASH MEMO' : 'कैश मेमो / CASH MEMO'}</span>
-                ${profile.phoneNumber ? `<span>Mo.: ${escapeHtml(profile.phoneNumber)}</span>` : '<span></span>'}
-              </div>
-              ${profile.shopNameHindi ? `<div class="slip-title-hindi text-xl leading-tight">${escapeHtml(profile.shopNameHindi)}</div>` : ''}
-              ${profile.shopNameEnglish ? `<div class="text-sm font-black uppercase tracking-wide">${escapeHtml(profile.shopNameEnglish)}</div>` : ''}
-              ${profile.tagline ? `<div class="text-[10px] opacity-90">${escapeHtml(profile.tagline)}</div>` : ''}
-              ${addressJoined ? `<div class="text-[10px] font-semibold mt-0.5">${escapeHtml(addressJoined)}</div>` : ''}
-              ${cleanGstin ? `<div class="text-[10px] font-mono">GSTIN: ${escapeHtml(cleanGstin)}</div>` : ''}
-            </div>
-
-            <div class="flex justify-between items-start gap-2 text-[11px] bg-[#8B1527]/[0.03] p-2 rounded border border-[#8B1527]/20">
-              <div class="space-y-0.5 flex-1">
-                <div><span class="font-bold">To:</span> ${escapeHtml(custName || '—')}</div>
-                ${custMobile ? `<div><span class="font-bold">Mo.:</span> ${escapeHtml(custMobile)}</div>` : ''}
-                ${custAddress ? `<div><span class="font-bold">Address:</span> ${escapeHtml(custAddress)}</div>` : ''}
-              </div>
-              <div class="text-right shrink-0 space-y-0.5 font-mono">
-                <div><span class="font-bold">No.:</span> ${escapeHtml(memoNum)}</div>
-                <div><span class="font-bold">Date:</span> ${escapeHtml(dateVal)}</div>
-              </div>
-            </div>
-
-            <table class="slip-table">
-              <thead>
-                <tr>
-                  <th class="w-8">Sr</th>
-                  <th class="text-left">Particulars</th>
-                  <th class="w-14">Qty</th>
-                  <th class="w-20 text-right">Rate</th>
-                  <th class="w-24 text-right">Amount</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${rowsHtml.join('')}
-              </tbody>
-            </table>
-
-            <div class="grid grid-cols-12 gap-2 pt-1 items-end">
-              <div class="col-span-7 space-y-2">
-                <div class="slip-words text-[11px] leading-snug">
-                  <span class="font-bold not-italic">${isModern ? 'In Words:' : 'शब्दों में:'}</span> ${escapeHtml(wordsText)}
-                </div>
-                <div>${statusBadge}</div>
-                ${qrBlockHtml}
-              </div>
-              <div class="col-span-5 text-[11px] space-y-1 border border-[#8B1527]/30 rounded p-2 bg-[#8B1527]/[0.02]">
-                <div class="flex justify-between"><span>Subtotal:</span><span class="font-mono">${escapeHtml(formatInr(calc.subtotal))}</span></div>
-                ${calc.overallDiscountAmount > 0 ? `<div class="flex justify-between"><span>Discount:</span><span class="font-mono">- ${escapeHtml(formatInr(calc.overallDiscountAmount))}</span></div>` : ''}
-                ${calc.taxAmount > 0 ? `<div class="flex justify-between"><span>Tax:</span><span class="font-mono">+ ${escapeHtml(formatInr(calc.taxAmount))}</span></div>` : ''}
-                <div class="flex justify-between font-bold border-t border-[#8B1527]/30 pt-1"><span>Grand Total:</span><span class="font-mono">${escapeHtml(formatInr(calc.grandTotal))}</span></div>
-                ${calc.previousDues > 0 ? `<div class="flex justify-between"><span>Prev Dues:</span><span class="font-mono">${escapeHtml(formatInr(calc.previousDues))}</span></div>` : ''}
-                ${calc.previousDues > 0 ? `<div class="flex justify-between font-bold"><span>Total Payable:</span><span class="font-mono">${escapeHtml(formatInr(calc.totalPayable))}</span></div>` : ''}
-                <div class="flex justify-between"><span>Paid (${escapeHtml(state.paymentMethod)}):</span><span class="font-mono">${escapeHtml(formatInr(calc.effectivePaid))}</span></div>
-                <div class="flex justify-between font-black border-t border-[#8B1527]/30 pt-1">
-                  <span>Balance Due:</span><span class="font-mono">${escapeHtml(formatInr(calc.balanceDue))}</span>
-                </div>
-              </div>
-            </div>
-
-            <div class="flex justify-between items-end pt-2 border-t border-[#8B1527]/20 text-[10px]">
-              <div class="italic">${escapeHtml(profile.termsAndFooter || '')}</div>
-              <div class="digital-signature-badge font-bold">
-                ${escapeHtml(profile.authorizedSignatory || profile.shopNameEnglish || profile.shopNameHindi || 'Authorized Signatory')}
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    `;
-
-    if (validUpi && window.QRCode) {
-      const qrBox = document.getElementById('slipQrBox');
-      if (qrBox) {
-        qrBox.innerHTML = '';
-        const upiUri = Domain.buildUpiUri(
-          profile.upiVpa,
-          profile.shopNameEnglish || profile.shopNameHindi || 'Nursery',
-          qrAmount,
-          `Memo #${memoNum}`
-        );
-        if (upiUri) {
-          new window.QRCode(qrBox, {
-            text: upiUri,
-            width: 82,
-            height: 82,
-            colorDark: '#1F1A1C',
-            colorLight: '#FFFFFF',
-            correctLevel: window.QRCode.CorrectLevel.M
-          });
-        }
-      }
-    }
   }
 
   // =========================================================================
@@ -2640,40 +2615,48 @@
     });
     $('#btnSharePrintMemo')?.addEventListener('click', () => {
       closeModal('shareSheetModal');
-      setTimeout(() => window.print(), 80);
+      printMemoDocument(buildCurrentMemoSnapshot());
     });
     $('#btnShareAsJpeg')?.addEventListener('click', () => {
-      showToast('JPEG renderer will be connected in Phase 5; use Print for now', 'info');
+      closeModal('shareSheetModal');
+      exportBillJpegWithToast(buildCurrentMemoSnapshot());
     });
     $('#btnShareAsPdf')?.addEventListener('click', () => {
-      showToast('PDF exporter will be connected in Phase 5; use Print for now', 'info');
+      closeModal('shareSheetModal');
+      exportBillPdfWithToast(buildCurrentMemoSnapshot());
     });
     $('#btnShareTextSummary')?.addEventListener('click', async () => {
-      const calc = getCalculation();
-      const lines = [
-        `Memo #${state.memoNumber} (${state.date})`,
-        state.customerName ? `Customer: ${state.customerName}` : '',
-        ...state.items.filter(it => it.description).map((it, i) => `${i + 1}. ${it.description} (${it.quantity} x ₹${it.rate} = ₹${it.amount})`),
-        `Grand Total: ${formatInr(calc.grandTotal)}`,
-        `Paid: ${formatInr(calc.effectivePaid)}`,
-        calc.balanceDue > 0.009 ? `Balance Due: ${formatInr(calc.balanceDue)}` : 'Status: PAID'
-      ].filter(Boolean).join('\n');
-      try {
-        await navigator.clipboard.writeText(lines);
-        showToast('Copied bill summary to clipboard', 'success');
-      } catch (_e) {
-        showToast('Summary ready', 'info');
-      }
+      await shareBillTextSummary(buildCurrentMemoSnapshot());
       closeModal('shareSheetModal');
     });
     $('#btnShareUpiQr')?.addEventListener('click', () => {
-      const profile = DB.getBusinessProfile();
-      if (!Domain.isValidUpiVpa(profile.upiVpa)) {
-        showToast('Set a valid UPI ID in Settings first', 'error');
+      const calc = getCalculation();
+      const qrAmt = Domain.resolveBillQrAmount(calc.effectivePaid, calc.totalPayable, calc.balanceDue);
+      closeModal('shareSheetModal');
+      openUpiQrModal(qrAmt, `Memo #${state.memoNumber || ''}`);
+    });
+
+    // UPI QR Modal controls
+    $('#upiQrAmountInput')?.addEventListener('input', updateUpiQrModalView);
+    $('#btnUpiQrClearAmt')?.addEventListener('click', () => {
+      $('#upiQrAmountInput').value = '';
+      updateUpiQrModalView();
+    });
+    $('#btnUpiQrToggleFull')?.addEventListener('click', () => {
+      const card = $('#upiQrCard');
+      if (card) card.classList.toggle('max-w-2xl');
+    });
+    $('#btnUpiQrSavePng')?.addEventListener('click', () => {
+      const canvas = document.querySelector('#upiQrBox canvas');
+      if (!canvas) {
+        showToast('QR image not ready', 'error');
         return;
       }
-      closeModal('shareSheetModal');
-      document.getElementById('slipQrBox')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      const a = document.createElement('a');
+      a.href = canvas.toDataURL('image/png');
+      a.download = `UPI_QR_${(state.upiQrNote || 'Nursery').replace(/[^A-Za-z0-9_-]/g, '_')}.png`;
+      a.click();
+      showToast('Saved QR image', 'success');
     });
 
     // Browser Back button navigation (returns from Ledger to Review preserving draft)
@@ -3028,15 +3011,32 @@
   // =========================================================================
   // Boot
   // =========================================================================
+  function syncSlipThemeFromProfile() {
+    const profile = DB.getBusinessProfile();
+    state.slipTheme = profile.billExportLayout === 'modern_receipt' ? 'modern' : 'traditional';
+    const tradBtn = $('#themeSelectTraditional');
+    const modBtn = $('#themeSelectModern');
+    if (tradBtn && modBtn) {
+      tradBtn.className = state.slipTheme === 'traditional'
+        ? 'px-2.5 py-1 text-xs font-bold rounded-l-md bg-[#8B1527] text-white transition-colors'
+        : 'px-2.5 py-1 text-xs font-semibold rounded-l-md bg-gray-100 text-gray-700 hover:bg-gray-200 transition-colors';
+      modBtn.className = state.slipTheme === 'modern'
+        ? 'px-2.5 py-1 text-xs font-bold rounded-r-md bg-[#8B1527] text-white transition-colors'
+        : 'px-2.5 py-1 text-xs font-semibold rounded-r-md bg-gray-100 text-gray-700 hover:bg-gray-200 transition-colors';
+    }
+  }
+
   async function bootstrap() {
     try {
       window.history.replaceState({ view: 'review', ledgerTab: 'customers' }, '', '#review');
     } catch (_e) {}
     DB.onConnectionStatusChange(updateConnectionChip);
     bindEvents();
+    syncSlipThemeFromProfile();
     resetBlankMemo();
     const conn = await DB.initDatabase();
     updateConnectionChip(conn);
+    syncSlipThemeFromProfile();
     updateNavbarShopInfo();
     updateLedgerTabCounts();
     if (!state.currentMemoId && !hasUnsavedDraftContent()) {

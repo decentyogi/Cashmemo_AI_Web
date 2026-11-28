@@ -268,18 +268,46 @@ body {
     visibility: hidden !important;
   }
 
-  /* Make Bill Print Area take 100% of printed sheet */
-  #billPrintArea {
+  /* Make Bill Print Area take 100% of printed sheet across multi-page layouts */
+  #viewReview,
+  #viewReview > section,
+  .bill-preview-scroll-wrap,
+  #billPrintArea,
+  #slipPreviewContainer {
     display: block !important;
     visibility: visible !important;
     width: 100% !important;
     max-width: 100% !important;
+    max-height: none !important;
+    height: auto !important;
+    overflow: visible !important;
     margin: 0 auto !important;
     padding: 0 !important;
     box-shadow: none !important;
     border-radius: 0 !important;
-    page-break-after: avoid !important;
-    page-break-inside: avoid !important;
+  }
+
+  #viewLedger,
+  #viewHistory,
+  #customerFormModal,
+  #customerProfileModal,
+  #plantRateDialogModal,
+  #ratePasteAiModal,
+  #rateImportReviewModal,
+  #shareSheetModal,
+  #upiQrModal,
+  #confirmDialogModal {
+    display: none !important;
+    visibility: hidden !important;
+  }
+
+  .slip-page-break {
+    page-break-after: always !important;
+    break-after: page !important;
+  }
+  .slip-page-break:last-child {
+    page-break-after: auto !important;
+    break-after: auto !important;
   }
 
   .cashmemo-slip {
