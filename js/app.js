@@ -38,6 +38,8 @@
     activeProfileCustomerId: null,
     settlingCustomerId: null,
     activeRateDropdownRowIndex: -1,
+    activeItemIndex: 0,
+    lastAutoAppliedTierKey: '',
     editingRateId: null,
     ratesSort: 'az',             // 'az' | 'recent' | 'price_asc' | 'price_desc'
     ratesSelectedCategory: 'ALL',
@@ -151,6 +153,7 @@
       return true;
     }
     const order = [
+      'shareSheetModal',
       'rateImportReviewModal',
       'ratePasteAiModal',
       'plantRateDialogModal',
@@ -202,11 +205,23 @@
   }
 
   // =========================================================================
-  // View Switching (Review / Ledger)
+  // View Switching (Review / Ledger) & Browser History View Stack
   // =========================================================================
-  function switchView(viewName, ledgerTab = state.ledgerTab) {
+  function switchView(viewName, ledgerTab = state.ledgerTab, { fromPopstate = false } = {}) {
+    const prevView = state.currentView;
+    const prevTab = state.ledgerTab;
     state.currentView = viewName;
     if (ledgerTab) state.ledgerTab = ledgerTab;
+
+    if (!fromPopstate && (prevView !== viewName || (viewName === 'ledger' && prevTab !== state.ledgerTab))) {
+      try {
+        window.history.pushState(
+          { view: viewName, ledgerTab: state.ledgerTab },
+          '',
+          `#${viewName}${viewName === 'ledger' ? '-' + state.ledgerTab : ''}`
+        );
+      } catch (_e) {}
+    }
 
     const viewReview = $('#viewReview');
     const viewLedger = $('#viewLedger');
@@ -328,11 +343,98 @@
     }
   }
 
+  function autoCapitalizeWordsPreserveCaret(inputEl) {
+    if (!inputEl) return;
+    const raw = inputEl.value;
+    const next = raw.replace(/(^|\s)([a-z])/g, (_, sep, ch) => sep + ch.toUpperCase());
+    if (next !== raw) {
+      const start = inputEl.selectionStart;
+      const end = inputEl.selectionEnd;
+      inputEl.value = next;
+      try { inputEl.setSelectionRange(start, end); } catch (_e) {}
+    }
+  }
+
+  function autoCapitalizeSentencePreserveCaret(inputEl) {
+    if (!inputEl) return;
+    const raw = inputEl.value;
+    const next = raw
+      .replace(/^(\s*)([a-z])/, (_, sep, ch) => sep + ch.toUpperCase())
+      .replace(/(\.\s+)([a-z])/g, (_, sep, ch) => sep + ch.toUpperCase());
+    if (next !== raw) {
+      const start = inputEl.selectionStart;
+      const end = inputEl.selectionEnd;
+      inputEl.value = next;
+      try { inputEl.setSelectionRange(start, end); } catch (_e) {}
+    }
+  }
+
+  function updateTierUi() {
+    const rBtn = $('#btnTierRetail');
+    const wBtn = $('#btnTierWholesale');
+    if (rBtn && wBtn) {
+      rBtn.className = !state.isWholesale
+        ? 'px-3 py-1 rounded-full font-bold bg-[#8B1527] text-white transition-colors'
+        : 'px-3 py-1 rounded-full font-semibold text-gray-700 hover:text-[#8B1527] transition-colors';
+      wBtn.className = state.isWholesale
+        ? 'px-3 py-1 rounded-full font-bold bg-[#1B6B3A] text-white transition-colors'
+        : 'px-3 py-1 rounded-full font-semibold text-gray-700 hover:text-[#1B6B3A] transition-colors';
+    }
+
+    const banner = $('#customerLastTierBanner');
+    const bannerText = $('#customerLastTierText');
+    if (banner && bannerText) {
+      const hasCust = Boolean(String(state.customerName || '').trim() || String(state.customerMobile || '').trim());
+      const lastTier = (!state.currentMemoId && hasCust)
+        ? findLastTierForCustomer(state.customerName, state.customerMobile)
+        : null;
+      if (lastTier !== null && lastTier !== state.isWholesale) {
+        bannerText.textContent = `Last bill: ${lastTier ? 'Wholesale' : 'Retail'} - `;
+        banner.dataset.lastTier = lastTier ? '1' : '0';
+        banner.classList.remove('hidden');
+      } else {
+        banner.classList.add('hidden');
+      }
+    }
+  }
+
+  function maybeAutoApplyRememberedTier(customerLabel = '') {
+    if (state.currentMemoId || state.userOverrodeTier) {
+      updateTierUi();
+      return;
+    }
+    const cleanName = String(state.customerName || '').trim();
+    const cleanMobile = String(state.customerMobile || '').trim();
+    if (!cleanName && !cleanMobile) {
+      updateTierUi();
+      return;
+    }
+    const lastTier = findLastTierForCustomer(cleanName, cleanMobile);
+    if (lastTier === null) {
+      updateTierUi();
+      return;
+    }
+    const key = `${cleanMobile || cleanName.toLowerCase()}:${lastTier}`;
+    if (lastTier !== state.isWholesale) {
+      applyWholesaleToggle(lastTier, false);
+      const label = customerLabel || cleanName || cleanMobile;
+      if (state.lastAutoAppliedTierKey !== key) {
+        state.lastAutoAppliedTierKey = key;
+        showToast(`${label}: ${lastTier ? 'Wholesale' : 'Retail'} (from last bill)`, 'info');
+      }
+    } else if (state.lastAutoAppliedTierKey !== key && customerLabel) {
+      state.lastAutoAppliedTierKey = key;
+    }
+    updateTierUi();
+  }
+
   function updateEditorHeader() {
     const titleEl = $('#editorHeaderTitle');
-    if (!titleEl) return;
-    const prefix = state.currentMemoId ? 'EDIT CASH MEMO' : 'NEW CASH MEMO';
-    titleEl.textContent = `${prefix} - #${state.memoNumber || ''}`;
+    if (titleEl) {
+      const prefix = state.currentMemoId ? 'EDIT CASH MEMO' : 'NEW CASH MEMO';
+      titleEl.textContent = `${prefix} - #${state.memoNumber || ''}`;
+    }
+    updateTierUi();
   }
 
   function recalculateTotalsAndRender() {
@@ -342,17 +444,22 @@
     }
 
     $('#calcSubtotal').textContent = formatInr(calc.subtotal);
+    const discEl = $('#calcDiscountAmount');
+    if (discEl) discEl.textContent = `- ${formatInr(calc.overallDiscountAmount)}`;
     $('#calcTaxAmount').textContent = `+ ${formatInr(calc.taxAmount)}`;
-    $('#calcGrandTotal').textContent = formatInr(calc.grandTotal);
+    const prevEl = $('#calcPrevDues');
+    if (prevEl) prevEl.textContent = formatInr(calc.previousDues);
     $('#calcTotalPayable').textContent = formatInr(calc.totalPayable);
+    const paidEl = $('#calcPaidAmount');
+    if (paidEl) paidEl.textContent = formatInr(calc.effectivePaid);
     $('#calcBalanceDue').textContent = formatInr(calc.balanceDue);
 
     const balWrap = $('#calcBalanceDueContainer');
     if (balWrap) {
       if (calc.balanceDue > 0.009) {
-        balWrap.className = 'flex justify-between text-[#C62828] font-bold pt-0.5';
+        balWrap.className = 'flex justify-between text-[#C62828] font-bold border-t border-gray-200 pt-1';
       } else {
-        balWrap.className = 'flex justify-between text-[#1B6B3A] font-bold pt-0.5';
+        balWrap.className = 'flex justify-between text-[#1B6B3A] font-bold border-t border-gray-200 pt-1';
       }
     }
 
@@ -360,6 +467,20 @@
     $('#calcAmountInWords').textContent = window.NumberToWordsConverter
       ? window.NumberToWordsConverter.convertToIndianRupees(wordsTarget)
       : 'Zero Rupees Only';
+
+    // Update Pinned Bottom Bar
+    const barTotal = $('#bottomBarTotal');
+    const barBadge = $('#bottomBarStatusBadge');
+    if (barTotal) barTotal.textContent = formatInr(calc.totalPayable);
+    if (barBadge) {
+      if (calc.balanceDue > 0.009) {
+        barBadge.textContent = `Due: ${formatInr(calc.balanceDue, false)}`;
+        barBadge.className = 'px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#FFF1F2] text-[#C62828] border border-[#C62828]/30';
+      } else {
+        barBadge.textContent = 'Fully Paid';
+        barBadge.className = 'px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#E6F4EA] text-[#1B6B3A] border border-[#1B6B3A]/30';
+      }
+    }
 
     refreshCustomerLedgerIndicator(calc);
     renderSlipPreview(calc);
@@ -435,49 +556,124 @@
   }
 
   function renderItemsTable() {
-    const tbody = $('#itemsTableBody');
-    if (!tbody) return;
-    tbody.innerHTML = '';
+    const container = $('#itemsListContainer');
+    if (!container) return;
+    if (state.activeItemIndex < 0 || state.activeItemIndex >= state.items.length) {
+      state.activeItemIndex = Math.max(0, state.items.length - 1);
+    }
 
+    const countChip = $('#itemsCountChip');
+    if (countChip) {
+      countChip.textContent = `${state.items.length} ${state.items.length === 1 ? 'row' : 'rows'}`;
+    }
+
+    const frag = document.createDocumentFragment();
     state.items.forEach((item, idx) => {
       const qtyNum = Number(item.quantity) || 0;
       const rateNum = Number(item.rate) || 0;
       item.amount = Domain.round2(qtyNum * rateNum);
 
-      const tr = document.createElement('tr');
-      tr.className = 'border-b border-gray-100 hover:bg-gray-50/60 align-top';
-      tr.innerHTML = `
-        <td class="p-1.5 pt-2.5 text-center font-mono text-gray-500">${idx + 1}</td>
-        <td class="p-1.5">
-          <div class="relative">
-            <input type="text" data-row="${idx}" class="item-desc-input w-full text-xs border border-gray-300 rounded px-2 py-1 focus:outline-none focus:ring-1 focus:ring-[#8B1527]" value="${escapeHtml(item.description)}" placeholder="Plant or item name" autocomplete="off" />
-            <div id="rateSuggest_${idx}" class="hidden absolute left-0 right-0 top-full bg-white shadow-xl border border-gray-200 rounded-lg mt-0.5 z-20 max-h-64 overflow-y-auto"></div>
+      if (idx === state.activeItemIndex) {
+        const card = document.createElement('div');
+        card.className = 'rounded-xl border-2 border-[#8B1527]/55 bg-[#FFFDF9] p-3 space-y-2 shadow-sm';
+        card.dataset.activeRow = String(idx);
+        card.innerHTML = `
+          <div class="flex items-center justify-between gap-2 text-xs">
+            <div class="flex items-center gap-2">
+              <span class="px-2 py-0.5 rounded-full bg-[#8B1527] text-white font-mono font-bold text-[10px]">#${idx + 1}</span>
+              <span class="text-[11px] font-bold text-[#6B5F63]">Active Item</span>
+            </div>
+            <div class="flex items-center gap-2">
+              <span id="rowAmount_${idx}" class="font-mono font-black text-sm text-[#1F1A1C]">${formatInr(item.amount)}</span>
+              <button type="button" data-row="${idx}" class="btn-clone-row px-1.5 py-0.5 rounded text-gray-500 hover:text-[#8B1527] hover:bg-[#FDF2F4] text-xs font-bold" title="Duplicate row">❐</button>
+              <button type="button" data-row="${idx}" class="btn-delete-row px-1.5 py-0.5 rounded text-gray-400 hover:text-[#C62828] hover:bg-red-50 text-xs font-bold" title="Remove row">✕</button>
+            </div>
           </div>
-          <div id="rowRateStatus_${idx}" class="mt-0.5 text-[10px] leading-tight px-0.5"></div>
-        </td>
-        <td class="p-1.5">
-          <input type="number" min="0" step="any" data-row="${idx}" class="item-qty-input w-full text-xs font-mono border border-gray-300 rounded px-1.5 py-1 text-center focus:outline-none focus:ring-1 focus:ring-[#8B1527]" value="${escapeHtml(item.quantity === '' ? '' : item.quantity)}" />
-        </td>
-        <td class="p-1.5">
-          <input type="number" min="0" step="any" data-row="${idx}" class="item-rate-input w-full text-xs font-mono border border-gray-300 rounded px-1.5 py-1 text-right focus:outline-none focus:ring-1 focus:ring-[#8B1527]" value="${escapeHtml(item.rate === '' ? '' : item.rate)}" placeholder="0" />
-        </td>
-        <td class="p-1.5 pt-2 text-right font-mono font-semibold text-gray-800" id="rowAmount_${idx}">
-          ${formatInr(item.amount)}
-        </td>
-        <td class="p-1.5 pt-2 text-center">
-          <button type="button" data-row="${idx}" class="btn-delete-row text-gray-400 hover:text-[#C62828] px-1.5 py-0.5 rounded font-bold" title="Remove row">✕</button>
-        </td>
-      `;
-      tbody.appendChild(tr);
-      renderRowRateStatus(idx);
+
+          <div>
+            <label class="block text-[10px] font-bold text-gray-600 mb-0.5">Plant / Item Description (पौधा व सामग्री)</label>
+            <div class="relative">
+              <input type="text" data-row="${idx}" class="item-desc-input w-full text-xs font-semibold border border-gray-300 rounded-lg px-2.5 py-1.5 bg-white focus:outline-none focus:ring-1 focus:ring-[#8B1527]" value="${escapeHtml(item.description)}" placeholder="Plant or item name" autocomplete="off" />
+              <div id="rateSuggest_${idx}" class="hidden absolute left-0 right-0 top-full bg-white shadow-xl border border-gray-200 rounded-lg mt-0.5 z-30 max-h-64 overflow-y-auto"></div>
+            </div>
+            <div id="rowRateStatus_${idx}" class="mt-0.5 text-[10px] leading-tight px-0.5"></div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2.5">
+            <div>
+              <label class="block text-[10px] font-bold text-gray-600 mb-0.5">Qty</label>
+              <input type="number" min="0" step="any" data-row="${idx}" class="item-qty-input w-full text-xs font-mono font-bold border border-gray-300 rounded-lg px-2.5 py-1.5 bg-white text-center focus:outline-none focus:ring-1 focus:ring-[#8B1527]" value="${escapeHtml(item.quantity === '' ? '' : item.quantity)}" />
+            </div>
+            <div>
+              <label class="block text-[10px] font-bold text-gray-600 mb-0.5">Rate (₹)</label>
+              <input type="number" min="0" step="any" data-row="${idx}" class="item-rate-input w-full text-xs font-mono font-bold border border-gray-300 rounded-lg px-2.5 py-1.5 bg-white text-right focus:outline-none focus:ring-1 focus:ring-[#8B1527]" value="${escapeHtml(item.rate === '' ? '' : item.rate)}" placeholder="0" />
+            </div>
+          </div>
+        `;
+        frag.appendChild(card);
+      } else {
+        const qText = item.quantity === '' ? '0' : (Number.isInteger(qtyNum) ? String(qtyNum) : String(Domain.round2(qtyNum)));
+        const rText = formatNumberIn(rateNum, false);
+        const aText = formatNumberIn(item.amount, false);
+        const row = document.createElement('div');
+        row.className = 'collapsed-item-row rounded-xl border border-gray-200 bg-gray-50/70 hover:border-[#8B1527]/45 hover:bg-white px-3 py-2 flex items-center justify-between gap-2 text-xs cursor-pointer transition-colors';
+        row.dataset.row = String(idx);
+        row.innerHTML = `
+          <div class="min-w-0 flex-1 flex items-center gap-2">
+            <span class="font-mono font-bold text-[11px] text-gray-500 shrink-0">#${idx + 1}</span>
+            <span class="font-semibold text-[#1F1A1C] truncate">${escapeHtml(item.description || '(Tap to enter item)')}</span>
+            ${item.isCustomPrice ? '<span class="px-1.5 py-0.5 rounded bg-[#FDF2F4] text-[#8B1527] text-[9px] font-bold shrink-0">Custom</span>' : ''}
+          </div>
+          <div class="flex items-center gap-2 shrink-0">
+            <span class="font-mono text-[11px] text-gray-700">${escapeHtml(qText)} × ₹${escapeHtml(rText)} = <strong class="text-[#1F1A1C]">₹${escapeHtml(aText)}</strong></span>
+            <button type="button" data-row="${idx}" class="btn-clone-row px-1.5 py-0.5 rounded text-gray-500 hover:text-[#8B1527] hover:bg-[#FDF2F4] font-bold" title="Duplicate row">❐</button>
+            <button type="button" data-row="${idx}" class="btn-delete-row px-1.5 py-0.5 rounded text-gray-400 hover:text-[#C62828] hover:bg-red-50 font-bold" title="Remove row">✕</button>
+          </div>
+        `;
+        frag.appendChild(row);
+      }
     });
 
+    container.innerHTML = '';
+    container.appendChild(frag);
+    renderRowRateStatus(state.activeItemIndex);
     bindItemRowEvents();
   }
 
+  function cloneItemRow(idx) {
+    const src = state.items[idx];
+    if (!src) return;
+    const copy = { ...src };
+    state.items.splice(idx + 1, 0, copy);
+    state.activeItemIndex = idx + 1;
+    renderItemsTable();
+    recalculateTotalsAndRender();
+    const desc = document.querySelector(`.item-desc-input[data-row="${state.activeItemIndex}"]`);
+    if (desc) desc.focus();
+  }
+
   function bindItemRowEvents() {
+    document.querySelectorAll('.collapsed-item-row').forEach(el => {
+      el.addEventListener('click', (e) => {
+        if (e.target.closest('.btn-clone-row') || e.target.closest('.btn-delete-row')) return;
+        const idx = Number(el.dataset.row);
+        state.activeItemIndex = idx;
+        renderItemsTable();
+        const desc = document.querySelector(`.item-desc-input[data-row="${idx}"]`);
+        if (desc) desc.focus();
+      });
+    });
+
+    document.querySelectorAll('.btn-clone-row').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        cloneItemRow(Number(e.currentTarget.dataset.row));
+      });
+    });
+
     document.querySelectorAll('.item-desc-input').forEach(inp => {
       inp.addEventListener('input', (e) => {
+        autoCapitalizeSentencePreserveCaret(e.target);
         const idx = Number(e.target.dataset.row);
         const item = state.items[idx];
         if (!item) return;
@@ -511,7 +707,10 @@
           hideAllRateSuggestions();
           const idx = Number(e.target.dataset.row);
           const qtyInp = document.querySelector(`.item-qty-input[data-row="${idx}"]`);
-          if (qtyInp) qtyInp.focus();
+          if (qtyInp) {
+            qtyInp.focus();
+            qtyInp.select();
+          }
         }
       });
     });
@@ -533,7 +732,10 @@
           e.preventDefault();
           const idx = Number(e.target.dataset.row);
           const rateInp = document.querySelector(`.item-rate-input[data-row="${idx}"]`);
-          if (rateInp) rateInp.focus();
+          if (rateInp) {
+            rateInp.focus();
+            rateInp.select();
+          }
         }
       });
     });
@@ -566,6 +768,8 @@
           if (idx === state.items.length - 1) {
             addRow(true);
           } else {
+            state.activeItemIndex = idx + 1;
+            renderItemsTable();
             const nextDesc = document.querySelector(`.item-desc-input[data-row="${idx + 1}"]`);
             if (nextDesc) nextDesc.focus();
           }
@@ -575,11 +779,18 @@
 
     document.querySelectorAll('.btn-delete-row').forEach(btn => {
       btn.addEventListener('click', (e) => {
+        e.stopPropagation();
         const idx = Number(e.currentTarget.dataset.row);
         if (state.items.length <= 1) {
           state.items[0] = createEmptyItem();
+          state.activeItemIndex = 0;
         } else {
           state.items.splice(idx, 1);
+          if (state.activeItemIndex >= state.items.length) {
+            state.activeItemIndex = state.items.length - 1;
+          } else if (idx < state.activeItemIndex) {
+            state.activeItemIndex--;
+          }
         }
         renderItemsTable();
         recalculateTotalsAndRender();
@@ -689,10 +900,11 @@
 
   function addRow(focusNew = true) {
     state.items.push(createEmptyItem());
+    state.activeItemIndex = state.items.length - 1;
     renderItemsTable();
     recalculateTotalsAndRender();
     if (focusNew) {
-      const idx = state.items.length - 1;
+      const idx = state.activeItemIndex;
       const inp = document.querySelector(`.item-desc-input[data-row="${idx}"]`);
       if (inp) inp.focus();
     }
@@ -721,13 +933,7 @@
     hideCustomerSuggestions();
 
     // Remember retail/wholesale tier for new bills unless user already overrode
-    if (!state.currentMemoId && !state.userOverrodeTier) {
-      const remembered = findLastTierForCustomer(state.customerName, state.customerMobile);
-      if (remembered !== null && remembered !== state.isWholesale) {
-        applyWholesaleToggle(remembered, false);
-        showToast(`${cust.name}: ${remembered ? 'Wholesale' : 'Retail'} (from last bill)`, 'info');
-      }
-    }
+    maybeAutoApplyRememberedTier(cust.name);
 
     recalculateTotalsAndRender();
   }
@@ -789,8 +995,7 @@
     state.isWholesale = Boolean(isWholesale);
     if (isUserAction) state.userOverrodeTier = true;
 
-    const toggle = $('#rateModeToggle');
-    if (toggle) toggle.checked = state.isWholesale;
+    updateTierUi();
 
     const rates = DB.getAllRates();
     let updatedCount = 0;
@@ -804,15 +1009,25 @@
       let matchedRate = item.linkedRateId
         ? rates.find(r => String(r.id) === String(item.linkedRateId))
         : null;
-      if (!matchedRate && item.description.trim()) {
+      if (!matchedRate && String(item.description || '').trim()) {
+        const cleanDescLower = String(item.description || '').trim().toLowerCase();
         const candidate = rates.find(r =>
+          String(r.name || '').trim().toLowerCase() === cleanDescLower ||
           Domain.PlantNameMatcher.matches(r.name, item.description)
         );
         if (candidate) {
           const curRate = Number(item.rate) || 0;
-          if (curRate === 0 || curRate === Number(candidate.retailPrice) || curRate === Number(candidate.wholesalePrice)) {
+          const rPrice = Number(candidate.retailPrice) || 0;
+          const wPrice = Number(candidate.wholesalePrice) || 0;
+          if (curRate === 0 || Math.abs(curRate - rPrice) <= 0.009 || (wPrice > 0 && Math.abs(curRate - wPrice) <= 0.009)) {
             matchedRate = candidate;
             item.linkedRateId = candidate.id;
+            item.isCustomPrice = false;
+          } else {
+            item.linkedRateId = candidate.id;
+            item.isCustomPrice = true;
+            customKeptCount++;
+            return;
           }
         }
       }
@@ -844,6 +1059,25 @@
     return state.items.some(it => String(it.description || '').trim() !== '' || (Number(it.rate) || 0) > 0);
   }
 
+  function updateDiscountTypeUi() {
+    const isPct = state.discountType === '%';
+    const aBtn = $('#btnDiscountTypeAmount');
+    const pBtn = $('#btnDiscountTypePercent');
+    if (aBtn && pBtn) {
+      aBtn.className = !isPct ? 'px-2 py-1 bg-[#8B1527] text-white' : 'px-2 py-1 bg-white text-gray-700';
+      pBtn.className = isPct ? 'px-2 py-1 bg-[#8B1527] text-white' : 'px-2 py-1 bg-white text-gray-700';
+    }
+  }
+
+  function updatePaymentMethodUi() {
+    document.querySelectorAll('.pay-method-chip').forEach(btn => {
+      const active = btn.dataset.method === (state.paymentMethod || 'Cash');
+      btn.className = active
+        ? 'pay-method-chip flex-1 py-1.5 rounded-full text-xs font-bold border border-[#8B1527] bg-[#8B1527] text-white'
+        : 'pay-method-chip flex-1 py-1.5 rounded-full text-xs font-semibold border border-gray-300 bg-white text-gray-700';
+    });
+  }
+
   function syncInputsFromState() {
     const profile = DB.getBusinessProfile();
     updateEditorHeader();
@@ -852,14 +1086,13 @@
     $('#editorCustomerName').value = state.customerName;
     $('#editorCustomerMobile').value = state.customerMobile;
     $('#editorCustomerAddress').value = state.customerAddress;
-    $('#rateModeToggle').checked = state.isWholesale;
     $('#editorDiscount').value = state.discount > 0 ? formatEditable(state.discount) : '';
-    $('#editorDiscountType').value = state.discountType;
+    updateDiscountTypeUi();
     $('#editorTax').value = state.taxPercentage > 0
       ? formatEditable(state.taxPercentage)
       : (profile.enableTax && profile.taxPercentage > 0 ? formatEditable(profile.taxPercentage) : '');
     $('#editorPreviousDues').value = state.previousDues > 0 ? formatEditable(state.previousDues) : '';
-    $('#editorPaymentMethod').value = state.paymentMethod || 'Cash';
+    updatePaymentMethodUi();
     $('#editorPaidAmount').value = state.hasCustomPayment ? formatEditable(state.paidAmount) : '';
     $('#editorDueNote').value = state.dueNote || 'Carry Forward';
   }
@@ -872,6 +1105,8 @@
     state.date = getTodayFormatted();
     state.isWholesale = false;
     state.userOverrodeTier = false;
+    state.lastAutoAppliedTierKey = '';
+    state.activeItemIndex = 0;
     state.customerName = prefillCustomer ? String(prefillCustomer.name || '') : '';
     state.customerMobile = prefillCustomer ? String(prefillCustomer.phoneNumber || '') : '';
     state.customerAddress = prefillCustomer ? String(prefillCustomer.address || '') : '';
@@ -886,16 +1121,23 @@
     state.paidAmount = 0;
     state.dueNote = 'Carry Forward';
 
+    let rememberedTierApplied = null;
     if (prefillCustomer) {
       const remembered = findLastTierForCustomer(state.customerName, state.customerMobile);
       if (remembered !== null) {
         state.isWholesale = remembered;
+        rememberedTierApplied = remembered;
       }
     }
 
     syncInputsFromState();
     renderItemsTable();
     recalculateTotalsAndRender();
+
+    if (rememberedTierApplied !== null && prefillCustomer) {
+      const tierLabel = rememberedTierApplied ? 'Wholesale' : 'Retail';
+      showToast(`${prefillCustomer.name}: ${tierLabel} (from last bill)`, 'info');
+    }
   }
 
   function handleNewMemoClick() {
@@ -921,7 +1163,53 @@
     closeModal('customerProfileModal');
     resetBlankMemo(cust);
     switchView('review');
-    showToast(`New bill prepared for ${cust.name}`, 'info');
+  }
+
+  function duplicateMemoToEditor(memo) {
+    if (!memo) return;
+    const profile = DB.getBusinessProfile();
+    closeModal('customerProfileModal');
+    closeModal('historyDrawer');
+    switchView('review');
+
+    state.currentMemoId = null;
+    state.createdAt = null;
+    state.memoNumber = String(profile.nextMemoNumber || 1001);
+    state.date = getTodayFormatted();
+    state.isWholesale = Boolean(memo.isWholesale);
+    state.userOverrodeTier = false;
+    state.lastAutoAppliedTierKey = '';
+    state.activeItemIndex = 0;
+    state.customerName = memo.customerName || '';
+    state.customerMobile = memo.customerMobile || '';
+    state.customerAddress = memo.customerAddress || '';
+    state.items = (Array.isArray(memo.items) && memo.items.length > 0)
+      ? memo.items.map(it => {
+        const q = Number(it.quantity !== undefined ? it.quantity : it.qty) || 0;
+        const r = Number(it.rate) || 0;
+        return {
+          description: String(it.description || ''),
+          quantity: q,
+          rate: r,
+          amount: Domain.round2(q * r),
+          linkedRateId: it.linkedRateId || null,
+          isCustomPrice: Boolean(it.isCustomPrice)
+        };
+      })
+      : [createEmptyItem()];
+    state.discount = Number(memo.discount) || 0;
+    state.discountType = memo.discountType === '%' ? '%' : 'amount';
+    state.taxPercentage = Number(memo.taxPercentage) || 0;
+    state.previousDues = 0;
+    state.paymentMethod = memo.paymentMethod || 'Cash';
+    state.hasCustomPayment = false;
+    state.paidAmount = 0;
+    state.dueNote = 'Carry Forward';
+
+    syncInputsFromState();
+    renderItemsTable();
+    recalculateTotalsAndRender();
+    showToast(`Duplicated Memo #${memo.memoNumber} as #${state.memoNumber}`, 'info');
   }
 
   function loadMemoIntoEditor(memo) {
@@ -936,6 +1224,8 @@
     state.date = memo.date || getTodayFormatted();
     state.isWholesale = Boolean(memo.isWholesale);
     state.userOverrodeTier = false;
+    state.lastAutoAppliedTierKey = '';
+    state.activeItemIndex = 0;
     state.customerName = memo.customerName || '';
     state.customerMobile = memo.customerMobile || '';
     state.customerAddress = memo.customerAddress || '';
@@ -968,9 +1258,10 @@
       paidAmount: memo.paidAmount,
       hasCustomPayment: true
     });
-    const isCustomPaid = Math.abs((Number(memo.paidAmount) || 0) - calcFull.totalPayable) > 0.009;
+    const paidNum = Number(memo.paidAmount) || 0;
+    const isCustomPaid = calcFull.balanceDue > 0.009 || (paidNum > 0 && Math.abs(paidNum - calcFull.totalPayable) > 0.01);
     state.hasCustomPayment = isCustomPaid;
-    state.paidAmount = isCustomPaid ? (Number(memo.paidAmount) || 0) : calcFull.totalPayable;
+    state.paidAmount = isCustomPaid ? paidNum : calcFull.totalPayable;
     state.dueNote = memo.paymentStatusNote || 'Carry Forward';
 
     syncInputsFromState();
@@ -1028,18 +1319,20 @@
 
     try {
       const saved = await DB.saveMemo(payload);
-      state.currentMemoId = saved.id;
-      state.createdAt = saved.createdAt;
-      updateEditorHeader();
       updateLedgerTabCounts();
-      refreshCustomerLedgerIndicator(calc);
       if (state.currentView === 'ledger' && state.ledgerTab === 'customers') {
         renderCustomerList();
       }
-      showToast(`Saved Memo #${saved.memoNumber}`, 'success');
+      showToast(`Memo #${saved.memoNumber} saved successfully`, 'success');
       if (andPrint) {
         renderSlipPreview(calc);
-        setTimeout(() => window.print(), 80);
+        setTimeout(() => {
+          window.print();
+          resetBlankMemo();
+        }, 80);
+      } else {
+        resetBlankMemo();
+        openHistoryDrawer();
       }
       return saved;
     } catch (e) {
@@ -1737,10 +2030,12 @@
         </div>
         <div class="flex justify-end gap-2 pt-1 border-t border-gray-100">
           <button type="button" class="btn-hist-edit px-2.5 py-1 bg-[#FDF2F4] text-[#8B1527] rounded font-bold">Edit</button>
+          <button type="button" class="btn-hist-dup px-2.5 py-1 bg-gray-100 text-gray-800 hover:bg-gray-200 rounded font-bold">Duplicate</button>
           <button type="button" class="btn-hist-del px-2.5 py-1 text-[#C62828] hover:bg-red-50 rounded font-bold">Delete</button>
         </div>
       `;
       card.querySelector('.btn-hist-edit').addEventListener('click', () => loadMemoIntoEditor(m));
+      card.querySelector('.btn-hist-dup').addEventListener('click', () => duplicateMemoToEditor(m));
       card.querySelector('.btn-hist-del').addEventListener('click', () => {
         showConfirmDialog({
           title: 'Delete Cash Memo?',
@@ -1991,6 +2286,8 @@
     $('#tabLedgerRates')?.addEventListener('click', () => switchLedgerTab('rates'));
 
     $('#btnNewMemo')?.addEventListener('click', handleNewMemoClick);
+    $('#btnClearHeaderDraft')?.addEventListener('click', handleNewMemoClick);
+    $('#btnClearAndStartNew')?.addEventListener('click', handleNewMemoClick);
     $('#btnSaveMemo')?.addEventListener('click', () => handleSaveMemo(false));
     $('#btnPrintMemo')?.addEventListener('click', () => handleSaveMemo(true));
 
@@ -2026,17 +2323,28 @@
       renderSlipPreview();
     });
 
-    $('#rateModeToggle')?.addEventListener('change', (e) => {
-      applyWholesaleToggle(e.target.checked, true);
+    $('#btnTierRetail')?.addEventListener('click', () => applyWholesaleToggle(false, true));
+    $('#btnTierWholesale')?.addEventListener('click', () => applyWholesaleToggle(true, true));
+    $('#btnApplyLastTier')?.addEventListener('click', () => {
+      const target = $('#customerLastTierBanner')?.dataset.lastTier === '1';
+      applyWholesaleToggle(target, false);
+      state.userOverrodeTier = false;
+      updateTierUi();
+      showToast(`Switched to ${target ? 'Wholesale' : 'Retail'} (from last bill)`, 'info');
     });
 
     $('#editorCustomerName')?.addEventListener('input', (e) => {
+      autoCapitalizeWordsPreserveCaret(e.target);
       state.customerName = e.target.value;
       renderCustomerSuggestions();
       recalculateTotalsAndRender();
+      updateTierUi();
     });
     $('#editorCustomerName')?.addEventListener('blur', () => {
-      setTimeout(hideCustomerSuggestions, 150);
+      setTimeout(() => {
+        hideCustomerSuggestions();
+        maybeAutoApplyRememberedTier(state.customerName);
+      }, 160);
     });
 
     $('#editorCustomerMobile')?.addEventListener('input', (e) => {
@@ -2047,9 +2355,15 @@
         renderCustomerSuggestions();
       }
       recalculateTotalsAndRender();
+      if (state.customerMobile.trim().length >= 6) {
+        maybeAutoApplyRememberedTier(state.customerName || state.customerMobile);
+      } else {
+        updateTierUi();
+      }
     });
 
     $('#editorCustomerAddress')?.addEventListener('input', (e) => {
+      autoCapitalizeWordsPreserveCaret(e.target);
       state.customerAddress = e.target.value;
       renderSlipPreview();
     });
@@ -2081,8 +2395,14 @@
       state.discount = e.target.value === '' ? 0 : (parseFloat(e.target.value) || 0);
       recalculateTotalsAndRender();
     });
-    $('#editorDiscountType')?.addEventListener('change', (e) => {
-      state.discountType = e.target.value === '%' ? '%' : 'amount';
+    $('#btnDiscountTypeAmount')?.addEventListener('click', () => {
+      state.discountType = 'amount';
+      updateDiscountTypeUi();
+      recalculateTotalsAndRender();
+    });
+    $('#btnDiscountTypePercent')?.addEventListener('click', () => {
+      state.discountType = '%';
+      updateDiscountTypeUi();
       recalculateTotalsAndRender();
     });
     $('#editorTax')?.addEventListener('input', (e) => {
@@ -2093,9 +2413,12 @@
       state.previousDues = e.target.value === '' ? 0 : (parseFloat(e.target.value) || 0);
       recalculateTotalsAndRender();
     });
-    $('#editorPaymentMethod')?.addEventListener('change', (e) => {
-      state.paymentMethod = e.target.value || 'Cash';
-      renderSlipPreview();
+    document.querySelectorAll('.pay-method-chip').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.paymentMethod = btn.dataset.method || 'Cash';
+        updatePaymentMethodUi();
+        renderSlipPreview();
+      });
     });
     $('#editorPaidAmount')?.addEventListener('input', (e) => {
       const raw = String(e.target.value || '').trim();
@@ -2109,7 +2432,91 @@
       recalculateTotalsAndRender();
     });
     $('#editorDueNote')?.addEventListener('input', (e) => {
+      autoCapitalizeSentencePreserveCaret(e.target);
       state.dueNote = e.target.value;
+    });
+
+    // Bottom Bar & Share Sheet
+    $('#btnBottomScrollToTotal')?.addEventListener('click', () => {
+      $('#totalsSettlementCard')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+    $('#btnBottomSave')?.addEventListener('click', () => handleSaveMemo(false));
+    $('#btnBottomShare')?.addEventListener('click', () => {
+      const calc = getCalculation();
+      const qrAmt = Domain.resolveBillQrAmount(calc.effectivePaid, calc.totalPayable, calc.balanceDue);
+      $('#shareSheetTitle').textContent = `Share Memo #${state.memoNumber || ''}`;
+      $('#shareUpiAmountHint').textContent = qrAmt > 0 ? formatInr(qrAmt, false) : '';
+      const classicBtn = $('#shareLayoutClassic');
+      const modernBtn = $('#shareLayoutModern');
+      if (classicBtn && modernBtn) {
+        classicBtn.className = state.slipTheme === 'traditional'
+          ? 'py-2 px-3 rounded-xl font-bold border border-[#8B1527] bg-[#8B1527] text-white'
+          : 'py-2 px-3 rounded-xl font-semibold border border-gray-300 bg-white text-gray-700';
+        modernBtn.className = state.slipTheme === 'modern'
+          ? 'py-2 px-3 rounded-xl font-bold border border-[#8B1527] bg-[#8B1527] text-white'
+          : 'py-2 px-3 rounded-xl font-semibold border border-gray-300 bg-white text-gray-700';
+      }
+      openModal('shareSheetModal');
+    });
+    $('#shareLayoutClassic')?.addEventListener('click', () => {
+      $('#themeSelectTraditional')?.click();
+      $('#shareLayoutClassic').className = 'py-2 px-3 rounded-xl font-bold border border-[#8B1527] bg-[#8B1527] text-white';
+      $('#shareLayoutModern').className = 'py-2 px-3 rounded-xl font-semibold border border-gray-300 bg-white text-gray-700';
+    });
+    $('#shareLayoutModern')?.addEventListener('click', () => {
+      $('#themeSelectModern')?.click();
+      $('#shareLayoutClassic').className = 'py-2 px-3 rounded-xl font-semibold border border-gray-300 bg-white text-gray-700';
+      $('#shareLayoutModern').className = 'py-2 px-3 rounded-xl font-bold border border-[#8B1527] bg-[#8B1527] text-white';
+    });
+    $('#btnSharePrintMemo')?.addEventListener('click', () => {
+      closeModal('shareSheetModal');
+      setTimeout(() => window.print(), 80);
+    });
+    $('#btnShareAsJpeg')?.addEventListener('click', () => {
+      showToast('JPEG renderer will be connected in Phase 5; use Print for now', 'info');
+    });
+    $('#btnShareAsPdf')?.addEventListener('click', () => {
+      showToast('PDF exporter will be connected in Phase 5; use Print for now', 'info');
+    });
+    $('#btnShareTextSummary')?.addEventListener('click', async () => {
+      const calc = getCalculation();
+      const lines = [
+        `Memo #${state.memoNumber} (${state.date})`,
+        state.customerName ? `Customer: ${state.customerName}` : '',
+        ...state.items.filter(it => it.description).map((it, i) => `${i + 1}. ${it.description} (${it.quantity} x ₹${it.rate} = ₹${it.amount})`),
+        `Grand Total: ${formatInr(calc.grandTotal)}`,
+        `Paid: ${formatInr(calc.effectivePaid)}`,
+        calc.balanceDue > 0.009 ? `Balance Due: ${formatInr(calc.balanceDue)}` : 'Status: PAID'
+      ].filter(Boolean).join('\n');
+      try {
+        await navigator.clipboard.writeText(lines);
+        showToast('Copied bill summary to clipboard', 'success');
+      } catch (_e) {
+        showToast('Summary ready', 'info');
+      }
+      closeModal('shareSheetModal');
+    });
+    $('#btnShareUpiQr')?.addEventListener('click', () => {
+      const profile = DB.getBusinessProfile();
+      if (!Domain.isValidUpiVpa(profile.upiVpa)) {
+        showToast('Set a valid UPI ID in Settings first', 'error');
+        return;
+      }
+      closeModal('shareSheetModal');
+      document.getElementById('slipQrBox')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+
+    // Browser Back button navigation (returns from Ledger to Review preserving draft)
+    window.addEventListener('popstate', (e) => {
+      if (closeTopModal()) {
+        return;
+      }
+      const st = e.state || {};
+      if (st.view === 'ledger') {
+        switchView('ledger', st.ledgerTab || 'customers', { fromPopstate: true });
+      } else if (state.currentView !== 'review') {
+        switchView('review', state.ledgerTab, { fromPopstate: true });
+      }
     });
 
     // Theme selector
@@ -2422,6 +2829,9 @@
   // Boot
   // =========================================================================
   async function bootstrap() {
+    try {
+      window.history.replaceState({ view: 'review', ledgerTab: 'customers' }, '', '#review');
+    } catch (_e) {}
     DB.onConnectionStatusChange(updateConnectionChip);
     bindEvents();
     resetBlankMemo();
