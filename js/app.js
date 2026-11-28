@@ -47,7 +47,9 @@
     rateReviewPolicy: 'ADD_NEW_AND_UPDATE_EXISTING',
     historyFilter: 'ALL',
     historySelectedDate: '',
-    expandedHistoryDates: {}
+    expandedHistoryDates: {},
+    scanImagePreviewUrl: '',
+    aiReviewDraft: null
   };
 
   let confirmCallback = null;
@@ -156,6 +158,9 @@
       return true;
     }
     const order = [
+      'geminiKeyModal',
+      'aiScanReviewModal',
+      'aiPasteMemoModal',
       'upiQrModal',
       'shareSheetModal',
       'rateImportReviewModal',
@@ -229,8 +234,10 @@
     const viewReview = $('#viewReview');
     const viewLedger = $('#viewLedger');
     const viewHistory = $('#viewHistory');
+    const viewScan = $('#viewScan');
     const btnReview = $('#btnNavReview');
     const btnLedger = $('#btnNavLedger');
+    const btnScan = $('#btnNavScan');
     const btnHistory = $('#btnOpenHistory');
 
     const navInactive = 'px-2.5 py-1.5 bg-white/10 hover:bg-white/20 rounded-md text-white text-xs font-semibold transition-colors';
@@ -239,14 +246,20 @@
     viewReview.classList.add('hidden');
     viewLedger.classList.add('hidden');
     viewHistory?.classList.add('hidden');
+    viewScan?.classList.add('hidden');
     btnReview.className = navInactive;
     btnLedger.className = navInactive;
+    if (btnScan) btnScan.className = navInactive;
     if (btnHistory) btnHistory.className = navInactive;
 
     if (viewName === 'ledger') {
       viewLedger.classList.remove('hidden');
       btnLedger.className = navActive;
       switchLedgerTab(state.ledgerTab);
+    } else if (viewName === 'scan') {
+      viewScan?.classList.remove('hidden');
+      if (btnScan) btnScan.className = navActive;
+      renderScanView();
     } else if (viewName === 'history') {
       viewHistory?.classList.remove('hidden');
       if (btnHistory) btnHistory.className = navActive;
@@ -2421,12 +2434,336 @@
   }
 
   // =========================================================================
+  // Scan & AI Paste Flow (Bills & Plant Rates)
+  // =========================================================================
+  function renderScanView() {
+    const profile = DB.getBusinessProfile();
+    const isGemini = (profile.scanEngine || 'gemini') !== 'other_ai';
+    const gBtn = $('#btnScanEngineGemini');
+    const oBtn = $('#btnScanEngineOther');
+    if (gBtn && oBtn) {
+      gBtn.className = isGemini
+        ? 'px-3.5 py-1.5 bg-[#8B1527] text-white transition-colors'
+        : 'px-3.5 py-1.5 bg-white text-gray-700 hover:bg-gray-50 transition-colors';
+      oBtn.className = !isGemini
+        ? 'px-3.5 py-1.5 bg-[#8B1527] text-white transition-colors'
+        : 'px-3.5 py-1.5 bg-white text-gray-700 hover:bg-gray-50 transition-colors';
+    }
+
+    const mode = profile.translationMode || 'english_with_hindi';
+    document.querySelectorAll('.scan-trans-chip').forEach(btn => {
+      const active = btn.dataset.mode === mode;
+      btn.className = active
+        ? 'scan-trans-chip px-2.5 py-1 rounded-full font-bold border border-[#8B1527] bg-[#8B1527] text-white'
+        : 'scan-trans-chip px-2.5 py-1 rounded-full font-semibold border border-gray-300 bg-white text-gray-700 hover:border-[#8B1527]/50';
+    });
+
+    const hasKey = Boolean(DB.getGeminiApiKey().trim());
+    const keyHint = $('#scanKeyStatusHint');
+    if (keyHint) {
+      keyHint.textContent = hasKey
+        ? `Gemini key saved in this browser (${profile.geminiModel || 'gemini-3.5-flash'})`
+        : 'No Gemini key saved yet (stored in localStorage only)';
+    }
+
+    renderRateEngineControls();
+  }
+
+  function showScanStatus(message, tone = 'info') {
+    const el = $('#scanStatusBanner');
+    if (!el) return;
+    if (!message) {
+      el.classList.add('hidden');
+      return;
+    }
+    const styles = {
+      info: 'p-3 rounded-xl border border-blue-200 bg-blue-50 text-blue-900 text-xs font-semibold',
+      success: 'p-3 rounded-xl border border-[#1B6B3A]/30 bg-[#E6F4EA] text-[#1B6B3A] text-xs font-semibold',
+      error: 'p-3 rounded-xl border border-[#C62828]/30 bg-[#FFF1F2] text-[#C62828] text-xs font-semibold'
+    };
+    el.className = styles[tone] || styles.info;
+    el.textContent = message;
+    el.classList.remove('hidden');
+  }
+
+  function openGeminiKeyModal() {
+    $('#geminiKeyModalInput').value = DB.getGeminiApiKey();
+    openModal('geminiKeyModal');
+    setTimeout(() => $('#geminiKeyModalInput')?.focus(), 40);
+  }
+
+  function updateMemoPasteModalUi() {
+    const profile = DB.getBusinessProfile();
+    const mode = profile.translationMode || 'english_with_hindi';
+    document.querySelectorAll('.paste-trans-chip').forEach(btn => {
+      const active = btn.dataset.mode === mode;
+      btn.className = active
+        ? 'paste-trans-chip px-2 py-1 rounded-full font-bold border border-[#8B1527] bg-[#8B1527] text-white text-[11px]'
+        : 'paste-trans-chip px-2 py-1 rounded-full font-semibold border border-gray-300 bg-white text-gray-700 text-[11px]';
+    });
+    if (window.CashmemoAiParser) {
+      $('#memoPromptPreviewText').textContent = window.CashmemoAiParser.AiPrompts.getMemoPrompt(mode);
+    }
+
+    const imgWrap = $('#memoPasteImgThumbWrap');
+    const imgEl = $('#memoPasteImgThumb');
+    if (imgWrap && imgEl) {
+      if (state.scanImagePreviewUrl) {
+        imgEl.src = state.scanImagePreviewUrl;
+        imgWrap.classList.remove('hidden');
+      } else {
+        imgWrap.classList.add('hidden');
+      }
+    }
+
+    const raw = $('#memoPasteTextarea')?.value || '';
+    const parsed = window.CashmemoAiParser ? window.CashmemoAiParser.parseMemoText(raw) : null;
+    const count = parsed && Array.isArray(parsed.items) ? parsed.items.length : 0;
+    const countEl = $('#memoPasteLiveCount');
+    if (countEl) {
+      countEl.textContent = count === 1 ? '1 item found' : `${count} items found`;
+      countEl.className = count > 0
+        ? 'px-2 py-0.5 rounded-full bg-[#E6F4EA] text-[#1B6B3A] font-bold text-[11px]'
+        : 'px-2 py-0.5 rounded-full bg-gray-100 text-gray-600 font-bold text-[11px]';
+    }
+    const revBtn = $('#btnReviewParsedMemo');
+    if (revBtn) revBtn.disabled = !parsed || (count === 0 && !parsed.customerName);
+  }
+
+  function openMemoPasteModal() {
+    updateMemoPasteModalUi();
+    openModal('aiPasteMemoModal');
+    setTimeout(() => $('#memoPasteTextarea')?.focus(), 40);
+  }
+
+  function renderAiScanReviewItemsList() {
+    const box = $('#aiRevItemsList');
+    if (!box || !state.aiReviewDraft) return;
+    box.innerHTML = '';
+
+    (state.aiReviewDraft.items || []).forEach((it, idx) => {
+      const uncertain = Boolean(it.uncertain) || (Number(it.rate) || 0) <= 0;
+      const row = document.createElement('div');
+      row.className = `bg-white border rounded-xl p-2.5 flex flex-wrap items-center gap-2 text-xs ${uncertain ? 'border-amber-400 bg-amber-50/30' : 'border-[#E2D9D0]'}`;
+      row.innerHTML = `
+        <span class="font-mono font-bold text-gray-500">#${idx + 1}</span>
+        <input type="text" data-idx="${idx}" class="airev-desc flex-1 min-w-[140px] border border-gray-300 rounded-lg px-2 py-1 font-semibold" value="${escapeHtml(it.description)}" />
+        <input type="number" step="any" min="0" data-idx="${idx}" class="airev-qty w-16 border border-gray-300 rounded-lg px-2 py-1 text-center font-mono" value="${escapeHtml(it.quantity)}" />
+        <input type="number" step="any" min="0" data-idx="${idx}" class="airev-rate w-20 border border-gray-300 rounded-lg px-2 py-1 text-right font-mono font-bold" value="${escapeHtml(it.rate)}" />
+        ${uncertain ? '<span class="text-[10px] font-bold text-amber-800">? Check</span>' : ''}
+        <button type="button" data-idx="${idx}" class="airev-del px-2 py-1 text-[#C62828] font-bold">✕</button>
+      `;
+      box.appendChild(row);
+    });
+
+    box.querySelectorAll('.airev-desc').forEach(inp => {
+      inp.addEventListener('input', e => {
+        state.aiReviewDraft.items[Number(e.target.dataset.idx)].description = e.target.value;
+      });
+    });
+    box.querySelectorAll('.airev-qty').forEach(inp => {
+      inp.addEventListener('input', e => {
+        state.aiReviewDraft.items[Number(e.target.dataset.idx)].quantity = Math.max(0, Number(e.target.value) || 0);
+      });
+    });
+    box.querySelectorAll('.airev-rate').forEach(inp => {
+      inp.addEventListener('input', e => {
+        const idx = Number(e.target.dataset.idx);
+        state.aiReviewDraft.items[idx].rate = Math.max(0, Number(e.target.value) || 0);
+        state.aiReviewDraft.items[idx].uncertain = false;
+      });
+    });
+    box.querySelectorAll('.airev-del').forEach(btn => {
+      btn.addEventListener('click', e => {
+        state.aiReviewDraft.items.splice(Number(e.target.dataset.idx), 1);
+        renderAiScanReviewItemsList();
+      });
+    });
+  }
+
+  function openAiScanReviewModal(parsed) {
+    state.aiReviewDraft = {
+      customerName: parsed.customerName || '',
+      customerMobile: parsed.customerMobile || '',
+      customerAddress: parsed.customerAddress || '',
+      date: parsed.date || getTodayFormatted(),
+      memoNumber: parsed.memoNumber || '',
+      discount: Number(parsed.discount) || 0,
+      previousDues: Number(parsed.previousDues) || 0,
+      paidAmount: parsed.paidAmount,
+      items: (parsed.items || []).map(it => ({ ...it }))
+    };
+    $('#aiRevCustName').value = state.aiReviewDraft.customerName;
+    $('#aiRevCustMobile').value = state.aiReviewDraft.customerMobile;
+    $('#aiRevCustAddress').value = state.aiReviewDraft.customerAddress;
+    $('#aiRevDate').value = state.aiReviewDraft.date;
+    $('#aiRevMemoNum').value = state.aiReviewDraft.memoNumber;
+    $('#aiRevDiscount').value = state.aiReviewDraft.discount > 0 ? formatEditable(state.aiReviewDraft.discount) : '';
+    $('#aiRevPrevDues').value = state.aiReviewDraft.previousDues > 0 ? formatEditable(state.aiReviewDraft.previousDues) : '';
+    renderAiScanReviewItemsList();
+    openModal('aiScanReviewModal');
+  }
+
+  function applyAiScanReviewToBill() {
+    if (!state.aiReviewDraft) return;
+    const profile = DB.getBusinessProfile();
+    const rates = DB.getAllRates();
+
+    state.currentMemoId = null;
+    state.createdAt = null;
+    state.memoNumber = String($('#aiRevMemoNum').value || '').trim() || String(profile.nextMemoNumber || 1001);
+    state.date = String($('#aiRevDate').value || '').trim() || getTodayFormatted();
+    state.customerName = String($('#aiRevCustName').value || '').trim();
+    state.customerMobile = String($('#aiRevCustMobile').value || '').trim();
+    state.customerAddress = String($('#aiRevCustAddress').value || '').trim();
+    state.discount = Math.max(0, Number($('#aiRevDiscount').value) || 0);
+    state.discountType = 'amount';
+    state.previousDues = Math.max(0, Number($('#aiRevPrevDues').value) || 0);
+    state.userOverrodeTier = false;
+    state.lastAutoAppliedTierKey = '';
+    state.activeItemIndex = 0;
+
+    const extracted = (state.aiReviewDraft.items || []).map(it => {
+      const desc = String(it.description || '').trim();
+      const q = Number(it.quantity) || 1;
+      const r = Number(it.rate) || 0;
+      const match = rates.find(rt => Domain.PlantNameMatcher.matches(rt.name, desc));
+      return {
+        description: desc,
+        quantity: q,
+        rate: r,
+        amount: Domain.round2(q * r),
+        linkedRateId: match ? match.id : null,
+        isCustomPrice: match ? (Math.abs(r - resolveTierPrice(match, state.isWholesale)) > 0.009) : false
+      };
+    }).filter(it => it.description);
+
+    state.items = extracted.length > 0 ? extracted : [createEmptyItem()];
+
+    if (state.aiReviewDraft.paidAmount != null && Number.isFinite(Number(state.aiReviewDraft.paidAmount))) {
+      state.hasCustomPayment = true;
+      state.paidAmount = Math.max(0, Number(state.aiReviewDraft.paidAmount));
+    } else {
+      state.hasCustomPayment = false;
+      state.paidAmount = 0;
+    }
+
+    closeModal('aiScanReviewModal');
+    closeModal('aiPasteMemoModal');
+    switchView('review');
+    syncInputsFromState();
+    renderItemsTable();
+    recalculateTotalsAndRender();
+    maybeAutoApplyRememberedTier(state.customerName || state.customerMobile);
+    showToast(`Loaded ${state.items.length} scanned items into editor`, 'success');
+  }
+
+  async function handleBillImageFile(file) {
+    if (!file || !window.CashmemoGeminiService) return;
+    try {
+      showScanStatus('Preparing image...', 'info');
+      const { base64, mimeType, previewDataUrl } = await window.CashmemoGeminiService.compressImageFileToBase64(file);
+      state.scanImagePreviewUrl = previewDataUrl;
+      const prevBox = $('#scanPreviewBox');
+      const prevImg = $('#scanPreviewImg');
+      if (prevBox && prevImg) {
+        prevImg.src = previewDataUrl;
+        prevBox.classList.remove('hidden');
+      }
+
+      const profile = DB.getBusinessProfile();
+      if ((profile.scanEngine || 'gemini') === 'other_ai') {
+        showScanStatus('Copy the prompt, run it in your AI app with this image, then paste the result.', 'info');
+        openMemoPasteModal();
+        return;
+      }
+
+      const apiKey = DB.getGeminiApiKey();
+      if (!apiKey) {
+        showScanStatus('No Gemini API key set. Enter your key or switch to Other AI.', 'error');
+        openGeminiKeyModal();
+        return;
+      }
+
+      showScanStatus('Scanning bill with Gemini...', 'info');
+      const prompt = window.CashmemoAiParser.AiPrompts.getMemoPrompt(profile.translationMode || 'english_with_hindi');
+      const res = await window.CashmemoGeminiService.scanImageWithFallback({
+        apiKey,
+        preferredModel: profile.geminiModel || 'gemini-3.5-flash',
+        prompt,
+        base64,
+        mimeType,
+        expectJson: true,
+        onFallbackModel: async (fallbackModel) => {
+          await DB.saveBusinessProfile({ ...DB.getBusinessProfile(), geminiModel: fallbackModel });
+        }
+      });
+
+      const parsed = window.CashmemoAiParser.parseMemoText(res.text);
+      if (!parsed || (!parsed.items.length && !parsed.customerName)) {
+        showScanStatus('Gemini responded, but no bill items could be parsed. Opening Paste/Review...', 'error');
+        $('#memoPasteTextarea').value = res.text;
+        openMemoPasteModal();
+        return;
+      }
+      showScanStatus(`Extracted ${parsed.items.length} items using ${res.modelUsed}`, 'success');
+      openAiScanReviewModal(parsed);
+    } catch (err) {
+      showScanStatus(err.message || 'Scan failed', 'error');
+      showToast(err.message || 'Scan failed', 'error');
+    }
+  }
+
+  async function handleRateImageFile(file) {
+    if (!file || !window.CashmemoGeminiService) return;
+    const profile = DB.getBusinessProfile();
+    if ((profile.scanEngine || 'gemini') === 'other_ai') {
+      openRatePasteModal();
+      return;
+    }
+    const apiKey = DB.getGeminiApiKey();
+    if (!apiKey) {
+      showToast('Set your Gemini API key first (or switch to Other AI)', 'error');
+      openGeminiKeyModal();
+      return;
+    }
+
+    try {
+      showToast('Scanning plant rate list with Gemini...', 'info');
+      const { base64, mimeType } = await window.CashmemoGeminiService.compressImageFileToBase64(file);
+      const prompt = window.CashmemoAiParser.AiPrompts.getRateListPrompt(profile.rateNameStyle || 'roman_with_hindi');
+      const res = await window.CashmemoGeminiService.scanImageWithFallback({
+        apiKey,
+        preferredModel: profile.geminiModel || 'gemini-3.5-flash',
+        prompt,
+        base64,
+        mimeType,
+        expectJson: false,
+        onFallbackModel: async (fallbackModel) => {
+          await DB.saveBusinessProfile({ ...DB.getBusinessProfile(), geminiModel: fallbackModel });
+        }
+      });
+      const parsed = window.CashmemoAiParser.parseRateList(res.text);
+      if (parsed.length === 0) {
+        $('#ratePasteTextarea').value = res.text;
+        openRatePasteModal();
+        showToast('Review raw text from Gemini', 'info');
+        return;
+      }
+      openRateImportReviewModal(parsed);
+    } catch (err) {
+      showToast(err.message || 'Rate scan failed', 'error');
+    }
+  }
+
+  // =========================================================================
   // Wire UI Event Listeners
   // =========================================================================
   function bindEvents() {
     // Navbar view navigation
     $('#btnNavReview')?.addEventListener('click', () => switchView('review'));
     $('#btnNavLedger')?.addEventListener('click', () => switchView('ledger', state.ledgerTab));
+    $('#btnNavScan')?.addEventListener('click', () => switchView('scan'));
     $('#tabLedgerCustomers')?.addEventListener('click', () => switchLedgerTab('customers'));
     $('#tabLedgerRates')?.addEventListener('click', () => switchLedgerTab('rates'));
 
@@ -2659,7 +2996,67 @@
       showToast('Saved QR image', 'success');
     });
 
-    // Browser Back button navigation (returns from Ledger to Review preserving draft)
+    // Scan & AI Paste listeners
+    $('#btnScanKeyConfig')?.addEventListener('click', openGeminiKeyModal);
+    $('#btnSaveGeminiKeyModal')?.addEventListener('click', () => {
+      DB.setGeminiApiKey($('#geminiKeyModalInput').value || '');
+      closeModal('geminiKeyModal');
+      renderScanView();
+      showToast('Gemini API key saved in this browser only', 'success');
+    });
+    $('#btnScanEngineGemini')?.addEventListener('click', async () => {
+      await DB.saveBusinessProfile({ ...DB.getBusinessProfile(), scanEngine: 'gemini' });
+      renderScanView();
+    });
+    $('#btnScanEngineOther')?.addEventListener('click', async () => {
+      await DB.saveBusinessProfile({ ...DB.getBusinessProfile(), scanEngine: 'other_ai' });
+      renderScanView();
+    });
+    document.querySelectorAll('.scan-trans-chip, .paste-trans-chip').forEach(btn => {
+      btn.addEventListener('click', async () => {
+        await DB.saveBusinessProfile({ ...DB.getBusinessProfile(), translationMode: btn.dataset.mode });
+        renderScanView();
+        updateMemoPasteModalUi();
+      });
+    });
+    $('#btnScanCamera')?.addEventListener('click', () => {
+      const inp = $('#scanFileInput');
+      if (inp) { inp.setAttribute('capture', 'environment'); inp.click(); }
+    });
+    $('#btnScanGallery')?.addEventListener('click', () => {
+      const inp = $('#scanFileInput');
+      if (inp) { inp.removeAttribute('capture'); inp.click(); }
+    });
+    $('#scanFileInput')?.addEventListener('change', (e) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (file) handleBillImageFile(file);
+    });
+    $('#btnOpenMemoPasteSheet')?.addEventListener('click', openMemoPasteModal);
+    $('#btnCopyMemoPrompt')?.addEventListener('click', async () => {
+      const text = $('#memoPromptPreviewText')?.textContent || '';
+      try {
+        await navigator.clipboard.writeText(text);
+        showToast('Copied AI bill prompt', 'success');
+      } catch (_e) {
+        showToast('Prompt ready in Preview box', 'info');
+      }
+    });
+    $('#memoPasteTextarea')?.addEventListener('input', updateMemoPasteModalUi);
+    $('#btnClearMemoPaste')?.addEventListener('click', () => {
+      $('#memoPasteTextarea').value = '';
+      updateMemoPasteModalUi();
+    });
+    $('#btnReviewParsedMemo')?.addEventListener('click', () => {
+      const parsed = window.CashmemoAiParser.parseMemoText($('#memoPasteTextarea').value);
+      if (parsed) {
+        closeModal('aiPasteMemoModal');
+        openAiScanReviewModal(parsed);
+      }
+    });
+    $('#btnApplyAiReviewToEditor')?.addEventListener('click', applyAiScanReviewToBill);
+
+    // Browser Back button navigation (returns from Ledger/History/Scan to Review preserving draft)
     window.addEventListener('popstate', (e) => {
       if (closeTopModal()) {
         return;
@@ -2669,6 +3066,8 @@
         switchView('ledger', st.ledgerTab || 'customers', { fromPopstate: true });
       } else if (st.view === 'history') {
         switchView('history', state.ledgerTab, { fromPopstate: true });
+      } else if (st.view === 'scan') {
+        switchView('scan', state.ledgerTab, { fromPopstate: true });
       } else if (state.currentView !== 'review') {
         switchView('review', state.ledgerTab, { fromPopstate: true });
       }
@@ -2767,8 +3166,7 @@
     $('#ratesScanFileInput')?.addEventListener('change', (e) => {
       const file = e.target.files?.[0];
       e.target.value = '';
-      if (!file) return;
-      showToast('OCR image scanning will connect in Phase 6 — use Paste AI text or Import CSV/JSON meanwhile', 'info');
+      if (file) handleRateImageFile(file);
     });
 
     $('#btnRatesOverflowMenu')?.addEventListener('click', (e) => {

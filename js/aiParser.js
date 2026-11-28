@@ -20,7 +20,9 @@
 
   function cleanNumber(text) {
     if (typeof text === 'number') return Number.isFinite(text) ? text : 0;
-    const ascii = toAsciiDigits(String(text || ''))
+    const raw = String(text || '').trim();
+    if (!raw || raw === '?' || raw.toLowerCase() === 'n/a' || raw === '-') return 0;
+    const ascii = toAsciiDigits(raw)
       .replace(/₹|Rs\.?|INR|\/-|,/gi, '')
       .trim();
     const match = ascii.match(/-?\d+(?:\.\d+)?/);
@@ -183,8 +185,9 @@
             retail = retailBeforeWholesale ? unlabelledNums[0] : unlabelledNums[1];
             wholesale = retailBeforeWholesale ? unlabelledNums[1] : unlabelledNums[0];
           } else {
-            retail = unlabelledNums[0];
-            wholesale = unlabelledNums[1];
+            // AI line format: name | [category |] wholesale | retail
+            wholesale = unlabelledNums[0];
+            retail = unlabelledNums[1];
           }
         }
 
@@ -194,7 +197,7 @@
         continue;
       }
 
-      // Free-form line: extract trailing price numbers e.g. "Genda (गेंदा) Flower 20 15" or "Mango - 120"
+      // Free-form line: extract trailing price numbers e.g. "Genda (गेंदा) 20 30" or "Mango - 120"
       const asciiLine = toAsciiDigits(line);
       const trailingNums = asciiLine.match(/(\d+(?:\.\d+)?)(?:\s+(\d+(?:\.\d+)?))?\s*$/);
       if (trailingNums) {
@@ -202,8 +205,8 @@
         const n1 = parseFloat(trailingNums[1]) || 0;
         const n2 = trailingNums[2] ? parseFloat(trailingNums[2]) : 0;
         if (namePart && (n1 > 0 || n2 > 0)) {
-          const retail = n2 > 0 ? Math.max(n1, n2) : n1;
-          const wholesale = n2 > 0 ? Math.min(n1, n2) : 0;
+          const wholesale = n2 > 0 ? n1 : 0;
+          const retail = n2 > 0 ? n2 : n1;
           results.push({ name: namePart, category: '', retailPrice: retail, wholesalePrice: wholesale });
         }
       }
@@ -318,29 +321,34 @@
         const cols = line.split('|').map(c => c.trim());
         const desc = cols[0].replace(/^\d+[.)]\s+/, '').trim();
         if (desc && cols.length >= 3) {
-          const qty = cleanNumber(cols[1]) || 1;
-          const rate = cleanNumber(cols[2]);
-          result.items.push({ description: desc, quantity: qty, rate });
+          const qtyRaw = cols[1];
+          const rateRaw = cols[2];
+          const qty = cleanNumber(qtyRaw) || 1;
+          const rate = cleanNumber(rateRaw);
+          const uncertain = qtyRaw.includes('?') || rateRaw.includes('?');
+          result.items.push({ description: desc, quantity: qty, rate, uncertain });
           return;
         }
       }
 
-      const xMatch = toAsciiDigits(line).match(/^(.+?)\s+(\d+(?:\.\d+)?)\s*[xX*]\s*(\d+(?:\.\d+)?)$/);
+      const xMatch = toAsciiDigits(line).match(/^(.+?)\s+(\d+(?:\.\d+)?|\?)\s*[xX*]\s*(\d+(?:\.\d+)?|\?)$/);
       if (xMatch) {
         result.items.push({
           description: xMatch[1].replace(/^\d+[.)]\s+/, '').trim(),
-          quantity: parseFloat(xMatch[2]) || 1,
-          rate: parseFloat(xMatch[3]) || 0
+          quantity: cleanNumber(xMatch[2]) || 1,
+          rate: cleanNumber(xMatch[3]),
+          uncertain: xMatch[2].includes('?') || xMatch[3].includes('?')
         });
         return;
       }
 
-      const atMatch = toAsciiDigits(line).match(/^(.+?)\s+(\d+(?:\.\d+)?)\s*@\s*(\d+(?:\.\d+)?)$/);
+      const atMatch = toAsciiDigits(line).match(/^(.+?)\s+(\d+(?:\.\d+)?|\?)\s*@\s*(\d+(?:\.\d+)?|\?)$/);
       if (atMatch) {
         result.items.push({
           description: atMatch[1].replace(/^\d+[.)]\s+/, '').trim(),
-          quantity: parseFloat(atMatch[2]) || 1,
-          rate: parseFloat(atMatch[3]) || 0
+          quantity: cleanNumber(atMatch[2]) || 1,
+          rate: cleanNumber(atMatch[3]),
+          uncertain: atMatch[2].includes('?') || atMatch[3].includes('?')
         });
       }
     });
@@ -360,7 +368,9 @@
         'Extract every plant rate row from this nursery rate list image.\n' +
         styleInstruction + '\n' +
         'Return one plant per line using this exact pipe-delimited format:\n' +
-        'PlantName | Category | RetailPrice | WholesalePrice\n' +
+        'PlantName | Category | WholesalePrice | RetailPrice\n' +
+        'Or without category:\n' +
+        'name | wholesale | retail\n' +
         'Rules:\n' +
         '- Use digits only for prices (0 if missing).\n' +
         '- Keep Category short (e.g. Fruit, Flower, Indoor, Palm, Avenue) or blank.\n' +

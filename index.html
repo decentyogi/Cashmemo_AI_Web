@@ -57,6 +57,10 @@
           👥 Ledger
         </button>
 
+        <button id="btnNavScan" class="px-2.5 py-1.5 bg-white/10 hover:bg-white/20 rounded-md text-white text-xs font-semibold transition-colors" title="Scan Handwritten Bill / AI Paste">
+          📷 Scan
+        </button>
+
         <button id="btnOpenHistory" class="px-2.5 py-1.5 bg-white/10 hover:bg-white/20 rounded-md text-white text-xs font-semibold transition-colors" title="Bill History (Alt + H)">
           📜 History
         </button>
@@ -513,6 +517,62 @@
 
     <!-- Date-Grouped Bills Container -->
     <div id="historyListContainer" class="space-y-2.5"></div>
+  </section>
+
+  <!-- ================= VIEW 4: SCAN & AI PASTE ================= -->
+  <section id="viewScan" class="no-print flex-1 max-w-4xl w-full mx-auto p-4 sm:p-6 space-y-4 hidden">
+    <div class="bg-white rounded-xl shadow-sm border border-[#E2D9D0] p-5 space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 pb-3">
+        <div>
+          <h2 class="text-base font-black text-[#1F1A1C]">Scan Handwritten Cash Memo</h2>
+          <div class="text-xs text-[#6B5F63]">Extract customer, quantities &amp; items directly using Gemini or paste text from another AI</div>
+        </div>
+        <button type="button" id="btnScanKeyConfig" class="px-3 py-1.5 rounded-full border border-[#8B1527]/30 bg-[#FDF2F4] text-[#8B1527] text-xs font-bold">
+          🔑 Gemini Key (Browser Only)
+        </button>
+      </div>
+
+      <!-- Gemini | Other AI Engine Pill + Translation Mode -->
+      <div class="bg-[#FFFDF9] border border-[#E2D9D0] rounded-xl p-3.5 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="inline-flex rounded-full border border-[#8B1527]/40 overflow-hidden text-xs font-bold">
+            <button type="button" id="btnScanEngineGemini" class="px-3.5 py-1.5 bg-[#8B1527] text-white transition-colors">Gemini</button>
+            <button type="button" id="btnScanEngineOther" class="px-3.5 py-1.5 bg-white text-gray-700 hover:bg-gray-50 transition-colors">Other AI</button>
+          </div>
+          <div id="scanKeyStatusHint" class="text-[11px] font-semibold text-[#6B5F63]">Key stored in browser localStorage only</div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+          <span class="text-[#6B5F63] font-semibold mr-1">Translation:</span>
+          <button type="button" data-mode="english_with_hindi" class="scan-trans-chip px-2.5 py-1 rounded-full font-bold border border-[#8B1527] bg-[#8B1527] text-white">English + Hindi</button>
+          <button type="button" data-mode="english_only" class="scan-trans-chip px-2.5 py-1 rounded-full font-semibold border border-gray-300 bg-white text-gray-700">English only</button>
+          <button type="button" data-mode="hindi_only" class="scan-trans-chip px-2.5 py-1 rounded-full font-semibold border border-gray-300 bg-white text-gray-700">Hindi only</button>
+        </div>
+      </div>
+
+      <!-- Camera / Upload / Paste Buttons -->
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs font-bold">
+        <button type="button" id="btnScanCamera" class="p-4 rounded-xl bg-[#8B1527] hover:bg-[#5E0B19] text-white shadow-sm flex flex-col items-center justify-center gap-1.5">
+          <span class="text-xl">📷</span>
+          <span>Take Photo</span>
+        </button>
+        <button type="button" id="btnScanGallery" class="p-4 rounded-xl border border-[#8B1527] bg-[#FDF2F4] hover:bg-[#f8dfe4] text-[#8B1527] flex flex-col items-center justify-center gap-1.5">
+          <span class="text-xl">🖼️</span>
+          <span>Upload Photo</span>
+        </button>
+        <button type="button" id="btnOpenMemoPasteSheet" class="p-4 rounded-xl border border-gray-300 bg-white hover:bg-gray-50 text-gray-800 flex flex-col items-center justify-center gap-1.5">
+          <span class="text-xl">📋</span>
+          <span>Paste AI Text</span>
+        </button>
+      </div>
+      <input type="file" id="scanFileInput" accept="image/*" class="hidden" />
+
+      <!-- Status & Preview -->
+      <div id="scanStatusBanner" class="hidden p-3 rounded-xl border text-xs font-semibold"></div>
+      <div id="scanPreviewBox" class="hidden bg-[#F8F5F0] border border-[#E2D9D0] rounded-xl p-3 text-center">
+        <img id="scanPreviewImg" alt="Uploaded cash memo preview" class="max-h-72 mx-auto rounded-lg shadow-sm" />
+      </div>
+    </div>
   </section>
 
   <!-- ================= MODALS & DIALOGS ================= -->
@@ -988,6 +1048,124 @@
     </div>
   </div>
 
+  <!-- 14. AI PASTE SHEET FOR HANDWRITTEN BILL -->
+  <div id="aiPasteMemoModal" class="modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 hidden">
+    <div class="bg-[#FFFDF9] rounded-2xl shadow-2xl max-w-lg w-full max-h-[90vh] flex flex-col overflow-hidden border border-[#E2D9D0]">
+      <div class="p-4 bg-[#8B1527] text-white flex justify-between items-center">
+        <h2 class="text-base font-black">Paste AI Bill Text</h2>
+        <button class="btn-close-modal p-1.5 hover:bg-white/20 rounded-md text-white">✕</button>
+      </div>
+      <div class="flex-1 overflow-y-auto p-4 space-y-3 text-xs">
+        <div class="flex flex-wrap items-center justify-between gap-2 bg-white border border-[#E2D9D0] rounded-xl p-2.5">
+          <div class="flex flex-wrap gap-1">
+            <button type="button" data-mode="english_with_hindi" class="paste-trans-chip px-2 py-1 rounded-full font-bold border border-[#8B1527] bg-[#8B1527] text-white text-[11px]">English + Hindi</button>
+            <button type="button" data-mode="english_only" class="paste-trans-chip px-2 py-1 rounded-full font-semibold border border-gray-300 bg-white text-gray-700 text-[11px]">English</button>
+            <button type="button" data-mode="hindi_only" class="paste-trans-chip px-2 py-1 rounded-full font-semibold border border-gray-300 bg-white text-gray-700 text-[11px]">Hindi</button>
+          </div>
+          <button type="button" id="btnCopyMemoPrompt" class="px-3 py-1.5 bg-[#FDF2F4] text-[#8B1527] font-bold rounded-lg border border-[#8B1527]/30 hover:bg-[#8B1527] hover:text-white">
+            📋 Copy Prompt
+          </button>
+        </div>
+
+        <details class="text-[11px] text-gray-600 bg-gray-50 border border-gray-200 rounded-xl p-2.5">
+          <summary class="font-bold cursor-pointer text-gray-700">Preview prompt</summary>
+          <pre id="memoPromptPreviewText" class="mt-2 whitespace-pre-wrap font-mono text-[10px] text-gray-700"></pre>
+        </details>
+
+        <div id="memoPasteImgThumbWrap" class="hidden text-center bg-gray-50 p-2 rounded-xl border border-gray-200">
+          <img id="memoPasteImgThumb" alt="Photo reference" class="max-h-32 mx-auto rounded" />
+        </div>
+
+        <div>
+          <div class="flex justify-between items-center mb-1">
+            <label class="font-bold text-gray-700">Paste AI JSON or line response</label>
+            <span id="memoPasteLiveCount" class="px-2 py-0.5 rounded-full bg-gray-100 text-gray-600 font-bold text-[11px]">0 items found</span>
+          </div>
+          <textarea id="memoPasteTextarea" rows="7" class="w-full border border-gray-300 rounded-xl p-3 font-mono text-xs focus:outline-none focus:ring-1 focus:ring-[#8B1527]" placeholder="Paste JSON or lines:&#10;Customer: Ramesh&#10;Rose | 5 | 40"></textarea>
+        </div>
+      </div>
+      <div class="p-4 bg-gray-50 border-t border-gray-200 flex justify-between items-center">
+        <button type="button" id="btnClearMemoPaste" class="px-3 py-2 text-gray-600 hover:bg-gray-200 rounded-lg text-xs font-semibold">Clear</button>
+        <div class="flex space-x-2">
+          <button class="btn-close-modal px-4 py-2 bg-gray-200 text-gray-700 rounded-lg text-xs font-semibold">Cancel</button>
+          <button id="btnReviewParsedMemo" class="px-5 py-2 bg-[#8B1527] hover:bg-[#5E0B19] text-white rounded-lg text-xs font-bold disabled:opacity-40" disabled>Review</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 15. AI EXTRACTED BILL REVIEW MODAL -->
+  <div id="aiScanReviewModal" class="modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 hidden">
+    <div class="bg-[#F8F5F0] rounded-2xl shadow-2xl max-w-2xl w-full max-h-[90vh] flex flex-col overflow-hidden border border-[#E2D9D0]">
+      <div class="p-4 bg-[#8B1527] text-white flex justify-between items-center">
+        <h2 class="text-base font-black">Review Scanned Bill</h2>
+        <button class="btn-close-modal p-1.5 hover:bg-white/20 rounded-md text-white">✕</button>
+      </div>
+      <div class="flex-1 overflow-y-auto p-4 space-y-3 text-xs">
+        <div class="bg-white border border-[#E2D9D0] rounded-xl p-3 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          <div>
+            <label class="block font-bold text-gray-600 mb-0.5">Customer</label>
+            <input type="text" id="aiRevCustName" class="w-full border border-gray-300 rounded-lg px-2.5 py-1.5 font-semibold" />
+          </div>
+          <div>
+            <label class="block font-bold text-gray-600 mb-0.5">Mobile</label>
+            <input type="text" id="aiRevCustMobile" class="w-full border border-gray-300 rounded-lg px-2.5 py-1.5 font-mono" />
+          </div>
+          <div class="sm:col-span-2">
+            <label class="block font-bold text-gray-600 mb-0.5">Address</label>
+            <input type="text" id="aiRevCustAddress" class="w-full border border-gray-300 rounded-lg px-2.5 py-1.5" />
+          </div>
+          <div>
+            <label class="block font-bold text-gray-600 mb-0.5">Date</label>
+            <input type="text" id="aiRevDate" class="w-full border border-gray-300 rounded-lg px-2.5 py-1.5" />
+          </div>
+          <div>
+            <label class="block font-bold text-gray-600 mb-0.5">Memo # (if shown)</label>
+            <input type="text" id="aiRevMemoNum" class="w-full border border-gray-300 rounded-lg px-2.5 py-1.5 font-mono" />
+          </div>
+          <div>
+            <label class="block font-bold text-gray-600 mb-0.5">Discount (₹)</label>
+            <input type="number" id="aiRevDiscount" step="any" class="w-full border border-gray-300 rounded-lg px-2.5 py-1.5 font-mono" />
+          </div>
+          <div>
+            <label class="block font-bold text-gray-600 mb-0.5">Previous Dues (₹)</label>
+            <input type="number" id="aiRevPrevDues" step="any" class="w-full border border-gray-300 rounded-lg px-2.5 py-1.5 font-mono" />
+          </div>
+        </div>
+
+        <div class="space-y-2">
+          <div class="font-bold text-[#6B5F63] uppercase tracking-wider text-[11px]">Extracted Items</div>
+          <div id="aiRevItemsList" class="space-y-2"></div>
+        </div>
+      </div>
+      <div class="p-4 bg-white border-t border-gray-200 flex justify-end space-x-2">
+        <button class="btn-close-modal px-4 py-2 bg-gray-200 text-gray-700 rounded-lg text-xs font-semibold">Cancel</button>
+        <button id="btnApplyAiReviewToEditor" class="px-5 py-2 bg-[#1B6B3A] hover:bg-[#14522C] text-white rounded-lg text-xs font-bold">Apply to Bill Editor</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 16. BROWSER-LOCAL GEMINI API KEY MODAL -->
+  <div id="geminiKeyModal" class="modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 hidden">
+    <div class="bg-[#FFFDF9] rounded-2xl shadow-2xl max-w-md w-full overflow-hidden border border-[#E2D9D0]">
+      <div class="p-4 bg-[#8B1527] text-white flex justify-between items-center">
+        <h2 class="text-base font-black">Gemini API Key (Browser Only)</h2>
+        <button class="btn-close-modal p-1.5 hover:bg-white/20 rounded-md text-white">✕</button>
+      </div>
+      <div class="p-5 space-y-3 text-xs">
+        <p class="text-gray-600">Your Gemini key stays strictly in this browser's <code>localStorage</code> and is never sent to the server, backups, or phone sync.</p>
+        <div>
+          <label class="block font-bold text-gray-700 mb-1">Google Gemini API Key</label>
+          <input type="password" id="geminiKeyModalInput" class="w-full border border-gray-300 rounded-xl px-3 py-2 font-mono text-sm" placeholder="AIza..." />
+        </div>
+      </div>
+      <div class="p-4 bg-gray-50 border-t border-gray-200 flex justify-end space-x-2">
+        <button class="btn-close-modal px-4 py-2 bg-gray-200 text-gray-700 rounded-lg text-xs font-semibold">Cancel</button>
+        <button id="btnSaveGeminiKeyModal" class="px-5 py-2 bg-[#8B1527] hover:bg-[#5E0B19] text-white rounded-lg text-xs font-bold">Save Key</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Toast Notification Container -->
   <div id="toastContainer"></div>
 
@@ -1000,6 +1178,7 @@
   <script src="js/aiParser.js"></script>
   <script src="js/pdfWriter.js"></script>
   <script src="js/billRenderer.js"></script>
+  <script src="js/geminiService.js"></script>
   <script src="js/shortcuts.js"></script>
   <script src="js/app.js"></script>
 
