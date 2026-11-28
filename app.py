@@ -483,7 +483,8 @@ def save_customer():
 
         if existing_idx is not None:
             old = customers[existing_idx]
-            incoming_last_tx = int(data.get('lastTransactionAt') or 0)
+            has_last_tx = 'lastTransactionAt' in data and data.get('lastTransactionAt') is not None
+            last_tx_val = int(data.get('lastTransactionAt') or 0) if has_last_tx else int(old.get('lastTransactionAt') or now_ms)
             updated = {
                 **old,
                 **data,
@@ -492,7 +493,7 @@ def save_customer():
                 "phoneNumber": str(data.get('phoneNumber', old.get('phoneNumber', ''))).strip(),
                 "address": str(data.get('address', old.get('address', ''))).strip(),
                 "createdAt": int(data.get('createdAt') or old.get('createdAt') or now_ms),
-                "lastTransactionAt": incoming_last_tx if incoming_last_tx > 0 else int(old.get('lastTransactionAt') or now_ms),
+                "lastTransactionAt": last_tx_val,
             }
             if reconcile_flag:
                 bills = read_json(bills_file, [])
@@ -510,7 +511,8 @@ def save_customer():
             clean_name = f"Customer ({clean_phone})"
 
         incoming_created = int(data.get('createdAt') or 0)
-        incoming_last_tx = int(data.get('lastTransactionAt') or 0)
+        has_last_tx = 'lastTransactionAt' in data and data.get('lastTransactionAt') is not None
+        last_tx_val = int(data.get('lastTransactionAt') or 0) if has_last_tx else now_ms
         new_c = {
             "id": new_id,
             "name": clean_name,
@@ -520,7 +522,7 @@ def save_customer():
             "totalPurchased": round2(float(data.get('totalPurchased') or 0.0)),
             "totalPaid": round2(float(data.get('totalPaid') or 0.0)),
             "lastPromiseNote": str(data.get('lastPromiseNote') or 'Fully Paid').strip() or 'Fully Paid',
-            "lastTransactionAt": incoming_last_tx if incoming_last_tx > 0 else now_ms,
+            "lastTransactionAt": last_tx_val,
             "createdAt": incoming_created if incoming_created > 0 else now_ms,
         }
         if reconcile_flag:
