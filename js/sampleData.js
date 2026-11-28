@@ -1,6 +1,6 @@
 /**
  * Default Business Configuration & Clean Initial State
- * Zero dummy seed records: Rate lists and customer profiles start 100% empty.
+ * Mirrors BusinessSettings defaults in MemoModels.kt (zero dummy personal data).
  */
 
 (function (window) {
@@ -10,22 +10,27 @@
     shopNameHindi: "विशाल नर्सरी",
     shopNameEnglish: "Vishal Nursery",
     tagline: "हमारे यहाँ हर प्रकार के फूल, पेड़-पौधा जैसे-गुलाब, गुलदावदी, गेंदा, क्रोटन सब गमले में तैयार पौधा भी मिलता है।",
-    phone: "7631873743",
-    email: "vishalnursery.sasaram@gmail.com",
+    phone: "",
+    email: "",
     addressLine1: "ग्राम-कोटा, माँ ताराचण्डी रोड (माँ सीताराम मंदिर)",
     addressLine2: "पो०-सासाराम (रोहतास), बिहार - 821115",
-    gstin: "NaN",
+    gstin: "",
     currencySymbol: "₹",
     memoPrefix: "VN-",
     nextMemoNumber: 1001,
+    nextOrderNumber: 101,
     defaultTaxPercentage: 0.0,
     enableTax: false,
     taxType: "GST",
-    gstTaxSplit: "CGST_SGST",
-    upiVpa: "dangerousop@ybl",
+    upiVpa: "",
+    upiDefaultNote: "",
     signerName: "VISHAL NURSERY",
-    printTheme: "traditional",
-    termsNote: "Thanks For Visiting Vishal Nurshri !! Visit Again... Thanks"
+    termsNote: "Thanks For Visiting Vishal Nurshri !! Visit Again... Thanks",
+    billExportLayout: "classic_nursery",
+    scanEngine: "gemini",
+    translationMode: "english_with_hindi",
+    rateNameStyle: "roman_with_hindi",
+    geminiModel: "gemini-3.5-flash"
   };
 
   // Clean initial state: zero hardcoded dummy rates or customers

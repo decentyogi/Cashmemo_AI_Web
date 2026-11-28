@@ -12,8 +12,8 @@
 
   <!-- ================= TOP NAVIGATION BAR ================= -->
   <header id="appNavbar" class="no-print bg-[#8B1527] text-white shadow-md sticky top-0 z-30">
-    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
-      
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-2.5 flex flex-wrap items-center justify-between gap-2">
+
       <!-- Logo & Title -->
       <div class="flex items-center space-x-3">
         <div class="w-10 h-10 rounded-lg bg-white/10 border border-white/20 flex items-center justify-center text-xl shadow-inner">
@@ -21,62 +21,63 @@
         </div>
         <div>
           <div class="flex items-center space-x-2">
-            <h1 class="text-lg font-black tracking-wide leading-tight">विशाल नर्सरी</h1>
-            <span class="text-xs bg-white/20 font-semibold px-2 py-0.5 rounded text-white/90">Cashmemo Web</span>
+            <h1 id="navShopHindi" class="text-lg font-black tracking-wide leading-tight">विशाल नर्सरी</h1>
+            <span id="connectionStatusChip" class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-100 border border-emerald-300/30">
+              ● Server connected
+            </span>
           </div>
-          <div class="text-[11px] text-white/80 font-medium">Persistent Local Storage & High-Resolution Vector Billing</div>
+          <div id="navShopEnglish" class="text-[11px] text-white/85 font-medium">Vishal Nursery • Cashmemo AI</div>
         </div>
       </div>
 
-      <!-- Quick Action Buttons -->
-      <div class="flex items-center space-x-2">
-        <button id="btnNewMemo" class="inline-flex items-center space-x-1.5 px-3 py-1.5 bg-white/15 hover:bg-white/25 text-white rounded-md text-xs font-bold transition-all shadow-sm" title="Create New Bill">
+      <!-- Navigation & Quick Actions -->
+      <div class="flex flex-wrap items-center gap-1.5">
+        <button id="btnNavReview" class="px-3 py-1.5 bg-white text-[#8B1527] rounded-md text-xs font-black transition-all shadow-sm">
+          📝 Review
+        </button>
+
+        <button id="btnNewMemo" class="inline-flex items-center space-x-1 px-3 py-1.5 bg-white/15 hover:bg-white/25 text-white rounded-md text-xs font-bold transition-all shadow-sm" title="Create New Bill">
           <span>+</span>
           <span>New Bill</span>
         </button>
 
-        <button id="btnSaveMemo" class="inline-flex items-center space-x-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-md text-xs font-bold transition-all shadow-sm" title="Save Bill (Alt + S)">
+        <button id="btnSaveMemo" class="inline-flex items-center space-x-1 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-md text-xs font-bold transition-all shadow-sm" title="Save Bill (Alt + S)">
           <span>💾</span>
-          <span>Save (Alt+S)</span>
+          <span>Save</span>
         </button>
 
-        <button id="btnPrintMemo" class="inline-flex items-center space-x-1.5 px-3.5 py-1.5 bg-amber-500 hover:bg-amber-600 text-slate-900 rounded-md text-xs font-black transition-all shadow-md" title="Save & Print (Ctrl + Enter)">
+        <button id="btnPrintMemo" class="inline-flex items-center space-x-1 px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-slate-900 rounded-md text-xs font-black transition-all shadow-md" title="Save & Print (Ctrl + Enter)">
           <span>🖨️</span>
-          <span>Print / PDF (Ctrl+↵)</span>
+          <span>Print</span>
         </button>
 
-        <div class="h-6 w-px bg-white/20 mx-1"></div>
+        <div class="h-6 w-px bg-white/20 mx-0.5 hidden sm:block"></div>
 
-        <button id="btnOpenHistory" class="p-2 bg-white/10 hover:bg-white/20 rounded-md text-white text-xs font-medium transition-colors" title="Bill History (Alt + H)">
-          <span>📜 History</span>
+        <button id="btnNavLedger" class="px-2.5 py-1.5 bg-white/10 hover:bg-white/20 rounded-md text-white text-xs font-semibold transition-colors" title="Customers & Plant Rates (Alt + C / Alt + R)">
+          👥 Ledger
         </button>
 
-        <button id="btnOpenCustomers" class="p-2 bg-white/10 hover:bg-white/20 rounded-md text-white text-xs font-medium transition-colors" title="Customer Directory (Alt + C)">
-          <span>👥 Customers</span>
+        <button id="btnOpenHistory" class="px-2.5 py-1.5 bg-white/10 hover:bg-white/20 rounded-md text-white text-xs font-semibold transition-colors" title="Bill History (Alt + H)">
+          📜 History
         </button>
 
-        <button id="btnOpenRates" class="p-2 bg-white/10 hover:bg-white/20 rounded-md text-white text-xs font-medium transition-colors" title="Plant Rate Catalog (Alt + R)">
-          <span>🌱 Plant Rates</span>
+        <button id="btnOpenSettings" class="px-2.5 py-1.5 bg-white/10 hover:bg-white/20 rounded-md text-white text-xs font-semibold transition-colors" title="Business Settings">
+          ⚙️ Settings
         </button>
 
-        <button id="btnOpenSettings" class="p-2 bg-white/10 hover:bg-white/20 rounded-md text-white text-xs font-medium transition-colors" title="Business Settings">
-          <span>⚙️ Settings</span>
+        <button id="btnOpenBackup" class="px-2.5 py-1.5 bg-white/10 hover:bg-white/20 rounded-md text-white text-xs font-semibold transition-colors" title="JSON Backup & Restore">
+          🔄 Backup
         </button>
 
-        <button id="btnOpenBackup" class="p-2 bg-white/10 hover:bg-white/20 rounded-md text-white text-xs font-medium transition-colors" title="JSON Backup & Restore">
-          <span>🔄 Backup</span>
-        </button>
-
-        <button id="btnOpenShortcuts" class="p-2 bg-white/10 hover:bg-white/20 rounded-md text-white text-xs font-medium transition-colors" title="Keyboard Shortcuts">
-          <span>⌨️</span>
+        <button id="btnOpenShortcuts" class="px-2 py-1.5 bg-white/10 hover:bg-white/20 rounded-md text-white text-xs font-medium transition-colors" title="Keyboard Shortcuts">
+          ⌨️
         </button>
       </div>
-
     </div>
   </header>
 
-  <!-- ================= MAIN TWO-COLUMN WORKSPACE ================= -->
-  <main class="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 lg:p-8 grid grid-cols-1 lg:grid-cols-12 gap-6">
+  <!-- ================= VIEW 1: REVIEW / BILLING EDITOR ================= -->
+  <main id="viewReview" class="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 lg:p-8 grid grid-cols-1 lg:grid-cols-12 gap-6">
 
     <!-- ================= LEFT COLUMN: INVOICE EDITOR ================= -->
     <section id="editorSection" class="no-print lg:col-span-7 space-y-4">
@@ -86,7 +87,7 @@
         <div class="flex items-center justify-between border-b border-gray-100 pb-3 mb-3">
           <div class="flex items-center space-x-2">
             <span class="w-2.5 h-2.5 rounded-full bg-[#8B1527]"></span>
-            <h2 class="text-xs font-black uppercase tracking-wider text-gray-700">Invoice Details</h2>
+            <h2 id="editorHeaderTitle" class="text-xs font-black uppercase tracking-wider text-[#8B1527]">NEW CASH MEMO - #1001</h2>
           </div>
           <!-- Pricing Mode Switch -->
           <div class="flex items-center space-x-2">
@@ -111,21 +112,26 @@
         </div>
       </div>
 
-      <!-- 2. Customer Profile Card with Centered Input Alignment -->
+      <!-- 2. Customer Profile Card -->
       <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-4 relative">
         <div class="flex items-center justify-between border-b border-gray-100 pb-2 mb-3">
           <div class="flex items-center space-x-2">
             <span class="w-2.5 h-2.5 rounded-full bg-blue-600"></span>
-            <h2 class="text-xs font-black uppercase tracking-wider text-gray-700">Customer Details</h2>
+            <h2 class="text-xs font-black uppercase tracking-wider text-gray-700">Customer / Party Details</h2>
           </div>
-          <span class="text-[11px] text-gray-400 font-medium">Type name to auto-fill</span>
+          <span class="text-[11px] text-gray-400 font-medium">Type 2+ chars to search Ledger</span>
         </div>
 
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
-          <!-- Customer Name with Centered Text Alignment -->
+          <!-- Customer Name with + Add / ✓ Ledger Pill -->
           <div class="relative">
-            <label class="block text-[11px] font-bold text-gray-600 mb-1 text-center">Customer Name (ग्राहक का नाम)</label>
-            <input type="text" id="editorCustomerName" autocomplete="off" class="customer-input-name w-full text-xs font-semibold border border-gray-300 rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-1 focus:ring-[#8B1527] text-center" placeholder="Enter Customer Name" />
+            <label class="block text-[11px] font-bold text-gray-600 mb-1 text-center">Customer / Nursery Name (ग्राहक का नाम)</label>
+            <div class="relative flex items-center">
+              <input type="text" id="editorCustomerName" autocomplete="off" class="customer-input-name w-full text-xs font-semibold border border-gray-300 rounded-lg pl-2.5 pr-20 py-1.5 focus:outline-none focus:ring-1 focus:ring-[#8B1527] text-center" placeholder="Enter Customer Name" />
+              <button type="button" id="btnCustomerLedgerPill" class="absolute right-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold border transition-colors border-gray-300 text-gray-400 bg-transparent" disabled>
+                + Add
+              </button>
+            </div>
             <div id="customerSuggestions" class="absolute left-0 right-0 top-full bg-white shadow-xl border border-gray-200 rounded-lg mt-1 z-30 hidden max-h-56 overflow-y-auto"></div>
           </div>
 
@@ -136,14 +142,18 @@
           </div>
         </div>
 
-        <!-- Address with Centered Text Alignment -->
+        <!-- Address -->
         <div>
-          <label class="block text-[11px] font-bold text-gray-600 mb-1 text-center">Customer Address (ग्राहक का पता)</label>
+          <label class="block text-[11px] font-bold text-gray-600 mb-1 text-center">Address / Village (ग्राहक का पता)</label>
           <input type="text" id="editorCustomerAddress" class="customer-input-address w-full text-xs border border-gray-300 rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-1 focus:ring-[#8B1527] text-center" placeholder="Enter Customer Address" />
+        </div>
+
+        <div id="customerNotTrackedWarning" class="hidden mt-2 text-[11px] font-semibold text-[#C62828] pl-1">
+          Dues are not tracked in Ledger — tap + Add
         </div>
       </div>
 
-      <!-- 3. Streamlined Billing Items Table (No HSN, No Disc, Expanded Description) -->
+      <!-- 3. Billing Items Table -->
       <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-4">
         <div class="flex items-center justify-between border-b border-gray-100 pb-2 mb-3">
           <div class="flex items-center space-x-2">
@@ -153,7 +163,6 @@
           <span class="text-[11px] text-gray-400">Alt+N to add row</span>
         </div>
 
-        <!-- Streamlined Table -->
         <div class="overflow-x-auto">
           <table class="w-full text-left text-xs border-collapse">
             <thead>
@@ -166,40 +175,35 @@
                 <th class="p-2 w-16 text-center">Action</th>
               </tr>
             </thead>
-            <tbody id="itemsTableBody">
-              <!-- Dynamically rendered rows by app.js -->
-            </tbody>
+            <tbody id="itemsTableBody"></tbody>
           </table>
         </div>
 
-        <!-- Add Row Button -->
         <div class="flex items-center justify-between mt-3 pt-2 border-t border-gray-100">
           <button type="button" id="btnAddRow" class="inline-flex items-center space-x-1.5 px-3 py-1.5 bg-red-800 hover:bg-red-900 text-white rounded-md text-xs font-bold transition-colors shadow-sm">
             <span>+</span>
             <span>Add Row (Alt+N)</span>
           </button>
-
           <span class="text-[11px] text-gray-400 italic">Full width plant & botanical description enabled</span>
         </div>
       </div>
 
-      <!-- 4. Billing Summaries & Settlement Card (Balance Due Promise Box) -->
+      <!-- 4. Billing Summaries & Settlement Card -->
       <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-4">
         <div class="flex items-center justify-between border-b border-gray-100 pb-2 mb-3">
           <div class="flex items-center space-x-2">
             <span class="w-2.5 h-2.5 rounded-full bg-amber-500"></span>
-            <h2 class="text-xs font-black uppercase tracking-wider text-gray-700">Calculations & Payment Settlement</h2>
+            <h2 class="text-xs font-black uppercase tracking-wider text-gray-700">Totals & Settlement</h2>
           </div>
         </div>
 
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <!-- Adjustments: Discount & Tax & Dues -->
           <div class="space-y-3 bg-gray-50/70 p-3 rounded-lg border border-gray-200/60">
             <div class="grid grid-cols-2 gap-2">
               <div>
                 <label class="block text-[11px] font-bold text-gray-600 mb-1">Invoice Discount</label>
                 <div class="flex space-x-1">
-                  <input type="number" id="editorDiscount" min="0" step="any" class="w-full text-xs border border-gray-300 rounded px-2 py-1 text-right focus:outline-none" value="" placeholder="0" onfocus="if(this.value==='0'||this.value==='0.00') this.value='';" onblur="if(this.value==='') this.value='';" />
+                  <input type="number" id="editorDiscount" min="0" step="any" class="w-full text-xs border border-gray-300 rounded px-2 py-1 text-right focus:outline-none" value="" placeholder="0" />
                   <select id="editorDiscountType" class="text-xs border border-gray-300 rounded px-1 bg-white">
                     <option value="amount">₹</option>
                     <option value="%">%</option>
@@ -209,42 +213,37 @@
 
               <div>
                 <label class="block text-[11px] font-bold text-gray-600 mb-1">Tax Rate (GST %)</label>
-                <input type="number" id="editorTax" min="0" step="any" class="w-full text-xs border border-gray-300 rounded px-2 py-1 text-right focus:outline-none" value="" placeholder="0" onfocus="if(this.value==='0'||this.value==='0.00') this.value='';" onblur="if(this.value==='') this.value='';" />
+                <input type="number" id="editorTax" min="0" step="any" class="w-full text-xs border border-gray-300 rounded px-2 py-1 text-right focus:outline-none" value="" placeholder="0" />
               </div>
             </div>
 
             <div>
               <label class="block text-[11px] font-bold text-gray-600 mb-1">Previous Outstanding Dues (पिछला बकाया)</label>
-              <input type="number" id="editorPreviousDues" min="0" step="any" class="w-full text-xs font-mono font-bold text-red-800 border border-gray-300 rounded px-2 py-1 text-right focus:outline-none" value="" placeholder="0" onfocus="if(this.value==='0'||this.value==='0.00') this.value='';" onblur="if(this.value==='') this.value='';" />
+              <input type="number" id="editorPreviousDues" min="0" step="any" class="w-full text-xs font-mono font-bold text-red-800 border border-gray-300 rounded px-2 py-1 text-right focus:outline-none" value="" placeholder="0" />
             </div>
 
-            <!-- Payment Options -->
             <div class="grid grid-cols-2 gap-2 pt-1 border-t border-gray-200">
               <div>
                 <label class="block text-[11px] font-bold text-gray-600 mb-1">Payment Method</label>
                 <select id="editorPaymentMethod" class="w-full text-xs border border-gray-300 rounded px-2 py-1 bg-white font-medium">
                   <option value="Cash">Cash</option>
-                  <option value="UPI">UPI / Online</option>
-                  <option value="Card">Debit / Credit Card</option>
-                  <option value="Bank Transfer">Bank Transfer (NEFT/IMPS)</option>
-                  <option value="Cheque">Cheque</option>
+                  <option value="Online">Online</option>
+                  <option value="Credit">Credit</option>
                 </select>
               </div>
 
               <div>
-                <label class="block text-[11px] font-bold text-gray-600 mb-1">Amount Paid</label>
-                <input type="number" id="editorPaidAmount" min="0" step="any" class="w-full text-xs font-mono font-bold text-emerald-800 border border-gray-300 rounded px-2 py-1 text-right focus:outline-none" value="" placeholder="0" onfocus="if(this.value==='0'||this.value==='0.00') this.value='';" onblur="if(this.value==='') this.value='';" />
+                <label class="block text-[11px] font-bold text-gray-600 mb-1">Paid (blank = full)</label>
+                <input type="number" id="editorPaidAmount" min="0" step="any" class="w-full text-xs font-mono font-bold text-emerald-800 border border-gray-300 rounded px-2 py-1 text-right focus:outline-none" value="" placeholder="Full" />
               </div>
             </div>
 
-            <!-- Requirement 4: Balance Due Promise Box Label -->
             <div>
-              <label class="block text-[11px] font-bold text-gray-700 mb-1">Balance Due Promise Box</label>
+              <label class="block text-[11px] font-bold text-gray-700 mb-1">Settlement Note (e.g. Carry Forward, Paid Online)</label>
               <input type="text" id="editorDueNote" class="w-full text-xs border border-gray-300 rounded px-2 py-1 font-medium text-gray-800" value="Carry Forward" placeholder="Carry Forward" />
             </div>
           </div>
 
-          <!-- Summary Breakdown Display -->
           <div class="flex flex-col justify-between bg-white p-3 rounded-lg border border-gray-200 space-y-2 text-xs">
             <div class="space-y-1.5">
               <div class="flex justify-between text-gray-600">
@@ -252,7 +251,7 @@
                 <span id="calcSubtotal" class="font-mono font-semibold">₹ 0.00</span>
               </div>
               <div class="flex justify-between text-gray-600">
-                <span>GST Tax:</span>
+                <span>Tax:</span>
                 <span id="calcTaxAmount" class="font-mono font-semibold">+ ₹ 0.00</span>
               </div>
               <div class="flex justify-between text-gray-700 font-bold border-t border-gray-100 pt-1">
@@ -264,14 +263,13 @@
                 <span id="calcTotalPayable" class="font-mono">₹ 0.00</span>
               </div>
               <div id="calcBalanceDueContainer" class="flex justify-between text-gray-600 pt-0.5">
-                <span>Remaining Balance Due:</span>
+                <span>Balance Due:</span>
                 <span id="calcBalanceDue" class="font-mono font-bold">₹ 0.00</span>
               </div>
             </div>
 
-            <!-- Amount in Words -->
             <div class="bg-gray-50 p-2 rounded border border-gray-100 text-[11px]">
-              <span class="font-bold text-gray-600">Amount in Words:</span>
+              <span class="font-bold text-gray-600">Words:</span>
               <div id="calcAmountInWords" class="italic text-gray-800 font-medium leading-tight mt-0.5">Zero Rupees Only</div>
             </div>
           </div>
@@ -282,48 +280,79 @@
 
     <!-- ================= RIGHT COLUMN: REAL-TIME PAPER SLIP PREVIEW ================= -->
     <section class="lg:col-span-5 flex flex-col space-y-3">
-
-      <!-- Preview Header Controls (Non-printed) -->
       <div id="previewControls" class="no-print bg-white rounded-xl shadow-sm border border-gray-200 p-3 flex items-center justify-between">
         <div class="flex items-center space-x-2">
           <span class="text-xs font-bold text-gray-700">Preview:</span>
-          <!-- Theme Switcher -->
           <div class="inline-flex rounded-md shadow-sm" role="group">
             <button type="button" id="themeSelectTraditional" class="px-2.5 py-1 text-xs font-bold rounded-l-md bg-[#8B1527] text-white transition-colors">
-              Authentic Slip
+              Classic Nursery Bill
             </button>
             <button type="button" id="themeSelectModern" class="px-2.5 py-1 text-xs font-semibold rounded-r-md bg-gray-100 text-gray-700 hover:bg-gray-200 transition-colors">
-              Modern GST
+              Modern Receipt
             </button>
           </div>
         </div>
 
         <button onclick="window.print()" class="px-3 py-1 bg-amber-500 hover:bg-amber-600 text-slate-900 font-black text-xs rounded-md shadow-sm transition-all flex items-center space-x-1">
           <span>🖨️</span>
-          <span>Print / Save as PDF</span>
+          <span>Print</span>
         </button>
       </div>
 
-      <!-- Scrollable Container for Preview -->
       <div class="flex-1 overflow-y-auto max-h-[820px] rounded-xl">
-        <!-- Exact Printable Area -->
         <div id="billPrintArea" class="w-full">
-          <div id="slipPreviewContainer">
-            <!-- Rendered dynamically by app.js (Traditional Slip or Modern GST Invoice) -->
-          </div>
+          <div id="slipPreviewContainer"></div>
         </div>
       </div>
-
     </section>
-
   </main>
 
-  <!-- ================= MODALS & DRAWERS ================= -->
+  <!-- ================= VIEW 2: LEDGER (CUSTOMERS & PLANT RATES) ================= -->
+  <section id="viewLedger" class="no-print flex-1 max-w-5xl w-full mx-auto p-4 sm:p-6 hidden">
+    <div class="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden flex flex-col">
+      <!-- Ledger Tabs -->
+      <div class="flex border-b border-gray-200 bg-[#FFFDF9]">
+        <button id="tabLedgerCustomers" class="flex-1 py-3 px-4 text-sm font-bold text-[#8B1527] border-b-2 border-[#8B1527] transition-colors">
+          Customers (0)
+        </button>
+        <button id="tabLedgerRates" class="flex-1 py-3 px-4 text-sm font-bold text-gray-500 border-b-2 border-transparent hover:text-[#8B1527] transition-colors">
+          Plant Rates (0)
+        </button>
+      </div>
 
-  <!-- 1. HISTORY DRAWER -->
+      <!-- Customers Tab Content -->
+      <div id="ledgerCustomersPane" class="p-4 space-y-3">
+        <div class="flex flex-col sm:flex-row gap-2.5">
+          <button id="btnAddCustomerProfile" class="px-4 py-2.5 bg-[#8B1527] hover:bg-[#5E0B19] text-white font-bold rounded-full text-xs flex items-center justify-center space-x-1.5 shadow-sm">
+            <span>+</span>
+            <span>Add Customer Profile</span>
+          </button>
+          <input type="text" id="customerSearchInput" class="flex-1 text-xs border border-gray-300 rounded-xl px-3.5 py-2 focus:outline-none focus:ring-1 focus:ring-[#8B1527]" placeholder="Search customers by name, mobile, address..." />
+        </div>
+
+        <div id="customerListContainer" class="space-y-2.5"></div>
+      </div>
+
+      <!-- Plant Rates Tab Content (placeholder upgraded in Phase 2) -->
+      <div id="ledgerRatesPane" class="p-4 space-y-3 hidden">
+        <div class="flex flex-col sm:flex-row gap-2.5">
+          <button id="btnAddNewRateModal" class="px-4 py-2.5 bg-[#8B1527] hover:bg-[#5E0B19] text-white font-bold rounded-full text-xs flex items-center justify-center space-x-1.5 shadow-sm">
+            <span>+</span>
+            <span>Add Plant</span>
+          </button>
+          <input type="text" id="ratesSearchInput" class="flex-1 text-xs border border-gray-300 rounded-xl px-3.5 py-2 focus:outline-none focus:ring-1 focus:ring-[#8B1527]" placeholder="Search plants..." />
+        </div>
+
+        <div id="ratesListContainer" class="space-y-2"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= MODALS & DIALOGS ================= -->
+
+  <!-- 1. HISTORY DRAWER (Upgraded to full screen in Phase 4) -->
   <div id="historyDrawer" class="drawer-backdrop fixed inset-0 z-50 flex justify-end hidden">
     <div class="w-full max-w-md bg-white h-full shadow-2xl flex flex-col drawer-panel">
-      <!-- Drawer Header -->
       <div class="p-4 bg-[#8B1527] text-white flex justify-between items-center">
         <div>
           <h2 class="text-base font-black">Past Cash Memos</h2>
@@ -332,7 +361,6 @@
         <button class="btn-close-modal p-1.5 hover:bg-white/20 rounded-md text-white">✕</button>
       </div>
 
-      <!-- KPI Metrics Strip -->
       <div class="grid grid-cols-3 gap-2 p-3 bg-gray-50 border-b border-gray-200 text-center">
         <div class="bg-white p-2 rounded border border-gray-200">
           <div class="text-[10px] text-gray-500 font-bold uppercase">Total Sales</div>
@@ -343,80 +371,154 @@
           <div id="historyKpiCollected" class="font-mono text-xs font-bold text-emerald-700">₹ 0</div>
         </div>
         <div class="bg-white p-2 rounded border border-gray-200">
-          <div class="text-[10px] text-gray-500 font-bold uppercase">Outstanding</div>
+          <div class="text-[10px] text-gray-500 font-bold uppercase">Carry Forward</div>
           <div id="historyKpiPendingDues" class="font-mono text-xs font-bold text-red-700">₹ 0</div>
         </div>
       </div>
 
-      <!-- Search & Filters -->
       <div class="p-3 border-b border-gray-200 space-y-2">
         <input type="text" id="historySearchInput" class="w-full text-xs border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-1 focus:ring-[#8B1527]" placeholder="Search by Memo #, Name, Mobile, Date..." />
         <div class="flex justify-between items-center text-xs">
           <span class="text-gray-500 font-medium">Filter:</span>
           <select id="historyFilterSelect" class="border border-gray-300 rounded px-2 py-1 text-xs font-medium">
-            <option value="ALL">All Memos</option>
-            <option value="PENDING_DUE">Pending Dues Only</option>
-            <option value="PAID">Fully Paid Only</option>
+            <option value="ALL">All</option>
+            <option value="PENDING_DUE">Pending Due</option>
+            <option value="PAID">Paid</option>
           </select>
         </div>
       </div>
 
-      <!-- List Container -->
-      <div id="historyListContainer" class="flex-1 overflow-y-auto p-3 space-y-2.5">
-        <!-- Rendered by app.js -->
+      <div id="historyListContainer" class="flex-1 overflow-y-auto p-3 space-y-2.5"></div>
+    </div>
+  </div>
+
+  <!-- 2. CUSTOMER ADD / EDIT DIALOG (Replaces prompt()) -->
+  <div id="customerFormModal" class="modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 hidden">
+    <div class="bg-[#FFFDF9] rounded-2xl shadow-2xl max-w-md w-full overflow-hidden border border-[#E2D9D0]">
+      <div class="p-4 bg-[#8B1527] text-white flex justify-between items-center">
+        <h2 id="customerFormTitle" class="text-base font-black">Add Customer</h2>
+        <button class="btn-close-modal p-1.5 hover:bg-white/20 rounded-md text-white">✕</button>
+      </div>
+      <div class="p-5 space-y-3 text-xs">
+        <div>
+          <label class="block font-bold text-gray-700 mb-1">Customer / Nursery Name *</label>
+          <input type="text" id="custFormName" class="w-full border border-gray-300 rounded-xl px-3 py-2 text-sm font-semibold focus:outline-none focus:ring-1 focus:ring-[#8B1527]" placeholder="e.g. Ramesh Kumar" />
+        </div>
+        <div>
+          <label class="block font-bold text-gray-700 mb-1">Mobile / Phone</label>
+          <input type="tel" id="custFormPhone" class="w-full border border-gray-300 rounded-xl px-3 py-2 text-sm font-mono focus:outline-none focus:ring-1 focus:ring-[#8B1527]" placeholder="Optional phone number" />
+        </div>
+        <div>
+          <label class="block font-bold text-gray-700 mb-1">Village / Address</label>
+          <input type="text" id="custFormAddress" class="w-full border border-gray-300 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-[#8B1527]" placeholder="Optional village or address" />
+        </div>
+      </div>
+      <div class="p-4 bg-gray-50 border-t border-gray-200 flex justify-end space-x-2">
+        <button class="btn-close-modal px-4 py-2 bg-gray-200 text-gray-700 rounded-lg text-xs font-semibold">Cancel</button>
+        <button id="btnSaveCustomerForm" class="px-5 py-2 bg-[#8B1527] hover:bg-[#5E0B19] text-white rounded-lg text-xs font-bold disabled:opacity-40">Save</button>
       </div>
     </div>
   </div>
 
-  <!-- 2. CUSTOMER DIRECTORY MODAL -->
-  <div id="customerModal" class="modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 hidden">
-    <div class="bg-white rounded-xl shadow-2xl max-w-2xl w-full max-h-[85vh] flex flex-col overflow-hidden">
-      <div class="p-4 bg-[#8B1527] text-white flex justify-between items-center">
+  <!-- 3. FULL-SCREEN CUSTOMER PROFILE & BILLING HISTORY DIALOG -->
+  <div id="customerProfileModal" class="modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 hidden">
+    <div class="bg-[#F8F5F0] rounded-2xl shadow-2xl max-w-3xl w-full h-[92vh] flex flex-col overflow-hidden border border-[#E2D9D0]">
+      <div class="p-4 bg-[#FFFDF9] border-b border-[#E2D9D0] flex justify-between items-center">
         <div>
-          <h2 class="text-base font-black">Customer Directory & Balances</h2>
-          <div class="text-xs text-white/80">Persistent server-side customer ledger</div>
+          <h2 id="profileCustName" class="text-lg font-black text-[#1F1A1C]"></h2>
+          <div id="profileCustMeta" class="text-xs text-[#6B5F63]"></div>
         </div>
+        <button id="btnCloseCustomerProfile" class="p-2 hover:bg-gray-100 rounded-full text-gray-600 text-base font-bold">✕</button>
+      </div>
+
+      <div class="flex-1 overflow-y-auto p-4 space-y-3">
+        <!-- Outstanding Due Card -->
+        <div class="bg-[#FFFDF9] border border-[#E2D9D0] rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div class="text-[11px] text-[#6B5F63] font-semibold">Outstanding Due</div>
+            <div id="profileCustDue" class="text-xl font-black font-mono text-[#1B6B3A]">₹ 0.00</div>
+            <div id="profileCustTotals" class="text-[11px] text-[#6B5F63] mt-0.5">Billed: ₹ 0 • Paid: ₹ 0</div>
+          </div>
+          <div class="flex items-center space-x-2">
+            <button id="btnProfileSettleDue" class="px-3.5 py-2 bg-[#1B6B3A] hover:bg-[#14522C] text-white text-xs font-bold rounded-full hidden">
+              Settle Due
+            </button>
+            <button id="btnProfileEditCustomer" class="px-3.5 py-2 border border-gray-300 bg-white hover:bg-gray-50 text-gray-800 text-xs font-bold rounded-full">
+              Edit Profile
+            </button>
+          </div>
+        </div>
+
+        <!-- Create New Bill for this Customer -->
+        <button id="btnProfileNewBill" class="w-full py-3 bg-[#8B1527] hover:bg-[#5E0B19] text-white text-sm font-bold rounded-2xl shadow-sm flex items-center justify-center space-x-2">
+          <span>+</span>
+          <span>Create New Bill for this Customer</span>
+        </button>
+
+        <!-- Billing History (N) -->
+        <div>
+          <h3 id="profileBillsHeading" class="text-xs font-bold text-[#6B5F63] uppercase tracking-wider mb-2">Billing History (0)</h3>
+          <div id="profileBillsList" class="space-y-2"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 4. SETTLE DUE DIALOG -->
+  <div id="paymentSettleModal" class="modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 hidden">
+    <div class="bg-[#FFFDF9] rounded-2xl shadow-2xl max-w-sm w-full overflow-hidden border border-[#E2D9D0]">
+      <div class="p-4 bg-[#8B1527] text-white flex justify-between items-center">
+        <h2 class="text-base font-black">Settle Due</h2>
         <button class="btn-close-modal p-1.5 hover:bg-white/20 rounded-md text-white">✕</button>
       </div>
 
-      <div class="p-4 border-b border-gray-200 flex justify-between items-center space-x-3">
-        <input type="text" id="customerSearchInput" class="flex-1 text-xs border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-1 focus:ring-[#8B1527]" placeholder="Search customer by name, mobile, address..." />
-        <button id="btnAddNewCustomerModal" class="px-3 py-2 bg-[#8B1527] hover:bg-[#A8263B] text-white font-bold rounded-lg text-xs whitespace-nowrap">
-          + Add Customer
-        </button>
-      </div>
-
-      <div id="customerListContainer" class="flex-1 overflow-y-auto p-4 space-y-2">
-        <!-- Rendered by app.js -->
-      </div>
-    </div>
-  </div>
-
-  <!-- 3. PLANT RATE CATALOG MODAL -->
-  <div id="ratesModal" class="modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 hidden">
-    <div class="bg-white rounded-xl shadow-2xl max-w-2xl w-full max-h-[85vh] flex flex-col overflow-hidden">
-      <div class="p-4 bg-[#8B1527] text-white flex justify-between items-center">
+      <div class="p-5 space-y-3 text-xs">
         <div>
-          <h2 class="text-base font-black">Plant & Product Rate Catalog</h2>
-          <div class="text-xs text-white/80">Search & quick-add plants with Retail and Wholesale pricing</div>
+          <span class="text-gray-500">Customer:</span>
+          <div id="settleCustName" class="font-bold text-sm text-gray-900 mt-0.5"></div>
         </div>
-        <button class="btn-close-modal p-1.5 hover:bg-white/20 rounded-md text-white">✕</button>
-      </div>
 
-      <div class="p-4 border-b border-gray-200 flex justify-between items-center space-x-3">
-        <input type="text" id="ratesSearchInput" class="flex-1 text-xs border border-gray-300 rounded-lg px-3 py-2 focus:outline-none focus:ring-1 focus:ring-[#8B1527]" placeholder="Search plants, flowers, pots, fertilizers..." />
-        <button id="btnAddNewRateModal" class="px-3 py-2 bg-[#8B1527] hover:bg-[#A8263B] text-white font-bold rounded-lg text-xs whitespace-nowrap">
-          + Add Plant
-        </button>
-      </div>
+        <div class="flex justify-between items-center p-2.5 bg-red-50 rounded-lg border border-red-200">
+          <span class="font-bold text-[#C62828]">Outstanding Due:</span>
+          <span id="settleDueAmount" class="font-mono font-black text-sm text-[#C62828]">₹ 0.00</span>
+        </div>
 
-      <div id="ratesListContainer" class="flex-1 overflow-y-auto p-4 space-y-2">
-        <!-- Rendered by app.js -->
+        <div>
+          <label class="block font-bold text-gray-700 mb-1">Amount (₹)</label>
+          <input type="number" id="settleAmountInput" step="any" min="0.01" class="w-full border border-gray-300 rounded-xl px-3 py-2 font-mono font-bold text-base text-[#1B6B3A] focus:outline-none focus:ring-1 focus:ring-[#8B1527]" />
+          <div id="settleAmountError" class="text-[11px] text-[#C62828] mt-1 hidden"></div>
+        </div>
+
+        <div>
+          <label class="block font-bold text-gray-700 mb-1">Note</label>
+          <input type="text" id="settleNoteInput" class="w-full border border-gray-300 rounded-xl px-3 py-2 focus:outline-none focus:ring-1 focus:ring-[#8B1527]" value="Paid in Cash" />
+        </div>
+
+        <div class="flex justify-end space-x-2 pt-2">
+          <button class="btn-close-modal px-4 py-2 bg-gray-200 text-gray-700 rounded-lg text-xs font-semibold">Cancel</button>
+          <button id="btnConfirmSettle" class="px-4 py-2 bg-[#1B6B3A] hover:bg-[#14522C] text-white font-bold rounded-lg shadow-sm disabled:opacity-40">
+            Record Payment
+          </button>
+        </div>
       </div>
     </div>
   </div>
 
-  <!-- 4. BUSINESS SETTINGS MODAL -->
+  <!-- 5. GENERIC CONFIRM DIALOG -->
+  <div id="confirmDialogModal" class="modal-backdrop fixed inset-0 z-[60] flex items-center justify-center p-4 hidden">
+    <div class="bg-[#FFFDF9] rounded-2xl shadow-2xl max-w-sm w-full overflow-hidden border border-[#E2D9D0]">
+      <div class="p-4 border-b border-gray-200">
+        <h3 id="confirmDialogTitle" class="text-base font-bold text-[#1F1A1C]">Confirm</h3>
+      </div>
+      <div class="p-4 text-xs text-gray-700" id="confirmDialogMessage"></div>
+      <div class="p-3 bg-gray-50 border-t border-gray-200 flex justify-end space-x-2">
+        <button id="btnConfirmCancel" class="px-4 py-2 bg-gray-200 text-gray-700 rounded-lg text-xs font-semibold">Cancel</button>
+        <button id="btnConfirmOk" class="px-4 py-2 bg-[#C62828] text-white rounded-lg text-xs font-bold">Confirm</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 6. BUSINESS SETTINGS MODAL (Upgraded in Phase 7) -->
   <div id="settingsModal" class="modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 hidden">
     <div class="bg-white rounded-xl shadow-2xl max-w-xl w-full max-h-[90vh] flex flex-col overflow-hidden">
       <div class="p-4 bg-[#8B1527] text-white flex justify-between items-center">
@@ -447,8 +549,8 @@
             <input type="text" id="cfgPhone" class="w-full border border-gray-300 rounded px-2.5 py-1.5" />
           </div>
           <div>
-            <label class="block font-bold text-gray-700 mb-1">GSTIN / Tax ID</label>
-            <input type="text" id="cfgGstin" class="w-full border border-gray-300 rounded px-2.5 py-1.5 font-mono" value="NaN" />
+            <label class="block font-bold text-gray-700 mb-1">GSTIN (optional)</label>
+            <input type="text" id="cfgGstin" class="w-full border border-gray-300 rounded px-2.5 py-1.5 font-mono" placeholder="Leave blank if none" />
           </div>
         </div>
 
@@ -465,7 +567,7 @@
         <div class="grid grid-cols-2 gap-3">
           <div>
             <label class="block font-bold text-gray-700 mb-1">UPI ID (For Live Vector QR)</label>
-            <input type="text" id="cfgUpiVpa" class="w-full border border-gray-300 rounded px-2.5 py-1.5 font-mono" placeholder="dangerousop@ybl" />
+            <input type="text" id="cfgUpiVpa" class="w-full border border-gray-300 rounded px-2.5 py-1.5 font-mono" placeholder="name@bank" />
           </div>
           <div>
             <label class="block font-bold text-gray-700 mb-1">Signer / Nursery Name</label>
@@ -489,19 +591,25 @@
         </div>
 
         <div>
-          <label class="block font-bold text-gray-700 mb-1">Terms & Notes</label>
-          <input type="text" id="cfgTerms" class="w-full border border-gray-300 rounded px-2.5 py-1.5" value="Thanks For Visiting Vishal Nurshri !! Visit Again... Thanks" />
+          <label class="block font-bold text-gray-700 mb-1">Bill Footer Message</label>
+          <input type="text" id="cfgTerms" class="w-full border border-gray-300 rounded px-2.5 py-1.5" />
+        </div>
+
+        <div class="border-t border-gray-200 pt-3">
+          <button type="button" id="btnRecalculateAllCustomers" class="w-full py-2 px-3 border border-[#8B1527] text-[#8B1527] hover:bg-[#FDF2F4] rounded-lg text-xs font-bold">
+            🔄 Recalculate all customers from bills
+          </button>
         </div>
       </div>
 
       <div class="p-4 bg-gray-50 border-t border-gray-200 flex justify-end space-x-2">
         <button class="btn-close-modal px-4 py-2 bg-gray-200 text-gray-700 rounded-lg text-xs font-semibold">Cancel</button>
-        <button id="btnSaveSettings" class="px-5 py-2 bg-[#8B1527] hover:bg-[#A8263B] text-white rounded-lg text-xs font-bold">Save Settings</button>
+        <button id="btnSaveSettings" class="px-5 py-2 bg-[#8B1527] hover:bg-[#5E0B19] text-white rounded-lg text-xs font-bold">Save Settings</button>
       </div>
     </div>
   </div>
 
-  <!-- 5. BACKUP & RESTORE MODAL -->
+  <!-- 7. BACKUP & RESTORE MODAL -->
   <div id="backupModal" class="modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 hidden">
     <div class="bg-white rounded-xl shadow-2xl max-w-md w-full overflow-hidden">
       <div class="p-4 bg-[#8B1527] text-white flex justify-between items-center">
@@ -513,66 +621,21 @@
         <div class="p-3 bg-red-50 border border-red-200 rounded-lg">
           <div class="font-bold text-red-900 mb-1">Export Full Backup</div>
           <p class="text-gray-600 mb-3">Download a portable .json file containing all your cash memos, customer ledgers, business profiles, and plant catalog from ./data/.</p>
-          <button id="btnDownloadBackup" class="w-full py-2 bg-[#8B1527] hover:bg-[#A8263B] text-white font-bold rounded-lg shadow-sm">
+          <button id="btnDownloadBackup" class="w-full py-2 bg-[#8B1527] hover:bg-[#5E0B19] text-white font-bold rounded-lg shadow-sm">
             ⬇️ Download Backup JSON
           </button>
         </div>
 
         <div class="p-3 bg-gray-50 border border-gray-200 rounded-lg">
-          <div class="font-bold text-gray-800 mb-1">Restore from Backup</div>
-          <p class="text-gray-600 mb-3">Upload a previously saved .json backup file to restore your entire database.</p>
+          <div class="font-bold text-gray-800 mb-1">Restore from Backup (Merge by ID)</div>
+          <p class="text-gray-600 mb-3">Upload a .json backup file to safely merge records (newer updatedAt wins, nothing deleted).</p>
           <input type="file" id="backupFileInput" accept=".json" class="w-full text-xs file:mr-3 file:py-1.5 file:px-3 file:rounded file:border-0 file:text-xs file:font-bold file:bg-gray-700 file:text-white hover:file:bg-gray-800 cursor-pointer" />
         </div>
       </div>
     </div>
   </div>
 
-  <!-- 6. PAYMENT SETTLEMENT MODAL -->
-  <div id="paymentSettleModal" class="modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 hidden">
-    <div class="bg-white rounded-xl shadow-2xl max-w-sm w-full overflow-hidden">
-      <div class="p-4 bg-[#8B1527] text-white flex justify-between items-center">
-        <h2 class="text-base font-black">Customer Payment Settlement</h2>
-        <button class="btn-close-modal p-1.5 hover:bg-white/20 rounded-md text-white">✕</button>
-      </div>
-
-      <div class="p-5 space-y-3 text-xs">
-        <div>
-          <span class="text-gray-500">Customer:</span>
-          <div id="settleCustName" class="font-bold text-sm text-gray-900 mt-0.5"></div>
-        </div>
-
-        <div class="flex justify-between items-center p-2.5 bg-red-50 rounded border border-red-200">
-          <span class="font-bold text-red-900">Total Outstanding Due:</span>
-          <span id="settleDueAmount" class="font-mono font-black text-sm text-red-900">₹ 0.00</span>
-        </div>
-
-        <div>
-          <label class="block font-bold text-gray-700 mb-1">Amount Received Now (₹)</label>
-          <input type="number" id="settleAmountInput" step="any" min="1" class="w-full border border-gray-300 rounded px-3 py-2 font-mono font-bold text-base text-emerald-800 focus:outline-none" />
-        </div>
-
-        <div>
-          <label class="block font-bold text-gray-700 mb-1">Payment Method</label>
-          <select id="settlePaymentMethod" class="w-full border border-gray-300 rounded px-2.5 py-1.5">
-            <option value="Cash">Cash</option>
-            <option value="UPI">UPI (Google Pay / PhonePe)</option>
-            <option value="Bank Transfer">Bank Transfer</option>
-          </select>
-        </div>
-
-        <div>
-          <label class="block font-bold text-gray-700 mb-1">Note (if balance remains)</label>
-          <input type="text" id="settleNoteInput" class="w-full border border-gray-300 rounded px-2.5 py-1.5" value="Carry Forward" />
-        </div>
-
-        <button id="btnConfirmSettle" class="w-full py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white font-bold rounded-lg shadow-sm mt-2">
-          ✓ Record Payment
-        </button>
-      </div>
-    </div>
-  </div>
-
-  <!-- 7. KEYBOARD SHORTCUTS HELP MODAL -->
+  <!-- 8. KEYBOARD SHORTCUTS HELP MODAL -->
   <div id="shortcutsModal" class="modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 hidden">
     <div class="bg-white rounded-xl shadow-2xl max-w-md w-full overflow-hidden">
       <div class="p-4 bg-[#8B1527] text-white flex justify-between items-center">
@@ -594,19 +657,19 @@
           <kbd class="px-2 py-1 bg-gray-100 border border-gray-300 rounded font-mono font-bold text-gray-800">Alt + S</kbd>
         </div>
         <div class="flex justify-between items-center py-1.5 border-b border-gray-100">
-          <span class="text-gray-700 font-medium">Toggle Past Bills History Drawer</span>
+          <span class="text-gray-700 font-medium">Open History</span>
           <kbd class="px-2 py-1 bg-gray-100 border border-gray-300 rounded font-mono font-bold text-gray-800">Alt + H</kbd>
         </div>
         <div class="flex justify-between items-center py-1.5 border-b border-gray-100">
-          <span class="text-gray-700 font-medium">Open Plant Rate Catalog</span>
+          <span class="text-gray-700 font-medium">Open Ledger (Plant Rates)</span>
           <kbd class="px-2 py-1 bg-gray-100 border border-gray-300 rounded font-mono font-bold text-gray-800">Alt + R</kbd>
         </div>
         <div class="flex justify-between items-center py-1.5 border-b border-gray-100">
-          <span class="text-gray-700 font-medium">Open Customer Directory</span>
+          <span class="text-gray-700 font-medium">Open Ledger (Customers)</span>
           <kbd class="px-2 py-1 bg-gray-100 border border-gray-300 rounded font-mono font-bold text-gray-800">Alt + C</kbd>
         </div>
         <div class="flex justify-between items-center py-1.5">
-          <span class="text-gray-700 font-medium">Close Any Open Modal / Drawer</span>
+          <span class="text-gray-700 font-medium">Close Dialog / Back</span>
           <kbd class="px-2 py-1 bg-gray-100 border border-gray-300 rounded font-mono font-bold text-gray-800">Escape</kbd>
         </div>
       </div>
@@ -620,6 +683,7 @@
   <script src="js/qrcode.min.js"></script>
   <script src="js/numberToWords.js"></script>
   <script src="js/sampleData.js"></script>
+  <script src="js/domain.js"></script>
   <script src="js/db.js"></script>
   <script src="js/shortcuts.js"></script>
   <script src="js/app.js"></script>

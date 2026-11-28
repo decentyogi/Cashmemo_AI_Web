@@ -1,26 +1,27 @@
 /**
  * CashmemoDB - Persistent Server-Side & Local Storage Hybrid Layer
- * Connects directly to Python backend REST API (/api/bills, /api/settings, etc.)
- * writing directly to server-side ./data/bills.json and ./data/settings.json.
- * 
- * Works seamlessly in Incognito Mode and brand new browsers by fetching
- * persistent data directly from the Python backend server.
+ * Mirrors Android CashmemoRepository behavior and stays 100% compatible with app.py.
  */
 
 (function (window) {
   'use strict';
+
+  const Domain = window.CashmemoDomain;
 
   let cachedSettings = null;
   let cachedBills = [];
   let cachedCustomers = [];
   let cachedRates = [];
   let isBackendOnline = false;
+  let lastBackendError = null;
+  let onStatusChangeCallback = null;
 
   const STORAGE_KEYS = {
     BUSINESS_PROFILE: 'cashmemo_business_profile_v2',
     MEMOS: 'cashmemo_memos_v2',
     CUSTOMERS: 'cashmemo_customers_v2',
-    RATES: 'cashmemo_rates_v2'
+    RATES: 'cashmemo_rates_v2',
+    GEMINI_API_KEY: 'cashmemo_gemini_api_key_local'
   };
 
   function getLocal(key, fallback = null) {
@@ -38,281 +39,480 @@
     } catch (_) {}
   }
 
-  // Check backend connectivity and fetch initial state
+  function getGeminiApiKey() {
+    try {
+      return localStorage.getItem(STORAGE_KEYS.GEMINI_API_KEY) || '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function setGeminiApiKey(key) {
+    try {
+      const clean = String(key || '').trim();
+      if (clean) localStorage.setItem(STORAGE_KEYS.GEMINI_API_KEY, clean);
+      else localStorage.removeItem(STORAGE_KEYS.GEMINI_API_KEY);
+    } catch (_) {}
+  }
+
+  function normalizeSettingsLocal(raw) {
+    const defaults = window.SampleData.DEFAULT_BUSINESS_PROFILE;
+    const merged = { ...defaults, ...(raw || {}) };
+    delete merged.geminiApiKey; // Never store API key in server/backup settings
+    merged.gstin = Domain.cleanGstin(merged.gstin);
+    merged.currencySymbol = String(merged.currencySymbol || '').trim() || '₹';
+    merged.nextMemoNumber = Math.max(1, parseInt(merged.nextMemoNumber, 10) || 1001);
+    merged.nextOrderNumber = Math.max(1, parseInt(merged.nextOrderNumber, 10) || 101);
+    merged.defaultTaxPercentage = Number(merged.defaultTaxPercentage) || 0;
+    merged.enableTax = Boolean(merged.enableTax);
+    merged.upiVpa = String(merged.upiVpa || '').trim();
+    merged.upiDefaultNote = String(merged.upiDefaultNote || '').trim();
+    merged.phone = String(merged.phone || '').trim();
+    merged.email = String(merged.email || '').trim();
+    merged.termsNote = String(merged.termsNote || '').trim() || defaults.termsNote;
+    merged.signerName = String(merged.signerName || '').trim() || defaults.signerName;
+    merged.geminiModel = String(merged.geminiModel || '').trim() || defaults.geminiModel;
+
+    if (!['classic_nursery', 'modern_receipt'].includes(merged.billExportLayout)) {
+      merged.billExportLayout = merged.printTheme === 'modern' ? 'modern_receipt' : 'classic_nursery';
+    }
+    merged.printTheme = merged.billExportLayout === 'modern_receipt' ? 'modern' : 'traditional';
+    if (!['gemini', 'other_ai'].includes(merged.scanEngine)) merged.scanEngine = 'gemini';
+    if (!['english_with_hindi', 'english_only', 'original'].includes(merged.translationMode)) {
+      merged.translationMode = 'english_with_hindi';
+    }
+    if (!['roman_with_hindi', 'english_with_hindi', 'as_written'].includes(merged.rateNameStyle)) {
+      merged.rateNameStyle = 'roman_with_hindi';
+    }
+    return merged;
+  }
+
+  function setConnectionStatus(online, errMsg = null) {
+    isBackendOnline = Boolean(online);
+    lastBackendError = errMsg;
+    if (typeof onStatusChangeCallback === 'function') {
+      onStatusChangeCallback({ isBackendOnline, lastBackendError });
+    }
+  }
+
+  function onConnectionStatusChange(cb) {
+    onStatusChangeCallback = cb;
+  }
+
+  function getConnectionStatus() {
+    return { isBackendOnline, lastBackendError };
+  }
+
   async function initDatabase() {
     try {
       const res = await fetch('/api/settings', { cache: 'no-cache' });
       if (res.ok) {
-        isBackendOnline = true;
-        cachedSettings = await res.json();
+        const rawSettings = await res.json();
+        cachedSettings = normalizeSettingsLocal(rawSettings);
         setLocal(STORAGE_KEYS.BUSINESS_PROFILE, cachedSettings);
 
-        // Fetch bills from ./data/bills.json
-        const billsRes = await fetch('/api/bills', { cache: 'no-cache' });
+        const [billsRes, custRes, ratesRes] = await Promise.all([
+          fetch('/api/bills', { cache: 'no-cache' }),
+          fetch('/api/customers', { cache: 'no-cache' }),
+          fetch('/api/rates', { cache: 'no-cache' })
+        ]);
         if (billsRes.ok) {
-          cachedBills = await billsRes.json();
+          cachedBills = (await billsRes.json()).map(b => ({ ...b, isSynced: true }));
           setLocal(STORAGE_KEYS.MEMOS, cachedBills);
         }
-
-        // Fetch customers from ./data/customers.json
-        const custRes = await fetch('/api/customers', { cache: 'no-cache' });
         if (custRes.ok) {
           cachedCustomers = await custRes.json();
           setLocal(STORAGE_KEYS.CUSTOMERS, cachedCustomers);
         }
-
-        // Fetch rates from ./data/rates.json
-        const ratesRes = await fetch('/api/rates', { cache: 'no-cache' });
         if (ratesRes.ok) {
           cachedRates = await ratesRes.json();
           setLocal(STORAGE_KEYS.RATES, cachedRates);
         }
 
-        console.log('[CashmemoDB] Connected to Python backend. Persistent storage active.');
+        setConnectionStatus(true, null);
         return { isBackendOnline: true };
       }
     } catch (e) {
-      isBackendOnline = false;
-      console.warn('[CashmemoDB] Running in standalone local mode (backend not detected).');
+      setConnectionStatus(false, e.message);
     }
 
-    // Fallback to local storage if offline
-    cachedSettings = getLocal(STORAGE_KEYS.BUSINESS_PROFILE, window.SampleData.DEFAULT_BUSINESS_PROFILE);
+    cachedSettings = normalizeSettingsLocal(getLocal(STORAGE_KEYS.BUSINESS_PROFILE, window.SampleData.DEFAULT_BUSINESS_PROFILE));
     cachedBills = getLocal(STORAGE_KEYS.MEMOS, []);
     cachedCustomers = getLocal(STORAGE_KEYS.CUSTOMERS, []);
     cachedRates = getLocal(STORAGE_KEYS.RATES, []);
+    setConnectionStatus(false, lastBackendError);
     return { isBackendOnline: false };
   }
 
   // --- Settings ---
   function getBusinessProfile() {
     if (!cachedSettings) {
-      cachedSettings = getLocal(STORAGE_KEYS.BUSINESS_PROFILE, window.SampleData.DEFAULT_BUSINESS_PROFILE);
-    }
-    // Enforce required defaults
-    if (!cachedSettings.gstin) cachedSettings.gstin = "NaN";
-    if (!cachedSettings.termsNote) {
-      cachedSettings.termsNote = "Thanks For Visiting Vishal Nurshri !! Visit Again... Thanks";
+      cachedSettings = normalizeSettingsLocal(getLocal(STORAGE_KEYS.BUSINESS_PROFILE, window.SampleData.DEFAULT_BUSINESS_PROFILE));
     }
     return cachedSettings;
   }
 
   async function saveBusinessProfile(profile) {
     const current = getBusinessProfile();
-    const merged = { ...current, ...profile };
-    if (!merged.gstin) merged.gstin = "NaN";
-    if (!merged.termsNote) {
-      merged.termsNote = "Thanks For Visiting Vishal Nurshri !! Visit Again... Thanks";
-    }
+    const merged = normalizeSettingsLocal({ ...current, ...profile });
     cachedSettings = merged;
     setLocal(STORAGE_KEYS.BUSINESS_PROFILE, merged);
 
     if (isBackendOnline) {
       try {
-        await fetch('/api/settings', {
+        const res = await fetch('/api/settings', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(merged)
         });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const json = await res.json();
+        if (json.settings) {
+          cachedSettings = normalizeSettingsLocal(json.settings);
+          setLocal(STORAGE_KEYS.BUSINESS_PROFILE, cachedSettings);
+        }
+        setConnectionStatus(true, null);
       } catch (e) {
-        console.error('Failed saving settings to backend:', e);
+        setConnectionStatus(false, e.message);
       }
     }
-    return merged;
+    return cachedSettings;
   }
 
   function incrementNextMemoNumber(usedNum) {
     const profile = getBusinessProfile();
-    const numericUsed = parseInt(String(usedNum).replace(/\D/g, ''), 10);
+    const digits = String(usedNum || '').replace(/\D/g, '');
+    const numericUsed = digits ? parseInt(digits, 10) : NaN;
     if (!isNaN(numericUsed) && numericUsed >= (profile.nextMemoNumber || 1001)) {
       profile.nextMemoNumber = numericUsed + 1;
-      saveBusinessProfile(profile);
+      cachedSettings = normalizeSettingsLocal(profile);
+      setLocal(STORAGE_KEYS.BUSINESS_PROFILE, cachedSettings);
     }
   }
 
   // --- Bills (Cash Memos) ---
   function getAllMemos() {
     if (!cachedBills) cachedBills = [];
-    return cachedBills.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+    return [...cachedBills].sort((a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0));
   }
 
   function getMemoById(id) {
-    return cachedBills.find(m => String(m.id) === String(id)) || null;
+    return (cachedBills || []).find(m => String(m.id) === String(id)) || null;
   }
 
   async function saveMemo(memoData) {
     const profile = getBusinessProfile();
     const now = Date.now();
-    const isEdit = Boolean(memoData.id);
-    const id = isEdit ? memoData.id : 'memo_' + now + '_' + Math.random().toString(36).substring(2, 7);
+    const existingIdx = memoData.id
+      ? cachedBills.findIndex(m => String(m.id) === String(memoData.id))
+      : -1;
+    const previousVersion = existingIdx !== -1 ? cachedBills[existingIdx] : null;
+    const id = memoData.id || ('memo_' + now + '_' + Math.random().toString(36).substring(2, 7));
 
+    const balDue = Domain.round2(Number(memoData.balanceDue) || 0);
     const memoEntity = {
       id: id,
-      memoNumber: memoData.memoNumber || String(profile.nextMemoNumber || 1001),
-      date: memoData.date || new Date().toLocaleDateString('en-GB'),
+      memoNumber: String(memoData.memoNumber || profile.nextMemoNumber || 1001).trim(),
+      date: memoData.date || '',
       dueDate: memoData.dueDate || '',
-      customerName: (memoData.customerName || '').trim(),
-      customerMobile: (memoData.customerMobile || '').trim(),
-      customerAddress: (memoData.customerAddress || '').trim(),
-      customerGstin: (memoData.customerGstin || '').trim(),
+      customerName: String(memoData.customerName || '').trim(),
+      customerMobile: String(memoData.customerMobile || '').trim(),
+      customerAddress: String(memoData.customerAddress || '').trim(),
+      customerGstin: String(memoData.customerGstin || '').trim(),
       items: Array.isArray(memoData.items) ? memoData.items : [],
-      subtotal: Number(memoData.subtotal) || 0,
-      discount: Number(memoData.discount) || 0,
-      discountType: memoData.discountType || 'amount',
-      taxPercentage: Number(memoData.taxPercentage) || 0,
-      taxAmount: Number(memoData.taxAmount) || 0,
-      previousDues: Number(memoData.previousDues) || 0,
-      grandTotal: Number(memoData.grandTotal) || 0,
-      paidAmount: Number(memoData.paidAmount) || 0,
-      balanceDue: Number(memoData.balanceDue) || 0,
+      subtotal: Domain.round2(Number(memoData.subtotal) || 0),
+      discount: Domain.round2(Number(memoData.discount) || 0),
+      discountType: memoData.discountType === '%' ? '%' : 'amount',
+      taxPercentage: Domain.round2(Number(memoData.taxPercentage) || 0),
+      taxAmount: Domain.round2(Number(memoData.taxAmount) || 0),
+      previousDues: Domain.round2(Number(memoData.previousDues) || 0),
+      grandTotal: Domain.round2(Number(memoData.grandTotal) || 0),
+      paidAmount: Domain.round2(Number(memoData.paidAmount) || 0),
+      balanceDue: balDue,
       paymentMethod: memoData.paymentMethod || 'Cash',
-      paymentStatusNote: memoData.paymentStatusNote || 'Carry Forward',
+      paymentStatusNote: balDue > 0.009
+        ? (String(memoData.paymentStatusNote || '').trim() || 'Carry Forward')
+        : 'Fully Paid',
       notes: memoData.notes || '',
-      businessName: profile.shopNameHindi,
-      businessPhone: profile.phone,
-      businessAddress: `${profile.addressLine1}, ${profile.addressLine2}`,
-      signerName: profile.signerName,
-      createdAt: memoData.createdAt || now,
-      updatedAt: now
+      rawOcrText: memoData.rawOcrText || '',
+      isWholesale: Boolean(memoData.isWholesale),
+      memoType: memoData.memoType || 'CASH',
+      orderStatus: memoData.orderStatus || '',
+      linkedMemoId: memoData.linkedMemoId || '',
+      createdAt: Number(memoData.createdAt) || (previousVersion ? Number(previousVersion.createdAt) : 0) || now,
+      updatedAt: Number(memoData.updatedAt) || now,
+      isSynced: false
     };
 
-    // Update in-memory cache & local storage
-    const idx = cachedBills.findIndex(m => String(m.id) === String(id));
-    if (idx !== -1) {
-      cachedBills[idx] = memoEntity;
+    if (existingIdx !== -1) {
+      cachedBills[existingIdx] = memoEntity;
     } else {
       cachedBills.unshift(memoEntity);
-      incrementNextMemoNumber(memoEntity.memoNumber);
     }
+    incrementNextMemoNumber(memoEntity.memoNumber);
     setLocal(STORAGE_KEYS.MEMOS, cachedBills);
 
-    // Save server-side into ./data/bills.json immediately
-    if (isBackendOnline) {
-      try {
-        await fetch('/api/bills', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(memoEntity)
-        });
-        // Refresh customer list from backend after sync
-        const custRes = await fetch('/api/customers');
-        if (custRes.ok) cachedCustomers = await custRes.json();
-      } catch (e) {
-        console.error('Failed saving memo to backend:', e);
+    // Offline-first local customer reconcile (NEVER creates a customer)
+    if (!isBackendOnline) {
+      if (!previousVersion) {
+        Domain.syncCustomerFromBillLocally(cachedCustomers, memoEntity, now);
+      } else {
+        Domain.reconcileCustomerFromMemos(
+          cachedCustomers, cachedBills,
+          memoEntity.customerName, memoEntity.customerMobile, memoEntity.customerAddress, now
+        );
+        if (!Domain.CustomerMatcher.matches(
+          previousVersion.customerName, previousVersion.customerMobile,
+          memoEntity.customerName, memoEntity.customerMobile
+        )) {
+          Domain.reconcileCustomerFromMemos(
+            cachedCustomers, cachedBills,
+            previousVersion.customerName, previousVersion.customerMobile, previousVersion.customerAddress, now
+          );
+        }
       }
+      setLocal(STORAGE_KEYS.CUSTOMERS, cachedCustomers);
+      return memoEntity;
     }
 
-    return memoEntity;
+    try {
+      const res = await fetch('/api/bills', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(memoEntity)
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const json = await res.json();
+      const saved = { ...(json.bill || memoEntity), isSynced: true };
+      const idx = cachedBills.findIndex(m => String(m.id) === String(saved.id));
+      if (idx !== -1) cachedBills[idx] = saved;
+      setLocal(STORAGE_KEYS.MEMOS, cachedBills);
+
+      const [custRes, settRes] = await Promise.all([
+        fetch('/api/customers', { cache: 'no-cache' }),
+        fetch('/api/settings', { cache: 'no-cache' })
+      ]);
+      if (custRes.ok) {
+        cachedCustomers = await custRes.json();
+        setLocal(STORAGE_KEYS.CUSTOMERS, cachedCustomers);
+      }
+      if (settRes.ok) {
+        cachedSettings = normalizeSettingsLocal(await settRes.json());
+        setLocal(STORAGE_KEYS.BUSINESS_PROFILE, cachedSettings);
+      }
+      setConnectionStatus(true, null);
+      return saved;
+    } catch (e) {
+      // Fallback to local reconcile if request failed
+      if (!previousVersion) {
+        Domain.syncCustomerFromBillLocally(cachedCustomers, memoEntity, now);
+      } else {
+        Domain.reconcileCustomerFromMemos(
+          cachedCustomers, cachedBills,
+          memoEntity.customerName, memoEntity.customerMobile, memoEntity.customerAddress, now
+        );
+      }
+      setLocal(STORAGE_KEYS.CUSTOMERS, cachedCustomers);
+      setConnectionStatus(false, e.message);
+      return memoEntity;
+    }
   }
 
   async function deleteMemo(id) {
+    const existing = cachedBills.find(m => String(m.id) === String(id));
     cachedBills = cachedBills.filter(m => String(m.id) !== String(id));
     setLocal(STORAGE_KEYS.MEMOS, cachedBills);
 
     if (isBackendOnline) {
       try {
-        await fetch(`/api/bills/${id}`, { method: 'DELETE' });
+        const res = await fetch(`/api/bills/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        if (!res.ok && res.status !== 404) throw new Error(`HTTP ${res.status}`);
+        const custRes = await fetch('/api/customers', { cache: 'no-cache' });
+        if (custRes.ok) {
+          cachedCustomers = await custRes.json();
+          setLocal(STORAGE_KEYS.CUSTOMERS, cachedCustomers);
+        }
+        setConnectionStatus(true, null);
+        return true;
       } catch (e) {
-        console.error('Failed deleting memo on backend:', e);
+        setConnectionStatus(false, e.message);
       }
+    }
+
+    if (existing) {
+      Domain.reconcileCustomerFromMemos(
+        cachedCustomers, cachedBills,
+        existing.customerName, existing.customerMobile, existing.customerAddress
+      );
+      setLocal(STORAGE_KEYS.CUSTOMERS, cachedCustomers);
     }
     return true;
   }
 
-  function searchMemos(query = '', filter = 'ALL') {
+  function searchMemos(query = '', filter = 'ALL', selectedDate = '') {
     const memos = getAllMemos();
     const q = query.trim().toLowerCase();
+    const d = selectedDate.trim();
 
     return memos.filter(m => {
-      if (filter === 'PENDING_DUE' && (m.balanceDue || 0) <= 0.009) return false;
-      if (filter === 'PAID' && (m.balanceDue || 0) > 0.009) return false;
-
+      if (filter === 'PENDING_DUE' && (Number(m.balanceDue) || 0) <= 0.009) return false;
+      if (filter === 'PAID' && (Number(m.balanceDue) || 0) > 0.009) return false;
+      if (d && String(m.date || '').trim() !== d) return false;
       if (!q) return true;
-      const memoNum = String(m.memoNumber || '').toLowerCase();
-      const custName = String(m.customerName || '').toLowerCase();
-      const custMobile = String(m.customerMobile || '').toLowerCase();
-      const custAddr = String(m.customerAddress || '').toLowerCase();
-      const dateStr = String(m.date || '').toLowerCase();
 
+      const itemsMatch = (m.items || []).some(it =>
+        String(it.description || '').toLowerCase().includes(q)
+      );
       return (
-        memoNum.includes(q) ||
-        custName.includes(q) ||
-        custMobile.includes(q) ||
-        custAddr.includes(q) ||
-        dateStr.includes(q)
+        String(m.memoNumber || '').toLowerCase().includes(q) ||
+        String(m.customerName || '').toLowerCase().includes(q) ||
+        String(m.customerMobile || '').toLowerCase().includes(q) ||
+        String(m.customerAddress || '').toLowerCase().includes(q) ||
+        String(m.date || '').toLowerCase().includes(q) ||
+        itemsMatch
       );
     });
   }
 
   // --- Customers & Balance History ---
   function getAllCustomers() {
-    return (cachedCustomers || []).sort((a, b) => (b.lastTransactionAt || 0) - (a.lastTransactionAt || 0));
+    return [...(cachedCustomers || [])].sort((a, b) => (Number(b.lastTransactionAt) || 0) - (Number(a.lastTransactionAt) || 0));
+  }
+
+  async function addRegularCustomer(name, phone, address) {
+    const cleanName = String(name || '').trim();
+    const cleanPhone = String(phone || '').trim();
+    const cleanAddress = String(address || '').trim();
+    const existing = Domain.CustomerMatcher.findMatch(cachedCustomers, cleanName, cleanPhone);
+    if (existing) return existing;
+
+    const now = Date.now();
+    const entity = {
+      id: 'cust_' + now + '_' + Math.random().toString(36).substring(2, 6),
+      name: cleanName || `Customer (${cleanPhone})`,
+      phoneNumber: cleanPhone,
+      address: cleanAddress,
+      outstandingBalance: 0,
+      totalPurchased: 0,
+      totalPaid: 0,
+      lastPromiseNote: 'Fully Paid',
+      lastTransactionAt: now,
+      createdAt: now,
+      reconcile: true
+    };
+    return saveCustomer(entity);
   }
 
   async function saveCustomer(customerData) {
     const now = Date.now();
     const isEdit = Boolean(customerData.id);
-    const id = isEdit ? customerData.id : 'cust_' + now + '_' + Math.random().toString(36).substring(2, 6);
+    const id = isEdit ? customerData.id : ('cust_' + now + '_' + Math.random().toString(36).substring(2, 6));
+    const shouldReconcile = Boolean(customerData.reconcile);
 
     const entity = {
       id: id,
-      name: (customerData.name || '').trim(),
-      phoneNumber: (customerData.phoneNumber || '').trim(),
-      address: (customerData.address || '').trim(),
-      outstandingBalance: Number(customerData.outstandingBalance) || 0,
-      totalPurchased: Number(customerData.totalPurchased) || 0,
-      totalPaid: Number(customerData.totalPaid) || 0,
-      lastPromiseNote: customerData.lastPromiseNote || 'Carry Forward',
-      lastTransactionAt: customerData.lastTransactionAt || now,
-      createdAt: customerData.createdAt || now
+      name: String(customerData.name || '').trim(),
+      phoneNumber: String(customerData.phoneNumber || '').trim(),
+      address: String(customerData.address || '').trim(),
+      outstandingBalance: Domain.round2(Number(customerData.outstandingBalance) || 0),
+      totalPurchased: Domain.round2(Number(customerData.totalPurchased) || 0),
+      totalPaid: Domain.round2(Number(customerData.totalPaid) || 0),
+      lastPromiseNote: String(customerData.lastPromiseNote || 'Fully Paid').trim() || 'Fully Paid',
+      lastTransactionAt: Number(customerData.lastTransactionAt) || now,
+      createdAt: Number(customerData.createdAt) || now
     };
 
     const idx = cachedCustomers.findIndex(c => String(c.id) === String(id));
     if (idx !== -1) cachedCustomers[idx] = entity;
     else cachedCustomers.unshift(entity);
+    if (shouldReconcile) {
+      Domain.reconcileMatchedCustomer(entity, cachedBills, entity.name, entity.phoneNumber, entity.address, now);
+    }
     setLocal(STORAGE_KEYS.CUSTOMERS, cachedCustomers);
 
     if (isBackendOnline) {
       try {
-        await fetch('/api/customers', {
+        const res = await fetch('/api/customers' + (shouldReconcile ? '?reconcile=1' : ''), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(entity)
+          body: JSON.stringify({ ...entity, reconcile: shouldReconcile })
         });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const json = await res.json();
+        if (json.customer) {
+          const cIdx = cachedCustomers.findIndex(c => String(c.id) === String(json.customer.id));
+          if (cIdx !== -1) cachedCustomers[cIdx] = json.customer;
+          setLocal(STORAGE_KEYS.CUSTOMERS, cachedCustomers);
+          setConnectionStatus(true, null);
+          return json.customer;
+        }
       } catch (e) {
-        console.error('Failed saving customer to backend:', e);
+        setConnectionStatus(false, e.message);
       }
     }
     return entity;
   }
 
-  async function recordCustomerPayment(customerId, amountReceived, paymentMethod = 'Cash', promiseNote = 'Carry Forward') {
+  async function recordCustomerPayment(customerId, amountReceived, promiseNote = 'Carry Forward') {
     const cust = cachedCustomers.find(c => String(c.id) === String(customerId));
     if (!cust) return null;
 
-    const amt = Number(amountReceived) || 0;
+    const amt = Domain.round2(Math.max(0, Number(amountReceived) || 0));
     const oldBalance = Number(cust.outstandingBalance) || 0;
-    const newBalance = Math.max(0, oldBalance - amt);
+    const newBalance = Domain.round2(Math.max(0, oldBalance - amt));
     const now = Date.now();
 
     cust.outstandingBalance = newBalance;
-    cust.totalPaid = (cust.totalPaid || 0) + amt;
-    cust.lastPromiseNote = newBalance > 0.009 ? (promiseNote || 'Carry Forward') : 'Fully Paid';
+    cust.totalPaid = Domain.round2((Number(cust.totalPaid) || 0) + amt);
+    cust.lastPromiseNote = newBalance <= 0.009 ? 'Fully Paid' : (String(promiseNote || '').trim() || 'Carry Forward');
     cust.lastTransactionAt = now;
     setLocal(STORAGE_KEYS.CUSTOMERS, cachedCustomers);
 
     if (isBackendOnline) {
       try {
-        await fetch(`/api/customers/${customerId}/pay`, {
+        const res = await fetch(`/api/customers/${encodeURIComponent(customerId)}/pay`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ amount: amt, paymentMethod, promiseNote })
+          body: JSON.stringify({ amount: amt, promiseNote: String(promiseNote || '').trim() || 'Carry Forward' })
         });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const json = await res.json();
+        if (json.customer) {
+          const idx = cachedCustomers.findIndex(c => String(c.id) === String(customerId));
+          if (idx !== -1) cachedCustomers[idx] = json.customer;
+          setLocal(STORAGE_KEYS.CUSTOMERS, cachedCustomers);
+          setConnectionStatus(true, null);
+          return json.customer;
+        }
       } catch (e) {
-        console.error('Failed recording payment on backend:', e);
+        setConnectionStatus(false, e.message);
       }
     }
     return cust;
+  }
+
+  async function recalculateAllCustomers() {
+    if (isBackendOnline) {
+      try {
+        const res = await fetch('/api/customers/recalculate', { method: 'POST' });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const json = await res.json();
+        if (Array.isArray(json.customers)) {
+          cachedCustomers = json.customers;
+          setLocal(STORAGE_KEYS.CUSTOMERS, cachedCustomers);
+        }
+        setConnectionStatus(true, null);
+        return cachedCustomers;
+      } catch (e) {
+        setConnectionStatus(false, e.message);
+      }
+    }
+    const now = Date.now();
+    for (const c of cachedCustomers) {
+      Domain.reconcileMatchedCustomer(c, cachedBills, c.name, c.phoneNumber, c.address, now);
+    }
+    setLocal(STORAGE_KEYS.CUSTOMERS, cachedCustomers);
+    return cachedCustomers;
   }
 
   async function deleteCustomer(id) {
@@ -321,9 +521,11 @@
 
     if (isBackendOnline) {
       try {
-        await fetch(`/api/customers/${id}`, { method: 'DELETE' });
+        const res = await fetch(`/api/customers/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        setConnectionStatus(true, null);
       } catch (e) {
-        console.error('Failed deleting customer on backend:', e);
+        setConnectionStatus(false, e.message);
       }
     }
     return true;
@@ -331,19 +533,21 @@
 
   // --- Rate Catalog ---
   function getAllRates() {
-    return (cachedRates || []).sort((a, b) => a.name.localeCompare(b.name, 'hi'));
+    return [...(cachedRates || [])].sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'en', { sensitivity: 'base' }));
   }
 
   async function saveRate(rateData) {
+    const now = Date.now();
     const isEdit = Boolean(rateData.id);
-    const id = isEdit ? rateData.id : 'pr_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6);
+    const id = isEdit ? rateData.id : ('pr_' + now + '_' + Math.random().toString(36).substring(2, 6));
 
     const entity = {
       id: id,
-      name: (rateData.name || '').trim(),
-      category: (rateData.category || 'Plants').trim(),
-      retailPrice: Number(rateData.retailPrice) || 0,
-      wholesalePrice: Number(rateData.wholesalePrice) || 0
+      name: String(rateData.name || '').trim(),
+      category: String(rateData.category || '').trim(),
+      retailPrice: Domain.round2(Number(rateData.retailPrice) || 0),
+      wholesalePrice: Domain.round2(Number(rateData.wholesalePrice) || 0),
+      updatedAt: Number(rateData.updatedAt) || now
     };
 
     const idx = cachedRates.findIndex(r => String(r.id) === String(id));
@@ -353,13 +557,22 @@
 
     if (isBackendOnline) {
       try {
-        await fetch('/api/rates', {
+        const res = await fetch('/api/rates', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(entity)
         });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const json = await res.json();
+        if (json.rate) {
+          const rIdx = cachedRates.findIndex(r => String(r.id) === String(json.rate.id));
+          if (rIdx !== -1) cachedRates[rIdx] = json.rate;
+          setLocal(STORAGE_KEYS.RATES, cachedRates);
+          setConnectionStatus(true, null);
+          return json.rate;
+        }
       } catch (e) {
-        console.error('Failed saving rate to backend:', e);
+        setConnectionStatus(false, e.message);
       }
     }
     return entity;
@@ -371,9 +584,11 @@
 
     if (isBackendOnline) {
       try {
-        await fetch(`/api/rates/${id}`, { method: 'DELETE' });
+        const res = await fetch(`/api/rates/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        setConnectionStatus(true, null);
       } catch (e) {
-        console.error('Failed deleting rate on backend:', e);
+        setConnectionStatus(false, e.message);
       }
     }
     return true;
@@ -382,46 +597,80 @@
   // --- Backup & Restore ---
   function exportFullBackup() {
     return JSON.stringify({
-      version: 6,
+      version: 7,
       appName: 'Cashmemo_Web',
       exportDate: new Date().toISOString(),
-      businessProfile: getBusinessProfile(),
-      memos: getAllMemos(),
+      settings: getBusinessProfile(),
+      bills: getAllMemos(),
       customers: getAllCustomers(),
       rates: getAllRates()
     }, null, 2);
   }
 
-  async function importFullBackup(jsonString) {
+  async function importFullBackup(jsonString, mode = 'merge') {
     try {
       const data = JSON.parse(jsonString);
-      if (data.businessProfile) await saveBusinessProfile(data.businessProfile);
-      if (Array.isArray(data.memos)) {
-        cachedBills = data.memos;
-        setLocal(STORAGE_KEYS.MEMOS, cachedBills);
-      }
-      if (Array.isArray(data.customers)) {
-        cachedCustomers = data.customers;
-        setLocal(STORAGE_KEYS.CUSTOMERS, cachedCustomers);
-      }
-      if (Array.isArray(data.rates)) {
-        cachedRates = data.rates;
-        setLocal(STORAGE_KEYS.RATES, cachedRates);
-      }
+      const incomingSettings = data.settings || data.businessProfile;
+      const incomingBills = Array.isArray(data.bills) ? data.bills : (Array.isArray(data.memos) ? data.memos : []);
+      const incomingCustomers = Array.isArray(data.customers) ? data.customers : [];
+      const incomingRates = Array.isArray(data.rates) ? data.rates : [];
 
       if (isBackendOnline) {
-        await fetch('/api/backup', {
+        const endpoint = mode === 'replace' ? '/api/backup?mode=replace' : '/api/backup';
+        const res = await fetch(endpoint, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: jsonString
+          body: JSON.stringify({
+            settings: incomingSettings,
+            bills: incomingBills,
+            customers: incomingCustomers,
+            rates: incomingRates
+          })
         });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        await initDatabase();
+        return {
+          success: true,
+          mode,
+          memosCount: incomingBills.length,
+          customersCount: incomingCustomers.length,
+          ratesCount: incomingRates.length
+        };
       }
+
+      if (mode === 'replace') {
+        if (incomingSettings) await saveBusinessProfile(incomingSettings);
+        cachedBills = incomingBills;
+        cachedCustomers = incomingCustomers;
+        cachedRates = incomingRates;
+      } else {
+        if (incomingSettings) await saveBusinessProfile(incomingSettings);
+        const mergeById = (existing, incoming, tsKey) => {
+          const map = new Map(existing.map(x => [String(x.id), x]));
+          for (const item of incoming) {
+            if (!item || !item.id) continue;
+            const prev = map.get(String(item.id));
+            if (!prev || (Number(item[tsKey]) || 0) > (Number(prev[tsKey]) || 0)) {
+              map.set(String(item.id), item);
+            }
+          }
+          return Array.from(map.values());
+        };
+        cachedBills = mergeById(cachedBills, incomingBills, 'updatedAt');
+        cachedCustomers = mergeById(cachedCustomers, incomingCustomers, 'lastTransactionAt');
+        cachedRates = mergeById(cachedRates, incomingRates, 'updatedAt');
+      }
+
+      setLocal(STORAGE_KEYS.MEMOS, cachedBills);
+      setLocal(STORAGE_KEYS.CUSTOMERS, cachedCustomers);
+      setLocal(STORAGE_KEYS.RATES, cachedRates);
 
       return {
         success: true,
-        memosCount: (data.memos || []).length,
-        customersCount: (data.customers || []).length,
-        ratesCount: (data.rates || []).length
+        mode,
+        memosCount: incomingBills.length,
+        customersCount: incomingCustomers.length,
+        ratesCount: incomingRates.length
       };
     } catch (e) {
       return { success: false, error: e.message };
@@ -430,6 +679,10 @@
 
   window.CashmemoDB = {
     initDatabase,
+    onConnectionStatusChange,
+    getConnectionStatus,
+    getGeminiApiKey,
+    setGeminiApiKey,
     getBusinessProfile,
     saveBusinessProfile,
     getAllMemos,
@@ -438,8 +691,10 @@
     deleteMemo,
     searchMemos,
     getAllCustomers,
+    addRegularCustomer,
     saveCustomer,
     recordCustomerPayment,
+    recalculateAllCustomers,
     deleteCustomer,
     getAllRates,
     saveRate,

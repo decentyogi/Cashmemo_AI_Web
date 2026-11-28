@@ -1,1567 +1,1877 @@
 /**
- * Cashmemo Web - Master Application Controller
- * Handles persistent backend storage, auto-save mechanisms,
- * high-resolution vector UPI QR generation, simplified billing tables,
- * and live recalculation without page reloads.
+ * Cashmemo Web - Application Controller (Phase 1: Customers, Ledger & Core Flow)
+ * Uses CashmemoDomain (js/domain.js) and CashmemoDB (js/db.js).
+ * Zero hardcoded sample defaults (no "Walk-in Customer", "Sasaram", UPI VPA, or "NaN" GSTIN).
  */
-
-(function (window, document) {
+(function () {
   'use strict';
 
-  // --- Reactive Application State ---
+  const Domain = window.CashmemoDomain;
+  const DB = window.CashmemoDB;
+
+  // =========================================================================
+  // Application State
+  // =========================================================================
   const state = {
-    memoId: null,
+    currentView: 'review',       // 'review' | 'ledger'
+    ledgerTab: 'customers',      // 'customers' | 'rates'
+    currentMemoId: null,
+    createdAt: null,
+    isWholesale: false,
+    userOverrodeTier: false,
     memoNumber: '1001',
     date: getTodayFormatted(),
-    dueDate: '',
     customerName: '',
     customerMobile: '',
     customerAddress: '',
-    customerGstin: '',
-    items: [
-      createItem(1, '', 1, 0)
-    ],
+    items: [createEmptyItem()],
     discount: 0,
     discountType: 'amount',
     taxPercentage: 0,
     previousDues: 0,
-    paidAmount: 0,
-    hasCustomPayment: false,
     paymentMethod: 'Cash',
-    paymentStatusNote: 'Carry Forward', // Strictly English label
-    notes: '',
-    previewTheme: 'traditional',
-    isWholesaleMode: false
+    hasCustomPayment: false,
+    paidAmount: 0,
+    dueNote: 'Carry Forward',
+    slipTheme: 'traditional',    // 'traditional' | 'modern'
+    editingCustomerId: null,
+    activeProfileCustomerId: null,
+    settlingCustomerId: null,
+    activeRateDropdownRowIndex: -1,
+    editingRateId: null
   };
 
-  // --- Helpers ---
+  let confirmCallback = null;
+
+  // =========================================================================
+  // Helpers
+  // =========================================================================
+  function $(selector) {
+    return document.querySelector(selector);
+  }
+
+  function escapeHtml(str) {
+    if (str == null) return '';
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
   function getTodayFormatted() {
     const d = new Date();
-    const day = String(d.getDate()).padStart(2, '0');
-    const month = String(d.getMonth() + 1).padStart(2, '0');
-    const year = d.getFullYear();
-    return `${day}/${month}/${year}`;
+    const dd = String(d.getDate()).padStart(2, '0');
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const yyyy = d.getFullYear();
+    return `${dd}/${mm}/${yyyy}`;
   }
 
-  // Simplified Item Model: Removed HSN & per-item discount to maximize description width
-  function createItem(serialNo, description = '', quantity = 1, rate = 0) {
-    const q = Number(quantity) || 1;
-    const r = Number(rate) || 0;
+  function createEmptyItem() {
     return {
-      id: 'itm_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
-      serialNo: serialNo,
-      description: description,
-      quantity: q,
-      rate: r,
-      amount: Math.max(0, q * r)
+      description: '',
+      quantity: 1,
+      rate: '',
+      amount: 0,
+      linkedRateId: null,
+      isCustomPrice: false
     };
   }
 
-  function showToast(message, type = 'success') {
-    const container = document.getElementById('toastContainer');
+  function showToast(message, type = 'info') {
+    const container = $('#toastContainer');
     if (!container) return;
-
     const toast = document.createElement('div');
     toast.className = `toast-msg ${type}`;
-    const icon = type === 'success' ? '✓' : (type === 'error' ? '✕' : 'ℹ');
-    toast.innerHTML = `<span class="font-bold text-base">${icon}</span> <span>${message}</span>`;
+    const icon = type === 'success' ? '✓' : type === 'error' ? '!' : 'ℹ';
+    toast.innerHTML = `<span class="font-bold">${icon}</span><span>${escapeHtml(message)}</span>`;
     container.appendChild(toast);
-
     setTimeout(() => {
       toast.style.opacity = '0';
-      toast.style.transform = 'translateY(10px)';
-      toast.style.transition = 'all 0.2s ease-out';
-      setTimeout(() => toast.remove(), 250);
-    }, 3200);
+      toast.style.transition = 'opacity 0.25s';
+      setTimeout(() => toast.remove(), 260);
+    }, 3000);
   }
 
-  // --- Calculation Engine ---
-  function recalculateAll() {
-    let subtotal = 0;
-    state.items.forEach((item, index) => {
-      item.serialNo = index + 1;
-      const q = Number(item.quantity) || 0;
-      const r = Number(item.rate) || 0;
-      item.amount = Math.max(0, q * r);
-      subtotal += item.amount;
+  function formatInr(amount, includeDecimals = true) {
+    return Domain.formatInr(amount, '₹', includeDecimals);
+  }
+
+  function formatNumberIn(amount, includeDecimals = true) {
+    const num = Number.isFinite(Number(amount)) ? Number(amount) : 0;
+    return num.toLocaleString('en-IN', {
+      minimumFractionDigits: includeDecimals ? 2 : 0,
+      maximumFractionDigits: includeDecimals ? 2 : 0
     });
-
-    // Invoice level discount
-    let overallDiscountAmount = Number(state.discount) || 0;
-    if (state.discountType === '%') {
-      overallDiscountAmount = (subtotal * overallDiscountAmount) / 100;
-    }
-    overallDiscountAmount = Math.min(subtotal, Math.max(0, overallDiscountAmount));
-    const taxableBase = Math.max(0, subtotal - overallDiscountAmount);
-
-    // Tax calculation
-    const taxRate = Number(state.taxPercentage) || 0;
-    const taxAmount = (taxableBase * taxRate) / 100;
-
-    // Grand Total & Total Payable
-    const grandTotal = Math.round((taxableBase + taxAmount) * 100) / 100;
-    const previousDues = Number(state.previousDues) || 0;
-    const totalPayable = grandTotal + previousDues;
-
-    // Payment & Balances
-    const effectivePaid = state.hasCustomPayment ? Number(state.paidAmount) || 0 : totalPayable;
-    const balanceDue = state.hasCustomPayment ? Math.max(0, totalPayable - effectivePaid) : 0;
-    const changeToReturn = state.hasCustomPayment ? Math.max(0, effectivePaid - totalPayable) : 0;
-
-    return {
-      subtotal,
-      overallDiscountAmount,
-      taxableBase,
-      taxRate,
-      taxAmount,
-      grandTotal,
-      previousDues,
-      totalPayable,
-      effectivePaid,
-      balanceDue,
-      changeToReturn
-    };
   }
 
-  // --- UI Renderers ---
-  function renderEditorItems() {
-    const tableBody = document.getElementById('itemsTableBody');
-    if (!tableBody) return;
+  function formatEditable(val) {
+    return Domain.formatEditableNumber(val);
+  }
 
-    tableBody.innerHTML = '';
-    state.items.forEach((item, index) => {
+  // =========================================================================
+  // Modals & Confirm Dialog
+  // =========================================================================
+  function showConfirmDialog({ title, message, okLabel = 'Confirm', okClass = 'bg-[#C62828] text-white', onConfirm }) {
+    const modal = $('#confirmDialogModal');
+    if (!modal) return;
+    $('#confirmDialogTitle').textContent = title || 'Confirm';
+    $('#confirmDialogMessage').textContent = message || '';
+    const okBtn = $('#btnConfirmOk');
+    okBtn.textContent = okLabel;
+    okBtn.className = `px-4 py-2 rounded-lg text-xs font-bold ${okClass}`;
+    confirmCallback = onConfirm;
+    modal.classList.remove('hidden');
+  }
+
+  function closeConfirmDialog() {
+    const modal = $('#confirmDialogModal');
+    if (modal) modal.classList.add('hidden');
+    confirmCallback = null;
+  }
+
+  function openModal(id) {
+    const el = document.getElementById(id);
+    if (el) el.classList.remove('hidden');
+  }
+
+  function closeModal(id) {
+    const el = document.getElementById(id);
+    if (el) el.classList.add('hidden');
+  }
+
+  function closeTopModal() {
+    if (!$('#confirmDialogModal').classList.contains('hidden')) {
+      closeConfirmDialog();
+      return true;
+    }
+    const order = [
+      'paymentSettleModal',
+      'customerFormModal',
+      'customerProfileModal',
+      'settingsModal',
+      'backupModal',
+      'shortcutsModal',
+      'historyDrawer'
+    ];
+    for (const id of order) {
+      const el = document.getElementById(id);
+      if (el && !el.classList.contains('hidden')) {
+        el.classList.add('hidden');
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // =========================================================================
+  // Connection Status & Header Shop Identity
+  // =========================================================================
+  function updateConnectionChip(status) {
+    const chip = $('#connectionStatusChip');
+    if (!chip) return;
+    if (status && status.isBackendOnline) {
+      chip.textContent = '● Server connected';
+      chip.className = 'text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-100 border border-emerald-300/30';
+    } else {
+      chip.textContent = '● Offline - saved only in this browser';
+      chip.className = 'text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-500/30 text-amber-100 border border-amber-300/40';
+    }
+  }
+
+  function updateNavbarShopInfo() {
+    const profile = DB.getBusinessProfile();
+    const hindiEl = $('#navShopHindi');
+    const engEl = $('#navShopEnglish');
+    if (hindiEl) {
+      hindiEl.textContent = profile.shopNameHindi || profile.shopNameEnglish || 'Cashmemo AI';
+    }
+    if (engEl) {
+      engEl.textContent = profile.shopNameEnglish
+        ? `${profile.shopNameEnglish} • Cashmemo AI`
+        : 'Cashmemo AI';
+    }
+  }
+
+  // =========================================================================
+  // View Switching (Review / Ledger)
+  // =========================================================================
+  function switchView(viewName, ledgerTab = state.ledgerTab) {
+    state.currentView = viewName;
+    if (ledgerTab) state.ledgerTab = ledgerTab;
+
+    const viewReview = $('#viewReview');
+    const viewLedger = $('#viewLedger');
+    const btnReview = $('#btnNavReview');
+    const btnLedger = $('#btnNavLedger');
+
+    if (viewName === 'ledger') {
+      viewReview.classList.add('hidden');
+      viewLedger.classList.remove('hidden');
+      btnReview.className = 'px-3 py-1.5 bg-white/10 hover:bg-white/20 rounded-md text-white text-xs font-semibold transition-all';
+      btnLedger.className = 'px-3 py-1.5 bg-white text-[#8B1527] rounded-md text-xs font-black transition-all shadow-sm';
+      switchLedgerTab(state.ledgerTab);
+    } else {
+      viewLedger.classList.add('hidden');
+      viewReview.classList.remove('hidden');
+      btnReview.className = 'px-3 py-1.5 bg-white text-[#8B1527] rounded-md text-xs font-black transition-all shadow-sm';
+      btnLedger.className = 'px-2.5 py-1.5 bg-white/10 hover:bg-white/20 rounded-md text-white text-xs font-semibold transition-colors';
+      refreshCustomerLedgerIndicator();
+    }
+  }
+
+  function updateLedgerTabCounts() {
+    const custCount = DB.getAllCustomers().length;
+    const rateCount = DB.getAllRates().length;
+    const custTab = $('#tabLedgerCustomers');
+    const rateTab = $('#tabLedgerRates');
+    if (custTab) custTab.textContent = `Customers (${custCount})`;
+    if (rateTab) rateTab.textContent = `Plant Rates (${rateCount})`;
+  }
+
+  function switchLedgerTab(tabName) {
+    state.ledgerTab = tabName;
+    updateLedgerTabCounts();
+
+    const custTab = $('#tabLedgerCustomers');
+    const rateTab = $('#tabLedgerRates');
+    const custPane = $('#ledgerCustomersPane');
+    const ratePane = $('#ledgerRatesPane');
+
+    if (tabName === 'rates') {
+      custPane.classList.add('hidden');
+      ratePane.classList.remove('hidden');
+      custTab.className = 'flex-1 py-3 px-4 text-sm font-bold text-gray-500 border-b-2 border-transparent hover:text-[#8B1527] transition-colors';
+      rateTab.className = 'flex-1 py-3 px-4 text-sm font-bold text-[#8B1527] border-b-2 border-[#8B1527] transition-colors';
+      renderRatesList();
+    } else {
+      ratePane.classList.add('hidden');
+      custPane.classList.remove('hidden');
+      custTab.className = 'flex-1 py-3 px-4 text-sm font-bold text-[#8B1527] border-b-2 border-[#8B1527] transition-colors';
+      rateTab.className = 'flex-1 py-3 px-4 text-sm font-bold text-gray-500 border-b-2 border-transparent hover:text-[#8B1527] transition-colors';
+      renderCustomerList();
+    }
+  }
+
+  // =========================================================================
+  // Calculation & Ledger Tracking Pill
+  // =========================================================================
+  function getCalculation() {
+    return Domain.computeMemoCalculation({
+      items: state.items,
+      discount: state.discount,
+      discountType: state.discountType,
+      taxPercentage: state.taxPercentage,
+      previousDues: state.previousDues,
+      paidAmount: state.paidAmount,
+      hasCustomPayment: state.hasCustomPayment
+    });
+  }
+
+  function findMatchedLedgerCustomer() {
+    return Domain.CustomerMatcher.findMatch(
+      DB.getAllCustomers(),
+      state.customerName,
+      state.customerMobile
+    );
+  }
+
+  function findLastTierForCustomer(name, phone) {
+    const bills = DB.getAllMemos();
+    const matchedBill = bills.find(b =>
+      Domain.CustomerMatcher.matches(b.customerName, b.customerMobile, name, phone)
+    );
+    return matchedBill ? Boolean(matchedBill.isWholesale) : null;
+  }
+
+  function refreshCustomerLedgerIndicator(calc = null) {
+    const pill = $('#btnCustomerLedgerPill');
+    const warn = $('#customerNotTrackedWarning');
+    if (!pill) return;
+
+    const cleanName = String(state.customerName || '').trim();
+    const cleanMobile = String(state.customerMobile || '').trim();
+    const hasIdentity = Boolean(cleanName || cleanMobile);
+    const matched = hasIdentity ? findMatchedLedgerCustomer() : null;
+    const computed = calc || getCalculation();
+
+    if (!hasIdentity) {
+      pill.textContent = '+ Add';
+      pill.disabled = true;
+      pill.className = 'absolute right-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold border transition-colors border-gray-300 text-gray-400 bg-transparent cursor-default';
+    } else if (matched) {
+      pill.textContent = '✓ Ledger';
+      pill.disabled = false;
+      pill.title = 'Customer is in Ledger (tap to view profile)';
+      pill.className = 'absolute right-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold border transition-colors bg-[#E6F4EA] text-[#1B6B3A] border-[#1B6B3A]/40 hover:bg-[#d2ebd9]';
+    } else {
+      pill.textContent = '+ Add';
+      pill.disabled = false;
+      pill.title = 'Add customer to Ledger';
+      pill.className = 'absolute right-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold border transition-colors bg-[#FDF2F4] text-[#8B1527] border-[#8B1527] hover:bg-[#8B1527] hover:text-white';
+    }
+
+    if (warn) {
+      if (!matched && computed.balanceDue > 0.009) {
+        warn.classList.remove('hidden');
+      } else {
+        warn.classList.add('hidden');
+      }
+    }
+  }
+
+  function updateEditorHeader() {
+    const titleEl = $('#editorHeaderTitle');
+    if (!titleEl) return;
+    const prefix = state.currentMemoId ? 'EDIT CASH MEMO' : 'NEW CASH MEMO';
+    titleEl.textContent = `${prefix} - #${state.memoNumber || ''}`;
+  }
+
+  function recalculateTotalsAndRender() {
+    const calc = getCalculation();
+    if (!state.hasCustomPayment) {
+      state.paidAmount = calc.totalPayable;
+    }
+
+    $('#calcSubtotal').textContent = formatInr(calc.subtotal);
+    $('#calcTaxAmount').textContent = `+ ${formatInr(calc.taxAmount)}`;
+    $('#calcGrandTotal').textContent = formatInr(calc.grandTotal);
+    $('#calcTotalPayable').textContent = formatInr(calc.totalPayable);
+    $('#calcBalanceDue').textContent = formatInr(calc.balanceDue);
+
+    const balWrap = $('#calcBalanceDueContainer');
+    if (balWrap) {
+      if (calc.balanceDue > 0.009) {
+        balWrap.className = 'flex justify-between text-[#C62828] font-bold pt-0.5';
+      } else {
+        balWrap.className = 'flex justify-between text-[#1B6B3A] font-bold pt-0.5';
+      }
+    }
+
+    const wordsTarget = calc.totalPayable > 0 ? calc.totalPayable : calc.grandTotal;
+    $('#calcAmountInWords').textContent = window.NumberToWordsConverter
+      ? window.NumberToWordsConverter.convertToIndianRupees(wordsTarget)
+      : 'Zero Rupees Only';
+
+    refreshCustomerLedgerIndicator(calc);
+    renderSlipPreview(calc);
+  }
+
+  // =========================================================================
+  // Billing Items Table & Plant Rate Suggest (upgraded in Phase 2)
+  // =========================================================================
+  function getMatchingRates(query) {
+    const q = String(query || '').trim().toLowerCase();
+    if (!q) return [];
+    const rates = DB.getAllRates();
+    const startsWith = [];
+    const nameContains = [];
+    const catContains = [];
+    const seen = new Set();
+
+    for (const r of rates) {
+      const nameLower = String(r.name || '').toLowerCase();
+      const catLower = String(r.category || '').toLowerCase();
+      if (nameLower.startsWith(q)) {
+        if (!seen.has(r.id)) { seen.add(r.id); startsWith.push(r); }
+      } else if (nameLower.includes(q)) {
+        if (!seen.has(r.id)) { seen.add(r.id); nameContains.push(r); }
+      } else if (catLower.includes(q)) {
+        if (!seen.has(r.id)) { seen.add(r.id); catContains.push(r); }
+      }
+    }
+    return [...startsWith, ...nameContains, ...catContains].slice(0, 8);
+  }
+
+  function resolveTierPrice(rateObj, isWholesale) {
+    if (!rateObj) return 0;
+    const retail = Number(rateObj.retailPrice) || 0;
+    const wholesale = Number(rateObj.wholesalePrice) || 0;
+    return isWholesale ? (wholesale > 0 ? wholesale : retail) : retail;
+  }
+
+  function renderItemsTable() {
+    const tbody = $('#itemsTableBody');
+    if (!tbody) return;
+    tbody.innerHTML = '';
+
+    state.items.forEach((item, idx) => {
+      const qtyNum = Number(item.quantity) || 0;
+      const rateNum = Number(item.rate) || 0;
+      item.amount = Domain.round2(qtyNum * rateNum);
+
       const tr = document.createElement('tr');
-      tr.className = 'border-b border-gray-200 hover:bg-gray-50 transition-colors';
+      tr.className = 'border-b border-gray-100 hover:bg-gray-50/60';
       tr.innerHTML = `
-        <td class="p-2 text-center text-xs font-semibold text-gray-500">${index + 1}</td>
-        <!-- Expanded Item Description / Plant Name Column -->
-        <td class="p-2">
-          <div class="relative">
-            <input type="text"
-              class="w-full text-xs font-semibold border border-gray-300 rounded px-2.5 py-1.5 focus:outline-none focus:border-red-700 item-desc-input"
-              data-index="${index}"
-              value="${escapeHtml(item.description)}"
-              placeholder="Enter plant / botanical / vernacular name..." />
-            <div class="item-suggestions absolute left-0 right-0 top-full bg-white shadow-xl border border-gray-200 rounded-b mt-0.5 z-20 hidden max-h-48 overflow-y-auto"></div>
-          </div>
+        <td class="p-1.5 text-center font-mono text-gray-500">${idx + 1}</td>
+        <td class="p-1.5 relative">
+          <input type="text" data-row="${idx}" class="item-desc-input w-full text-xs border border-gray-300 rounded px-2 py-1 focus:outline-none focus:ring-1 focus:ring-[#8B1527]" value="${escapeHtml(item.description)}" placeholder="Plant or item name" autocomplete="off" />
+          <div id="rateSuggest_${idx}" class="hidden absolute left-1.5 right-1.5 top-full bg-white shadow-xl border border-gray-200 rounded-lg z-20 max-h-56 overflow-y-auto"></div>
         </td>
-        <!-- Quantity Column (No Stepper Buttons) -->
-        <td class="p-2 w-20 text-center">
-          <input type="number" step="any" min="0"
-            class="w-16 text-xs text-center border border-gray-300 rounded px-2 py-1.5 focus:outline-none focus:border-red-700 font-semibold"
-            data-index="${index}" data-field="quantity"
-            value="${item.quantity > 0 ? item.quantity : ''}"
-            placeholder="1"
-            onfocus="if(this.value==='0'||this.value==='0.00'||this.value==='1') this.value='';"
-            onblur="if(this.value==='') this.value='1';" />
+        <td class="p-1.5">
+          <input type="number" min="0" step="any" data-row="${idx}" class="item-qty-input w-full text-xs font-mono border border-gray-300 rounded px-1.5 py-1 text-center focus:outline-none focus:ring-1 focus:ring-[#8B1527]" value="${escapeHtml(item.quantity === '' ? '' : item.quantity)}" />
         </td>
-        <!-- Rate / Unit Price Column (Expanded min-width 90px) -->
-        <td class="p-2 w-28 min-w-[95px] text-right">
-          <input type="number" step="any" min="0"
-            class="w-full min-w-[90px] text-xs border border-gray-300 rounded focus:outline-none focus:border-red-700 font-semibold"
-            style="min-width: 90px; text-align: right; padding: 4px 8px;"
-            data-index="${index}" data-field="rate"
-            value="${item.rate > 0 ? item.rate : ''}"
-            placeholder="0"
-            onfocus="if(this.value==='0'||this.value==='0.00') this.value='';"
-            onblur="if(this.value==='') this.value='';" />
+        <td class="p-1.5">
+          <input type="number" min="0" step="any" data-row="${idx}" class="item-rate-input w-full text-xs font-mono border border-gray-300 rounded px-1.5 py-1 text-right focus:outline-none focus:ring-1 focus:ring-[#8B1527]" value="${escapeHtml(item.rate === '' ? '' : item.rate)}" placeholder="0" />
         </td>
-        <!-- Row Total -->
-        <td class="p-2 text-right font-bold text-xs text-gray-800 item-row-amount font-mono">
-          ₹ ${item.amount.toFixed(2)}
+        <td class="p-1.5 text-right font-mono font-semibold text-gray-800" id="rowAmount_${idx}">
+          ${formatInr(item.amount)}
         </td>
-        <!-- Actions: Clone & Delete -->
-        <td class="p-2 text-center">
-          <div class="flex items-center justify-center space-x-1">
-            <button type="button" title="Clone row" class="p-1 text-gray-400 hover:text-blue-600 transition-colors btn-row-clone" data-index="${index}">
-              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z"/></svg>
-            </button>
-            <button type="button" title="Delete row" class="p-1 text-gray-400 hover:text-red-600 transition-colors btn-row-del" data-index="${index}">
-              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
-            </button>
-          </div>
+        <td class="p-1.5 text-center">
+          <button type="button" data-row="${idx}" class="btn-delete-row text-gray-400 hover:text-[#C62828] px-1.5 py-0.5 rounded font-bold" title="Remove row">✕</button>
         </td>
       `;
-      tableBody.appendChild(tr);
+      tbody.appendChild(tr);
     });
 
     bindItemRowEvents();
   }
 
   function bindItemRowEvents() {
-    // Autocomplete lookup for Plant Rate Catalog
-    document.querySelectorAll('.item-desc-input').forEach(input => {
-      input.addEventListener('input', function () {
-        const idx = parseInt(this.dataset.index, 10);
-        state.items[idx].description = this.value;
+    document.querySelectorAll('.item-desc-input').forEach(inp => {
+      inp.addEventListener('input', (e) => {
+        const idx = Number(e.target.dataset.row);
+        const item = state.items[idx];
+        if (!item) return;
+        item.description = e.target.value;
+        item.linkedRateId = null;
+        showRateSuggestions(idx, e.target.value);
+        recalculateTotalsAndRender();
+      });
 
-        const val = this.value.trim().toLowerCase();
-        const suggestionsBox = this.nextElementSibling;
-        if (!val || val.length < 1) {
-          suggestionsBox.classList.add('hidden');
-          suggestionsBox.innerHTML = '';
-          updateLiveCalculations();
-          return;
+      inp.addEventListener('focus', (e) => {
+        const idx = Number(e.target.dataset.row);
+        if (String(e.target.value || '').trim()) {
+          showRateSuggestions(idx, e.target.value);
         }
+      });
 
-        const rates = window.CashmemoDB.getAllRates();
-        const matches = rates.filter(r => r.name.toLowerCase().includes(val)).slice(0, 5);
-
-        if (matches.length > 0) {
-          suggestionsBox.innerHTML = matches.map(m => `
-            <div class="px-3 py-1.5 hover:bg-red-50 cursor-pointer flex justify-between items-center text-xs text-gray-700 item-suggestion-row"
-              data-name="${escapeHtml(m.name)}"
-              data-retail="${m.retailPrice}"
-              data-wholesale="${m.wholesalePrice}">
-              <span class="font-semibold">${escapeHtml(m.name)}</span>
-              <span class="text-xs text-red-800 font-bold font-mono">₹${state.isWholesaleMode ? m.wholesalePrice : m.retailPrice}</span>
-            </div>
-          `).join('');
-          suggestionsBox.classList.remove('hidden');
-
-          suggestionsBox.querySelectorAll('.item-suggestion-row').forEach(row => {
-            row.addEventListener('click', function () {
-              const name = this.dataset.name;
-              const price = state.isWholesaleMode ? Number(this.dataset.wholesale) : Number(this.dataset.retail);
-
-              state.items[idx].description = name;
-              state.items[idx].rate = price;
-
-              renderEditorItems();
-              updateLiveCalculations();
-            });
-          });
-        } else {
-          suggestionsBox.classList.add('hidden');
+      inp.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          hideAllRateSuggestions();
+          const idx = Number(e.target.dataset.row);
+          const qtyInp = document.querySelector(`.item-qty-input[data-row="${idx}"]`);
+          if (qtyInp) qtyInp.focus();
         }
-
-        updateLiveCalculations();
-      });
-
-      input.addEventListener('blur', function () {
-        setTimeout(() => {
-          const suggestionsBox = this.nextElementSibling;
-          if (suggestionsBox) suggestionsBox.classList.add('hidden');
-        }, 200);
       });
     });
 
-    // Quantity & Rate inputs (clean parse via parseFloat)
-    document.querySelectorAll('#itemsTableBody input[data-field]').forEach(input => {
-      input.addEventListener('input', function () {
-        const idx = parseInt(this.dataset.index, 10);
-        const field = this.dataset.field;
-        state.items[idx][field] = parseFloat(this.value) || 0;
-        updateLiveCalculations();
+    document.querySelectorAll('.item-qty-input').forEach(inp => {
+      inp.addEventListener('input', (e) => {
+        const idx = Number(e.target.dataset.row);
+        const item = state.items[idx];
+        if (!item) return;
+        item.quantity = e.target.value === '' ? '' : (Number(e.target.value) || 0);
+        item.amount = Domain.round2((Number(item.quantity) || 0) * (Number(item.rate) || 0));
+        const amtEl = document.getElementById(`rowAmount_${idx}`);
+        if (amtEl) amtEl.textContent = formatInr(item.amount);
+        recalculateTotalsAndRender();
+      });
+
+      inp.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          const idx = Number(e.target.dataset.row);
+          const rateInp = document.querySelector(`.item-rate-input[data-row="${idx}"]`);
+          if (rateInp) rateInp.focus();
+        }
       });
     });
 
-    // Clone Row
-    document.querySelectorAll('.btn-row-clone').forEach(btn => {
-      btn.addEventListener('click', function () {
-        const idx = parseInt(this.dataset.index, 10);
-        const src = state.items[idx];
-        const clone = createItem(state.items.length + 1, src.description, src.quantity, src.rate);
-        state.items.splice(idx + 1, 0, clone);
-        renderEditorItems();
-        updateLiveCalculations();
+    document.querySelectorAll('.item-rate-input').forEach(inp => {
+      inp.addEventListener('input', (e) => {
+        const idx = Number(e.target.dataset.row);
+        const item = state.items[idx];
+        if (!item) return;
+        item.rate = e.target.value === '' ? '' : (Number(e.target.value) || 0);
+        if (item.linkedRateId) item.isCustomPrice = true;
+        item.amount = Domain.round2((Number(item.quantity) || 0) * (Number(item.rate) || 0));
+        const amtEl = document.getElementById(`rowAmount_${idx}`);
+        if (amtEl) amtEl.textContent = formatInr(item.amount);
+        recalculateTotalsAndRender();
+      });
+
+      inp.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          const idx = Number(e.target.dataset.row);
+          if (idx === state.items.length - 1) {
+            addRow(true);
+          } else {
+            const nextDesc = document.querySelector(`.item-desc-input[data-row="${idx + 1}"]`);
+            if (nextDesc) nextDesc.focus();
+          }
+        }
       });
     });
 
-    // Delete Row
-    document.querySelectorAll('.btn-row-del').forEach(btn => {
-      btn.addEventListener('click', function () {
-        const idx = parseInt(this.dataset.index, 10);
+    document.querySelectorAll('.btn-delete-row').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        const idx = Number(e.currentTarget.dataset.row);
         if (state.items.length <= 1) {
-          state.items = [createItem(1, '', 1, 0)];
+          state.items[0] = createEmptyItem();
         } else {
           state.items.splice(idx, 1);
         }
-        renderEditorItems();
-        updateLiveCalculations();
+        renderItemsTable();
+        recalculateTotalsAndRender();
       });
     });
   }
 
-  function updateLiveCalculations() {
-    const calc = recalculateAll();
-
-    // Update row total text displays
-    const rowAmounts = document.querySelectorAll('.item-row-amount');
-    state.items.forEach((item, idx) => {
-      if (rowAmounts[idx]) {
-        rowAmounts[idx].textContent = `₹ ${item.amount.toFixed(2)}`;
-      }
+  function hideAllRateSuggestions() {
+    document.querySelectorAll('[id^="rateSuggest_"]').forEach(el => {
+      el.classList.add('hidden');
     });
-
-    // Update Editor Summary Displays
-    const elSubtotal = document.getElementById('calcSubtotal');
-    if (elSubtotal) elSubtotal.textContent = `₹ ${calc.subtotal.toFixed(2)}`;
-
-    const elTaxAmount = document.getElementById('calcTaxAmount');
-    if (elTaxAmount) elTaxAmount.textContent = `+ ₹ ${calc.taxAmount.toFixed(2)}`;
-
-    const elGrandTotal = document.getElementById('calcGrandTotal');
-    if (elGrandTotal) elGrandTotal.textContent = `₹ ${calc.grandTotal.toFixed(2)}`;
-
-    const elTotalPayable = document.getElementById('calcTotalPayable');
-    if (elTotalPayable) elTotalPayable.textContent = `₹ ${calc.totalPayable.toFixed(2)}`;
-
-    const elPaidAmountInput = document.getElementById('editorPaidAmount');
-    if (elPaidAmountInput && !state.hasCustomPayment) {
-      elPaidAmountInput.value = calc.totalPayable > 0 ? calc.totalPayable.toFixed(2) : '';
-    }
-
-    const elBalanceDue = document.getElementById('calcBalanceDue');
-    if (elBalanceDue) {
-      elBalanceDue.textContent = `₹ ${calc.balanceDue.toFixed(2)}`;
-      const dueContainer = document.getElementById('calcBalanceDueContainer');
-      if (dueContainer) {
-        if (calc.balanceDue > 0.009) {
-          dueContainer.classList.remove('text-gray-600');
-          dueContainer.classList.add('text-red-700', 'font-bold');
-        } else {
-          dueContainer.classList.remove('text-red-700', 'font-bold');
-          dueContainer.classList.add('text-gray-600');
-        }
-      }
-    }
-
-    const elWords = document.getElementById('calcAmountInWords');
-    if (elWords) {
-      elWords.textContent = window.NumberToWordsConverter.convertToIndianRupees(calc.totalPayable);
-    }
-
-    // Re-render Live Print Slip Preview with High-Res Vector QR Code
-    renderLivePaperSlip(calc);
+    state.activeRateDropdownRowIndex = -1;
   }
 
-  // --- Real-time Paper Slip Preview ---
-  function renderLivePaperSlip(calc) {
-    const previewContainer = document.getElementById('slipPreviewContainer');
-    if (!previewContainer) return;
+  function showRateSuggestions(rowIdx, query) {
+    hideAllRateSuggestions();
+    const box = document.getElementById(`rateSuggest_${rowIdx}`);
+    if (!box) return;
+    const cleanQ = String(query || '').trim();
+    if (!cleanQ) return;
 
-    const profile = window.CashmemoDB.getBusinessProfile();
-    const isTraditional = state.previewTheme === 'traditional';
-
-    if (isTraditional) {
-      renderTraditionalSlip(previewContainer, profile, calc);
-    } else {
-      renderModernGstSlip(previewContainer, profile, calc);
+    const matches = getMatchingRates(cleanQ);
+    box.innerHTML = '';
+    if (matches.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'p-2.5 text-[11px] text-gray-500';
+      empty.textContent = 'No saved plant matches';
+      box.appendChild(empty);
+      box.classList.remove('hidden');
+      state.activeRateDropdownRowIndex = rowIdx;
+      return;
     }
 
-    // Generate Razor-Sharp High-Resolution Vector UPI QR Code
-    generateVectorUpiQr(calc.totalPayable, profile);
-  }
-
-  function renderTraditionalSlip(container, profile, calc) {
-    const { rupees, paise } = window.NumberToWordsConverter.splitRupeesAndPaise(calc.totalPayable);
-    const wordsStr = window.NumberToWordsConverter.convertToIndianRupees(calc.totalPayable);
-    const minRows = 12;
-
-    let rowsHtml = '';
-    for (let i = 0; i < Math.max(minRows, state.items.length); i++) {
-      const item = state.items[i];
-      if (item && (item.description || item.amount > 0)) {
-        const itemSplit = window.NumberToWordsConverter.splitRupeesAndPaise(item.amount);
-        const qtyDisplay = (item.quantity % 1 === 0) ? item.quantity : item.quantity.toFixed(2);
-        rowsHtml += `
-          <tr class="h-6">
-            <td class="text-center font-bold w-8">${item.serialNo}</td>
-            <td class="font-medium px-2 leading-tight">${escapeHtml(item.description)}</td>
-            <td class="text-center w-12 font-medium">${qtyDisplay}</td>
-            <td class="text-right w-16 pr-1 font-mono">${item.rate > 0 ? item.rate.toFixed(2) : ''}</td>
-            <td class="text-center w-16 font-mono font-bold">${itemSplit.rupees}</td>
-            <td class="text-center w-8 font-mono">${itemSplit.paise}</td>
-          </tr>
-        `;
-      } else {
-        // Blank filler row replicating authentic physical cash memo paper
-        rowsHtml += `
-          <tr class="h-6">
-            <td class="text-center w-8 opacity-40 text-xs">${i + 1}</td>
-            <td class="px-2">&nbsp;</td>
-            <td class="text-center w-12">&nbsp;</td>
-            <td class="text-right w-16">&nbsp;</td>
-            <td class="text-center w-16 opacity-30 font-mono">--</td>
-            <td class="text-center w-8 opacity-30 font-mono">--</td>
-          </tr>
-        `;
-      }
-    }
-
-    let breakdownHtml = '';
-    const hasExtras = calc.overallDiscountAmount > 0 || calc.taxAmount > 0 || calc.previousDues > 0 || calc.balanceDue > 0.009;
-    if (hasExtras) {
-      breakdownHtml = `
-        <div class="mt-2 text-xs text-red-900 border-t border-red-900/30 pt-1.5 space-y-0.5">
-          <div class="flex flex-wrap gap-x-3 text-[11px] italic">
-            <span>Bill Subtotal: ₹${calc.subtotal.toFixed(2)}</span>
-            ${calc.overallDiscountAmount > 0 ? `<span>| Discount: -₹${calc.overallDiscountAmount.toFixed(2)}</span>` : ''}
-            ${calc.taxAmount > 0 ? `<span>| GST (${calc.taxRate}%): +₹${calc.taxAmount.toFixed(2)}</span>` : ''}
-            ${calc.previousDues > 0 ? `<span>| Prev Dues: +₹${calc.previousDues.toFixed(2)}</span>` : ''}
-          </div>
-          ${calc.balanceDue > 0.009 ? `
-            <div class="text-[11.5px] font-bold text-red-950 flex flex-wrap gap-x-2 pt-0.5">
-              <span>Paid: ₹${calc.effectivePaid.toFixed(2)}</span>
-              <span>| Balance Due: ₹${calc.balanceDue.toFixed(2)}</span>
-              <span>• [${escapeHtml(state.paymentStatusNote || 'Carry Forward')}]</span>
-            </div>
-          ` : ''}
+    matches.forEach(rateObj => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'w-full text-left px-2.5 py-2 hover:bg-[#FDF2F4] border-b border-gray-100 last:border-b-0 flex items-center justify-between gap-2 text-xs';
+      const wPrice = Number(rateObj.wholesalePrice) || 0;
+      const rPrice = Number(rateObj.retailPrice) || 0;
+      const wBadge = state.isWholesale
+        ? 'bg-[#1B6B3A] text-white'
+        : 'bg-gray-100 text-gray-700';
+      const rBadge = !state.isWholesale
+        ? 'bg-[#8B1527] text-white'
+        : 'bg-gray-100 text-gray-700';
+      btn.innerHTML = `
+        <div class="min-w-0">
+          <div class="font-bold text-gray-900 truncate">${escapeHtml(rateObj.name)}</div>
+          ${rateObj.category ? `<div class="text-[10px] text-gray-500">${escapeHtml(rateObj.category)}</div>` : ''}
+        </div>
+        <div class="flex items-center gap-1 shrink-0 text-[10px] font-mono font-bold">
+          <span class="px-1.5 py-0.5 rounded ${wBadge}">W: ₹${escapeHtml(formatNumberIn(wPrice, false))}</span>
+          <span class="px-1.5 py-0.5 rounded ${rBadge}">R: ₹${escapeHtml(formatNumberIn(rPrice, false))}</span>
         </div>
       `;
-    }
-
-    container.innerHTML = `
-      <div class="cashmemo-slip p-3 select-none">
-        <div class="cashmemo-slip-outer-border">
-          <div class="cashmemo-slip-inner-border">
-            <!-- Header: Mobile & Emblems -->
-            <div class="flex justify-between items-center text-xs font-bold text-red-900 pb-1">
-              <span class="flex items-center space-x-1">
-                <span>🌺 Mob.</span>
-                <span class="tracking-wide">${escapeHtml(profile.phone)}</span>
-              </span>
-              <span class="text-[11px] font-semibold">${profile.gstin && profile.gstin !== 'NaN' ? 'GSTIN: ' + escapeHtml(profile.gstin) : '🌸🌿'}</span>
-              <span>🌸</span>
-            </div>
-
-            <!-- Shop Title in Royal Hindi Typography -->
-            <div class="text-center py-0.5">
-              <div class="flex items-center justify-center space-x-2">
-                <span class="text-base text-red-900">🌺</span>
-                <h1 class="slip-title-hindi text-2xl tracking-wide font-black text-red-900 inline">${escapeHtml(profile.shopNameHindi)}</h1>
-                <span class="text-base text-red-900">🌺</span>
-              </div>
-              ${profile.shopNameEnglish ? `
-                <div class="text-xs font-bold tracking-wider uppercase text-red-900 -mt-0.5">(${escapeHtml(profile.shopNameEnglish)})</div>
-              ` : ''}
-            </div>
-
-            <!-- Address & Tagline -->
-            <div class="text-center text-[10.5px] text-red-900 space-y-0.5">
-              ${profile.addressLine1 ? `<div>${escapeHtml(profile.addressLine1)}</div>` : ''}
-              ${profile.addressLine2 ? `<div>${escapeHtml(profile.addressLine2)}</div>` : ''}
-              ${profile.tagline ? `<div class="italic text-[9.5px] px-4 pt-0.5 leading-tight opacity-90">${escapeHtml(profile.tagline)}</div>` : ''}
-            </div>
-
-            <div class="border-b-2 border-red-900 my-1.5"></div>
-
-            <!-- Meta: Memo No & Date -->
-            <div class="flex justify-between items-center text-xs font-bold text-red-900 mb-1.5">
-              <div class="flex items-center space-x-1.5">
-                <span>नं० (Bill No):</span>
-                <span class="border border-red-900 rounded px-2 py-0.5 font-mono text-xs bg-red-50/50">${escapeHtml(state.memoNumber)}</span>
-              </div>
-              <div class="flex items-center space-x-1.5">
-                <span>दिनांक (Date):</span>
-                <span class="font-medium">${escapeHtml(state.date)}</span>
-              </div>
-            </div>
-
-            <!-- Customer Details: Centered Layout Alignment -->
-            <div class="text-xs text-red-900 space-y-1 mb-2">
-              <div class="flex items-center">
-                <span class="font-bold mr-1">नाम (Name):</span>
-                <span class="border-b border-dotted border-red-900/60 flex-1 px-1 font-semibold text-center truncate">${escapeHtml(state.customerName) || '................................................................'}</span>
-                ${state.customerMobile ? `
-                  <span class="font-bold ml-2 mr-1">मो०:</span>
-                  <span class="font-medium font-mono">${escapeHtml(state.customerMobile)}</span>
-                ` : ''}
-              </div>
-              <div class="flex items-center">
-                <span class="font-bold mr-1">पता (Address):</span>
-                <span class="border-b border-dotted border-red-900/60 flex-1 px-1 text-center truncate font-normal">${escapeHtml(state.customerAddress) || '........................................................................................................'}</span>
-              </div>
-            </div>
-
-            <!-- STREAMLINED TABULAR SECTION -->
-            <table class="slip-table">
-              <thead>
-                <tr>
-                  <th class="w-8">क्रम.</th>
-                  <th>पौधा / सामग्री का विवरण (Description)</th>
-                  <th class="w-12">संख्या</th>
-                  <th class="w-16">दाम</th>
-                  <th class="w-16">रू०</th>
-                  <th class="w-8">पै०</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${rowsHtml}
-                <!-- Total Row -->
-                <tr class="total-row h-7">
-                  <td colspan="4" class="text-right pr-3 font-bold text-xs">
-                    ${calc.previousDues > 0 ? 'कुल देय (Total Payable inc. Dues):' : 'टोटल (Grand Total):'}
-                  </td>
-                  <td class="text-center font-mono font-black text-xs">${rupees}</td>
-                  <td class="text-center font-mono font-bold text-xs">${paise}</td>
-                </tr>
-              </tbody>
-            </table>
-
-            <!-- Words Row -->
-            <div class="flex items-start text-[11px] text-red-900 pt-1.5 font-medium">
-              <span class="font-bold mr-1.5 whitespace-nowrap">शब्दों में:</span>
-              <span class="slip-words flex-1 leading-snug">${escapeHtml(wordsStr)}</span>
-            </div>
-
-            ${breakdownHtml}
-
-            <!-- Bottom QR Code & Signature Section -->
-            <div class="mt-3 pt-2 border-t border-red-900/20 flex justify-between items-end">
-              <!-- High-Resolution Vector UPI QR Block -->
-              <div class="flex items-center space-x-2.5">
-                <div id="slipQrBox" class="w-24 h-24 bg-white p-1 border border-red-900/30 rounded flex items-center justify-center shadow-xs"></div>
-                <div class="text-[9.5px] text-red-900 space-y-0.5 leading-tight">
-                  <div class="font-bold">📱 Scan & Pay UPI</div>
-                  <div class="font-mono text-[9px] text-gray-700">${escapeHtml(profile.upiVpa || 'dangerousop@ybl')}</div>
-                  <div class="text-[8.5px] text-gray-500">Google Pay • PhonePe • Paytm</div>
-                  <div class="text-[9px] italic pt-0.5 max-w-[190px] leading-tight text-gray-700">${escapeHtml(profile.termsNote || 'Thanks For Visiting Vishal Nurshri !! Visit Again... Thanks')}</div>
-                </div>
-              </div>
-
-              <!-- Digital Signature Box -->
-              <div class="text-right">
-                <div class="digital-signature-badge">
-                  <div class="flex items-center justify-center space-x-1 text-[10px] font-bold text-red-900">
-                    <span class="text-green-700">✓</span>
-                    <span>Digitally Signed</span>
-                  </div>
-                  <div class="text-[10px] font-black text-red-900 tracking-wider">
-                    BY ${escapeHtml((profile.signerName || 'VISHAL NURSERY').toUpperCase())}
-                  </div>
-                  <div class="text-[8.5px] text-red-800 font-mono">Date: ${escapeHtml(state.date)}</div>
-                </div>
-                <div class="text-[9.5px] font-semibold text-red-900 text-center mt-0.5">हस्ताक्षर (Authorized Signatory)</div>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    `;
-  }
-
-  function renderModernGstSlip(container, profile, calc) {
-    const wordsStr = window.NumberToWordsConverter.convertToIndianRupees(calc.totalPayable);
-
-    let rowsHtml = state.items.map((item, idx) => `
-      <tr>
-        <td class="text-center font-medium">${idx + 1}</td>
-        <td class="font-semibold text-gray-800">${escapeHtml(item.description)}</td>
-        <td class="text-center font-medium">${item.quantity}</td>
-        <td class="text-right font-mono">₹ ${item.rate.toFixed(2)}</td>
-        <td class="text-right font-mono font-bold">₹ ${item.amount.toFixed(2)}</td>
-      </tr>
-    `).join('');
-
-    container.innerHTML = `
-      <div class="gst-invoice select-none">
-        <!-- Modern Header -->
-        <div class="flex justify-between items-start border-b border-gray-200 pb-4 mb-4">
-          <div>
-            <h1 class="text-2xl font-black text-gray-900">${escapeHtml(profile.shopNameEnglish || profile.shopNameHindi)}</h1>
-            <div class="text-xs text-red-800 font-bold">${escapeHtml(profile.shopNameHindi)}</div>
-            <div class="text-xs text-gray-600 mt-1">${escapeHtml(profile.addressLine1)}, ${escapeHtml(profile.addressLine2)}</div>
-            <div class="text-xs text-gray-600 font-medium">Mob: ${escapeHtml(profile.phone)}</div>
-            <div class="text-xs font-bold text-gray-800 mt-0.5">GSTIN: ${escapeHtml(profile.gstin || 'NaN')}</div>
-          </div>
-          <div class="text-right">
-            <span class="inline-block bg-red-100 text-red-900 text-xs font-bold px-3 py-1 rounded">TAX INVOICE</span>
-            <div class="text-sm font-bold font-mono text-gray-800 mt-2">Invoice #: ${escapeHtml(state.memoNumber)}</div>
-            <div class="text-xs text-gray-600">Date: ${escapeHtml(state.date)}</div>
-          </div>
-        </div>
-
-        <!-- Bill To -->
-        <div class="bg-gray-50 border border-gray-200 rounded p-3 text-xs mb-4 flex justify-between">
-          <div class="w-full text-center">
-            <div class="text-gray-500 font-bold uppercase text-[10px] tracking-wider mb-1">BILL TO / CUSTOMER</div>
-            <div class="text-sm font-bold text-gray-900">${escapeHtml(state.customerName) || 'Walk-in Customer'}</div>
-            <div class="text-gray-600">${escapeHtml(state.customerAddress) || 'Sasaram, Bihar'}</div>
-            ${state.customerMobile ? `<div class="text-gray-700 font-medium">Phone: ${escapeHtml(state.customerMobile)}</div>` : ''}
-          </div>
-        </div>
-
-        <!-- Modern Table -->
-        <table class="gst-invoice-table mb-4">
-          <thead>
-            <tr>
-              <th class="w-8 text-center">#</th>
-              <th>Description of Goods</th>
-              <th class="w-16 text-center">Qty</th>
-              <th class="w-24 text-right">Unit Price</th>
-              <th class="w-28 text-right">Amount</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${rowsHtml}
-          </tbody>
-        </table>
-
-        <!-- Totals & Payment Summary -->
-        <div class="flex justify-between items-start pt-2 border-t border-gray-200">
-          <div class="flex-1 pr-6 space-y-2">
-            <div class="text-xs">
-              <span class="font-bold text-gray-700">Amount in Words:</span>
-              <div class="italic text-gray-800 font-medium">${escapeHtml(wordsStr)}</div>
-            </div>
-            <!-- High-Res UPI QR -->
-            <div class="flex items-center space-x-3 pt-2">
-              <div id="slipQrBox" class="w-24 h-24 bg-white p-1 border border-gray-300 rounded flex items-center justify-center"></div>
-              <div class="text-xs text-gray-600">
-                <div class="font-bold text-gray-800">Instant UPI Payment</div>
-                <div class="font-mono text-[11px] text-red-900">${escapeHtml(profile.upiVpa || 'dangerousop@ybl')}</div>
-                <div class="text-[10px] text-gray-500">Scan via GPay / PhonePe / Paytm</div>
-              </div>
-            </div>
-          </div>
-
-          <div class="w-64 space-y-1.5 text-xs text-gray-700">
-            <div class="flex justify-between">
-              <span>Subtotal:</span>
-              <span class="font-mono font-semibold">₹ ${calc.subtotal.toFixed(2)}</span>
-            </div>
-            ${calc.overallDiscountAmount > 0 ? `
-              <div class="flex justify-between text-green-700">
-                <span>Discount:</span>
-                <span class="font-mono">- ₹ ${calc.overallDiscountAmount.toFixed(2)}</span>
-              </div>
-            ` : ''}
-            ${calc.taxAmount > 0 ? `
-              <div class="flex justify-between">
-                <span>GST (${calc.taxRate}%):</span>
-                <span class="font-mono">₹ ${calc.taxAmount.toFixed(2)}</span>
-              </div>
-            ` : ''}
-            ${calc.previousDues > 0 ? `
-              <div class="flex justify-between text-red-800 font-medium">
-                <span>Previous Dues:</span>
-                <span class="font-mono">+ ₹ ${calc.previousDues.toFixed(2)}</span>
-              </div>
-            ` : ''}
-            <div class="flex justify-between text-sm font-black text-gray-900 border-t border-b border-gray-300 py-1.5 mt-1">
-              <span>Total Payable:</span>
-              <span class="font-mono text-red-900">₹ ${calc.totalPayable.toFixed(2)}</span>
-            </div>
-            ${calc.balanceDue > 0.009 ? `
-              <div class="flex justify-between text-xs text-gray-600">
-                <span>Paid Amount:</span>
-                <span class="font-mono">₹ ${calc.effectivePaid.toFixed(2)}</span>
-              </div>
-              <div class="flex justify-between text-xs font-bold text-red-700">
-                <span>Carry Forward:</span>
-                <span class="font-mono">₹ ${calc.balanceDue.toFixed(2)}</span>
-              </div>
-            ` : ''}
-          </div>
-        </div>
-
-        <div class="mt-8 pt-4 border-t border-gray-200 flex justify-between items-end text-xs text-gray-500">
-          <div>
-            <div>${escapeHtml(profile.termsNote || 'Thanks For Visiting Vishal Nurshri !! Visit Again... Thanks')}</div>
-          </div>
-          <div class="text-right">
-            <div class="font-bold text-gray-900">For ${escapeHtml(profile.signerName || 'VISHAL NURSERY')}</div>
-            <div class="h-10"></div>
-            <div>Authorized Signatory</div>
-          </div>
-        </div>
-      </div>
-    `;
-  }
-
-  // --- High-Resolution Vector UPI QR Code Generator ---
-  function generateVectorUpiQr(amount, profile) {
-    const qrBox = document.getElementById('slipQrBox');
-    if (!qrBox || typeof window.QRCode === 'undefined') return;
-
-    qrBox.innerHTML = '';
-    const vpa = (profile.upiVpa || 'dangerousop@ybl').trim();
-    const payeeName = 'Vishal%20Nursery';
-    const note = 'Plant%20Purchase';
-
-    // Strictly formatted UPI string
-    let upiUri = '';
-    if (amount && amount > 0) {
-      const amtStr = (amount % 1 === 0) ? String(amount.toFixed(0)) : String(amount.toFixed(2));
-      upiUri = `upi://pay?pa=${vpa}&pn=${payeeName}&am=${amtStr}&cu=INR&tn=${note}`;
-    } else {
-      upiUri = `upi://pay?pa=${vpa}&pn=${payeeName}&cu=INR&tn=${note}`;
-    }
-
-    try {
-      // Calculate QR matrix using QRCode.js
-      const tempDiv = document.createElement('div');
-      const qr = new window.QRCode(tempDiv, {
-        text: upiUri,
-        correctLevel: window.QRCode.CorrectLevel.M
-      });
-
-      const qrModel = qr._oQRCode;
-      if (qrModel && typeof qrModel.getModuleCount === 'function') {
-        const count = qrModel.getModuleCount();
-        const margin = 4;
-        const totalSize = count + margin * 2;
-
-        // Render pure mathematical vector SVG for zero-blur, crisp paper printing
-        let svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${totalSize} ${totalSize}" shape-rendering="crispEdges" class="w-full h-full upi-qr-svg">`;
-        svg += `<rect width="${totalSize}" height="${totalSize}" fill="#FFFFFF"/>`;
-        for (let r = 0; r < count; r++) {
-          for (let c = 0; c < count; c++) {
-            if (qrModel.isDark(r, c)) {
-              svg += `<rect x="${c + margin}" y="${r + margin}" width="1" height="1" fill="#000000"/>`;
-            }
-          }
+      btn.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        const item = state.items[rowIdx];
+        if (!item) return;
+        item.description = rateObj.name;
+        item.rate = resolveTierPrice(rateObj, state.isWholesale);
+        item.linkedRateId = rateObj.id;
+        item.isCustomPrice = false;
+        hideAllRateSuggestions();
+        renderItemsTable();
+        recalculateTotalsAndRender();
+        const qtyInp = document.querySelector(`.item-qty-input[data-row="${rowIdx}"]`);
+        if (qtyInp) {
+          qtyInp.focus();
+          qtyInp.select();
         }
-        svg += `</svg>`;
-        qrBox.innerHTML = svg;
-      }
-    } catch (e) {
-      console.error('Error generating Vector UPI QR:', e);
+      });
+      box.appendChild(btn);
+    });
+
+    box.classList.remove('hidden');
+    state.activeRateDropdownRowIndex = rowIdx;
+  }
+
+  function addRow(focusNew = true) {
+    state.items.push(createEmptyItem());
+    renderItemsTable();
+    recalculateTotalsAndRender();
+    if (focusNew) {
+      const idx = state.items.length - 1;
+      const inp = document.querySelector(`.item-desc-input[data-row="${idx}"]`);
+      if (inp) inp.focus();
     }
   }
 
-  // --- Auto-complete for Customer Directory ---
-  function initCustomerAutocomplete() {
-    const nameInput = document.getElementById('editorCustomerName');
-    const mobileInput = document.getElementById('editorCustomerMobile');
-    const suggestionsBox = document.getElementById('customerSuggestions');
-    if (!nameInput || !suggestionsBox) return;
+  // =========================================================================
+  // Customer Autocomplete in Review Form (2+ chars, mobile empty, max 4)
+  // =========================================================================
+  function hideCustomerSuggestions() {
+    const box = $('#customerSuggestions');
+    if (box) box.classList.add('hidden');
+  }
 
-    function handleLookup(query) {
-      const q = (query || '').trim().toLowerCase();
-      if (!q || q.length < 1) {
-        suggestionsBox.classList.add('hidden');
-        suggestionsBox.innerHTML = '';
+  function applySelectedCustomerToBill(cust) {
+    state.customerName = cust.name || '';
+    state.customerMobile = cust.phoneNumber || '';
+    state.customerAddress = cust.address || '';
+    const due = Number(cust.outstandingBalance) || 0;
+    state.previousDues = due > 0.009 ? Domain.round2(due) : 0;
+
+    $('#editorCustomerName').value = state.customerName;
+    $('#editorCustomerMobile').value = state.customerMobile;
+    $('#editorCustomerAddress').value = state.customerAddress;
+    $('#editorPreviousDues').value = state.previousDues > 0 ? formatEditable(state.previousDues) : '';
+
+    hideCustomerSuggestions();
+
+    // Remember retail/wholesale tier for new bills unless user already overrode
+    if (!state.currentMemoId && !state.userOverrodeTier) {
+      const remembered = findLastTierForCustomer(state.customerName, state.customerMobile);
+      if (remembered !== null && remembered !== state.isWholesale) {
+        applyWholesaleToggle(remembered, false);
+        showToast(`${cust.name}: ${remembered ? 'Wholesale' : 'Retail'} (from last bill)`, 'info');
+      }
+    }
+
+    recalculateTotalsAndRender();
+  }
+
+  function renderCustomerSuggestions() {
+    const box = $('#customerSuggestions');
+    if (!box) return;
+
+    const query = String(state.customerName || '').trim();
+    const mobile = String(state.customerMobile || '').trim();
+
+    if (query.length < 2 || mobile.length > 0) {
+      box.classList.add('hidden');
+      box.innerHTML = '';
+      return;
+    }
+
+    const qLower = query.toLowerCase();
+    const matches = DB.getAllCustomers()
+      .filter(c => {
+        const cName = String(c.name || '').toLowerCase();
+        const cPhone = String(c.phoneNumber || '').toLowerCase();
+        return cName.includes(qLower) || cPhone.includes(qLower);
+      })
+      .slice(0, 4);
+
+    if (matches.length === 0) {
+      box.classList.add('hidden');
+      box.innerHTML = '';
+      return;
+    }
+
+    box.innerHTML = '';
+    matches.forEach(cust => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'w-full text-left px-3 py-2 hover:bg-[#FDF2F4] border-b border-gray-100 last:border-b-0 flex items-center justify-between gap-2 text-xs';
+      const label = cust.phoneNumber ? `${cust.name} (${cust.phoneNumber})` : cust.name;
+      const due = Number(cust.outstandingBalance) || 0;
+      btn.innerHTML = `
+        <span class="font-bold text-gray-900 truncate">${escapeHtml(label)}</span>
+        ${due > 0.009
+          ? `<span class="text-[11px] font-bold text-[#C62828] shrink-0">Due: ₹${escapeHtml(formatNumberIn(due, false))}</span>`
+          : ''}
+      `;
+      btn.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        applySelectedCustomerToBill(cust);
+      });
+      box.appendChild(btn);
+    });
+    box.classList.remove('hidden');
+  }
+
+  // =========================================================================
+  // Wholesale / Retail Switch
+  // =========================================================================
+  function applyWholesaleToggle(isWholesale, isUserAction = true) {
+    state.isWholesale = Boolean(isWholesale);
+    if (isUserAction) state.userOverrodeTier = true;
+
+    const toggle = $('#rateModeToggle');
+    if (toggle) toggle.checked = state.isWholesale;
+
+    const rates = DB.getAllRates();
+    let updatedCount = 0;
+    let customKeptCount = 0;
+
+    state.items.forEach(item => {
+      if (item.isCustomPrice) {
+        customKeptCount++;
         return;
       }
-
-      const customers = window.CashmemoDB.getAllCustomers();
-      const matches = customers.filter(c =>
-        c.name.toLowerCase().includes(q) || (c.phoneNumber && c.phoneNumber.includes(q))
-      ).slice(0, 5);
-
-      if (matches.length > 0) {
-        suggestionsBox.innerHTML = matches.map(c => `
-          <div class="p-2.5 hover:bg-red-50 cursor-pointer border-b border-gray-100 last:border-none customer-suggest-item"
-            data-id="${c.id}"
-            data-name="${escapeHtml(c.name)}"
-            data-phone="${escapeHtml(c.phoneNumber || '')}"
-            data-address="${escapeHtml(c.address || '')}"
-            data-balance="${c.outstandingBalance || 0}">
-            <div class="flex justify-between items-center text-xs">
-              <span class="font-bold text-gray-800">${escapeHtml(c.name)}</span>
-              ${(c.outstandingBalance || 0) > 0.009 ? `
-                <span class="bg-red-100 text-red-800 font-bold px-1.5 py-0.5 rounded text-[10px]">
-                  Due: ₹${Number(c.outstandingBalance).toFixed(2)}
-                </span>
-              ` : `
-                <span class="text-green-700 text-[10px] font-semibold">No Dues</span>
-              `}
-            </div>
-            <div class="text-[11px] text-gray-500 mt-0.5 flex justify-between">
-              <span>${c.phoneNumber ? '📞 ' + escapeHtml(c.phoneNumber) : ''}</span>
-              <span class="truncate max-w-[140px]">${escapeHtml(c.address || '')}</span>
-            </div>
-          </div>
-        `).join('');
-
-        suggestionsBox.classList.remove('hidden');
-
-        suggestionsBox.querySelectorAll('.customer-suggest-item').forEach(el => {
-          el.addEventListener('click', function () {
-            nameInput.value = this.dataset.name;
-            state.customerName = this.dataset.name;
-
-            if (mobileInput) {
-              mobileInput.value = this.dataset.phone;
-              state.customerMobile = this.dataset.phone;
-            }
-
-            const addrInput = document.getElementById('editorCustomerAddress');
-            if (addrInput && this.dataset.address) {
-              addrInput.value = this.dataset.address;
-              state.customerAddress = this.dataset.address;
-            }
-
-            const dues = Number(this.dataset.balance) || 0;
-            const prevDuesInput = document.getElementById('editorPreviousDues');
-            if (prevDuesInput) prevDuesInput.value = dues > 0 ? dues : '';
-            state.previousDues = dues;
-
-            suggestionsBox.classList.add('hidden');
-            updateLiveCalculations();
-            showToast(`Loaded Customer: ${this.dataset.name}`, 'info');
-          });
-        });
-      } else {
-        suggestionsBox.classList.add('hidden');
+      let matchedRate = item.linkedRateId
+        ? rates.find(r => String(r.id) === String(item.linkedRateId))
+        : null;
+      if (!matchedRate && item.description.trim()) {
+        const candidate = rates.find(r =>
+          Domain.PlantNameMatcher.matches(r.name, item.description)
+        );
+        if (candidate) {
+          const curRate = Number(item.rate) || 0;
+          if (curRate === 0 || curRate === Number(candidate.retailPrice) || curRate === Number(candidate.wholesalePrice)) {
+            matchedRate = candidate;
+            item.linkedRateId = candidate.id;
+          }
+        }
       }
-    }
-
-    nameInput.addEventListener('input', function () {
-      state.customerName = this.value;
-      handleLookup(this.value);
-      updateLiveCalculations();
-    });
-
-    if (mobileInput) {
-      mobileInput.addEventListener('input', function () {
-        state.customerMobile = this.value;
-        handleLookup(this.value);
-        updateLiveCalculations();
-      });
-    }
-
-    document.addEventListener('click', function (e) {
-      if (!nameInput.contains(e.target) && !suggestionsBox.contains(e.target)) {
-        suggestionsBox.classList.add('hidden');
+      if (matchedRate) {
+        item.rate = resolveTierPrice(matchedRate, state.isWholesale);
+        updatedCount++;
       }
     });
+
+    if (isUserAction && (updatedCount > 0 || customKeptCount > 0)) {
+      const tierLabel = state.isWholesale ? 'Wholesale' : 'Retail';
+      showToast(`Switched ${updatedCount} items to ${tierLabel} - ${customKeptCount} custom price kept`, 'info');
+    }
+
+    renderItemsTable();
+    recalculateTotalsAndRender();
   }
 
-  // --- Auto-Save & Manual Save Operations ---
-  async function saveCurrentMemo(shouldPrint = false) {
-    const calc = recalculateAll();
-
-    const validItems = state.items.filter(i => (i.description && i.description.trim()) || i.amount > 0);
-    if (validItems.length === 0) {
-      if (shouldPrint) showToast('Please add at least one item to print!', 'error');
-      return null;
-    }
-
-    const memoData = {
-      id: state.memoId,
-      memoNumber: state.memoNumber,
-      date: state.date,
-      dueDate: state.dueDate,
-      customerName: state.customerName,
-      customerMobile: state.customerMobile,
-      customerAddress: state.customerAddress,
-      customerGstin: state.customerGstin,
-      items: validItems,
-      subtotal: calc.subtotal,
-      discount: state.discount,
-      discountType: state.discountType,
-      taxPercentage: state.taxPercentage,
-      taxAmount: calc.taxAmount,
-      previousDues: state.previousDues,
-      grandTotal: calc.grandTotal,
-      paidAmount: calc.effectivePaid,
-      balanceDue: calc.balanceDue,
-      paymentMethod: state.paymentMethod,
-      paymentStatusNote: calc.balanceDue > 0.009 ? (state.paymentStatusNote || 'Carry Forward') : 'Fully Paid',
-      notes: state.notes
-    };
-
-    const saved = await window.CashmemoDB.saveMemo(memoData);
-    state.memoId = saved.id;
-
-    showToast(`✓ Cash Memo #${saved.memoNumber} saved to server storage!`, 'success');
-
-    if (shouldPrint) {
-      setTimeout(() => window.print(), 200);
-    }
-    return saved;
+  // =========================================================================
+  // Bill Lifecycle: New / Save / Edit / Duplicate / Delete / Create for Customer
+  // =========================================================================
+  function hasUnsavedDraftContent() {
+    if (String(state.customerName || '').trim()) return true;
+    if (String(state.customerMobile || '').trim()) return true;
+    if (String(state.customerAddress || '').trim()) return true;
+    if (Number(state.previousDues) > 0) return true;
+    if (Number(state.discount) > 0) return true;
+    if (state.hasCustomPayment && String($('#editorPaidAmount')?.value || '').trim() !== '') return true;
+    return state.items.some(it => String(it.description || '').trim() !== '' || (Number(it.rate) || 0) > 0);
   }
 
-  // Auto-save on "New Bill" action if current bill has content
-  async function createNewMemo() {
-    const hasContent = state.items.some(i => i.description.trim() || i.amount > 0) || state.customerName.trim();
-    if (hasContent) {
-      await saveCurrentMemo(false);
-    }
+  function syncInputsFromState() {
+    const profile = DB.getBusinessProfile();
+    updateEditorHeader();
+    $('#editorMemoNumber').value = state.memoNumber;
+    $('#editorDate').value = state.date;
+    $('#editorCustomerName').value = state.customerName;
+    $('#editorCustomerMobile').value = state.customerMobile;
+    $('#editorCustomerAddress').value = state.customerAddress;
+    $('#rateModeToggle').checked = state.isWholesale;
+    $('#editorDiscount').value = state.discount > 0 ? formatEditable(state.discount) : '';
+    $('#editorDiscountType').value = state.discountType;
+    $('#editorTax').value = state.taxPercentage > 0
+      ? formatEditable(state.taxPercentage)
+      : (profile.enableTax && profile.taxPercentage > 0 ? formatEditable(profile.taxPercentage) : '');
+    $('#editorPreviousDues').value = state.previousDues > 0 ? formatEditable(state.previousDues) : '';
+    $('#editorPaymentMethod').value = state.paymentMethod || 'Cash';
+    $('#editorPaidAmount').value = state.hasCustomPayment ? formatEditable(state.paidAmount) : '';
+    $('#editorDueNote').value = state.dueNote || 'Carry Forward';
+  }
 
-    const profile = window.CashmemoDB.getBusinessProfile();
-    state.memoId = null;
+  function resetBlankMemo(prefillCustomer = null) {
+    const profile = DB.getBusinessProfile();
+    state.currentMemoId = null;
+    state.createdAt = null;
     state.memoNumber = String(profile.nextMemoNumber || 1001);
     state.date = getTodayFormatted();
-    state.dueDate = '';
-    state.customerName = '';
-    state.customerMobile = '';
-    state.customerAddress = '';
-    state.customerGstin = '';
-    state.items = [createItem(1, '', 1, 0)];
+    state.isWholesale = false;
+    state.userOverrodeTier = false;
+    state.customerName = prefillCustomer ? String(prefillCustomer.name || '') : '';
+    state.customerMobile = prefillCustomer ? String(prefillCustomer.phoneNumber || '') : '';
+    state.customerAddress = prefillCustomer ? String(prefillCustomer.address || '') : '';
+    state.items = [createEmptyItem()];
     state.discount = 0;
-    state.taxPercentage = profile.enableTax ? profile.defaultTaxPercentage : 0;
-    state.previousDues = 0;
-    state.paidAmount = 0;
+    state.discountType = 'amount';
+    state.taxPercentage = profile.enableTax ? (Number(profile.taxPercentage) || 0) : 0;
+    const due = prefillCustomer ? (Number(prefillCustomer.outstandingBalance) || 0) : 0;
+    state.previousDues = due > 0.009 ? Domain.round2(due) : 0;
+    state.paymentMethod = 'Cash';
     state.hasCustomPayment = false;
-    state.paymentStatusNote = 'Carry Forward';
+    state.paidAmount = 0;
+    state.dueNote = 'Carry Forward';
 
-    // Reset DOM inputs
-    document.getElementById('editorMemoNumber').value = state.memoNumber;
-    document.getElementById('editorDate').value = state.date;
-    document.getElementById('editorCustomerName').value = '';
-    document.getElementById('editorCustomerMobile').value = '';
-    document.getElementById('editorCustomerAddress').value = '';
-    document.getElementById('editorPreviousDues').value = '';
-    document.getElementById('editorDiscount').value = '';
-    document.getElementById('editorTax').value = state.taxPercentage > 0 ? state.taxPercentage : '';
-    document.getElementById('editorPaidAmount').value = '';
-    document.getElementById('editorDueNote').value = 'Carry Forward';
+    if (prefillCustomer) {
+      const remembered = findLastTierForCustomer(state.customerName, state.customerMobile);
+      if (remembered !== null) {
+        state.isWholesale = remembered;
+      }
+    }
 
-    renderEditorItems();
-    updateLiveCalculations();
-    showToast('New Memo initialized (clean state).', 'info');
+    syncInputsFromState();
+    renderItemsTable();
+    recalculateTotalsAndRender();
+  }
+
+  function handleNewMemoClick() {
+    if (hasUnsavedDraftContent()) {
+      showConfirmDialog({
+        title: 'Start New Bill?',
+        message: 'Current unsaved draft entries will be cleared. Start a blank bill without saving?',
+        okLabel: 'New Bill',
+        okClass: 'bg-[#8B1527] text-white',
+        onConfirm: () => {
+          resetBlankMemo();
+          switchView('review');
+          showToast('Started new cash memo (not auto-saved)', 'info');
+        }
+      });
+      return;
+    }
+    resetBlankMemo();
+    switchView('review');
+  }
+
+  function createNewBillForCustomer(cust) {
+    closeModal('customerProfileModal');
+    resetBlankMemo(cust);
+    switchView('review');
+    showToast(`New bill prepared for ${cust.name}`, 'info');
   }
 
   function loadMemoIntoEditor(memo) {
-    state.memoId = memo.id;
-    state.memoNumber = memo.memoNumber;
-    state.date = memo.date;
-    state.dueDate = memo.dueDate || '';
+    if (!memo) return;
+    closeModal('customerProfileModal');
+    closeModal('historyDrawer');
+    switchView('review');
+
+    state.currentMemoId = memo.id;
+    state.createdAt = memo.createdAt || null;
+    state.memoNumber = String(memo.memoNumber || '');
+    state.date = memo.date || getTodayFormatted();
+    state.isWholesale = Boolean(memo.isWholesale);
+    state.userOverrodeTier = false;
     state.customerName = memo.customerName || '';
     state.customerMobile = memo.customerMobile || '';
     state.customerAddress = memo.customerAddress || '';
-    state.customerGstin = memo.customerGstin || '';
-    state.items = (memo.items && memo.items.length > 0)
-      ? memo.items.map((it, idx) => ({ ...it, serialNo: idx + 1 }))
-      : [createItem(1, '', 1, 0)];
-    state.discount = memo.discount || 0;
-    state.discountType = memo.discountType || 'amount';
-    state.taxPercentage = memo.taxPercentage || 0;
-    state.previousDues = memo.previousDues || 0;
-    state.hasCustomPayment = (memo.balanceDue > 0.009) || (memo.paidAmount > 0 && memo.paidAmount !== memo.grandTotal + memo.previousDues);
-    state.paidAmount = memo.paidAmount || 0;
+    state.items = (Array.isArray(memo.items) && memo.items.length > 0)
+      ? memo.items.map(it => {
+        const q = Number(it.quantity !== undefined ? it.quantity : it.qty) || 0;
+        const r = Number(it.rate) || 0;
+        return {
+          description: String(it.description || ''),
+          quantity: q,
+          rate: r,
+          amount: Domain.round2(q * r),
+          linkedRateId: it.linkedRateId || null,
+          isCustomPrice: Boolean(it.isCustomPrice)
+        };
+      })
+      : [createEmptyItem()];
+    state.discount = Number(memo.discount) || 0;
+    state.discountType = memo.discountType === '%' ? '%' : 'amount';
+    state.taxPercentage = Number(memo.taxPercentage) || 0;
+    state.previousDues = Number(memo.previousDues) || 0;
     state.paymentMethod = memo.paymentMethod || 'Cash';
-    state.paymentStatusNote = memo.paymentStatusNote || 'Carry Forward';
-    state.notes = memo.notes || '';
 
-    // Update DOM
-    document.getElementById('editorMemoNumber').value = state.memoNumber;
-    document.getElementById('editorDate').value = state.date;
-    document.getElementById('editorCustomerName').value = state.customerName;
-    document.getElementById('editorCustomerMobile').value = state.customerMobile;
-    document.getElementById('editorCustomerAddress').value = state.customerAddress;
-    document.getElementById('editorPreviousDues').value = state.previousDues > 0 ? state.previousDues : '';
-    document.getElementById('editorDiscount').value = state.discount > 0 ? state.discount : '';
-    document.getElementById('editorTax').value = state.taxPercentage > 0 ? state.taxPercentage : '';
-    document.getElementById('editorPaidAmount').value = state.paidAmount > 0 ? state.paidAmount : '';
-    document.getElementById('editorDueNote').value = state.paymentStatusNote || 'Carry Forward';
+    const calcFull = Domain.computeMemoCalculation({
+      items: state.items,
+      discount: state.discount,
+      discountType: state.discountType,
+      taxPercentage: state.taxPercentage,
+      previousDues: state.previousDues,
+      paidAmount: memo.paidAmount,
+      hasCustomPayment: true
+    });
+    const isCustomPaid = Math.abs((Number(memo.paidAmount) || 0) - calcFull.totalPayable) > 0.009;
+    state.hasCustomPayment = isCustomPaid;
+    state.paidAmount = isCustomPaid ? (Number(memo.paidAmount) || 0) : calcFull.totalPayable;
+    state.dueNote = memo.paymentStatusNote || 'Carry Forward';
 
-    renderEditorItems();
-    updateLiveCalculations();
-    closeAllModals();
+    syncInputsFromState();
+    renderItemsTable();
+    recalculateTotalsAndRender();
     showToast(`Loaded Memo #${memo.memoNumber}`, 'info');
   }
 
-  function duplicateMemo(memo) {
-    const profile = window.CashmemoDB.getBusinessProfile();
-    loadMemoIntoEditor(memo);
-    state.memoId = null;
-    state.memoNumber = String(profile.nextMemoNumber || 1001);
-    state.date = getTodayFormatted();
-    document.getElementById('editorMemoNumber').value = state.memoNumber;
-    document.getElementById('editorDate').value = state.date;
-    updateLiveCalculations();
-    showToast(`Duplicated into new Memo #${state.memoNumber}`, 'success');
-  }
+  async function handleSaveMemo(andPrint = false) {
+    const calc = getCalculation();
+    const validItems = state.items
+      .filter(it => String(it.description || '').trim() !== '' || (Number(it.rate) || 0) > 0)
+      .map(it => {
+        const q = Number(it.quantity !== undefined ? it.quantity : it.qty) || 0;
+        const r = Number(it.rate) || 0;
+        return {
+          description: String(it.description || '').trim(),
+          quantity: q,
+          rate: r,
+          amount: Domain.round2(q * r),
+          linkedRateId: it.linkedRateId || null,
+          isCustomPrice: Boolean(it.isCustomPrice)
+        };
+      });
 
-  // --- History Drawer ---
-  function openHistoryDrawer() {
-    renderHistoryList();
-    document.getElementById('historyDrawer')?.classList.remove('hidden');
-  }
-
-  function renderHistoryList() {
-    const listContainer = document.getElementById('historyListContainer');
-    const searchInput = document.getElementById('historySearchInput');
-    const filterSelect = document.getElementById('historyFilterSelect');
-    if (!listContainer) return;
-
-    const query = searchInput ? searchInput.value : '';
-    const filter = filterSelect ? filterSelect.value : 'ALL';
-    const memos = window.CashmemoDB.searchMemos(query, filter);
-    const allMemos = window.CashmemoDB.getAllMemos();
-
-    // KPI Metrics calculation
-    const totalSales = allMemos.reduce((sum, m) => sum + (m.grandTotal + (m.previousDues || 0)), 0);
-    const totalCollected = allMemos.reduce((sum, m) => sum + (m.paidAmount || 0), 0);
-    const totalDues = allMemos.reduce((sum, m) => sum + (m.balanceDue || 0), 0);
-
-    document.getElementById('historyKpiTotalSales').textContent = `₹ ${totalSales.toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
-    document.getElementById('historyKpiCollected').textContent = `₹ ${totalCollected.toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
-    document.getElementById('historyKpiPendingDues').textContent = `₹ ${totalDues.toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
-
-    if (memos.length === 0) {
-      listContainer.innerHTML = `
-        <div class="text-center py-12 text-gray-400">
-          <svg class="w-12 h-12 mx-auto mb-2 opacity-50" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
-          <div class="text-sm font-semibold">No memos found in ./data/bills.json</div>
-        </div>
-      `;
-      return;
+    if (validItems.length === 0) {
+      showToast('Add at least one item before saving', 'error');
+      return null;
     }
 
-    listContainer.innerHTML = memos.map(m => {
-      const hasDue = (m.balanceDue || 0) > 0.009;
-      return `
-        <div class="p-3.5 bg-white border border-gray-200 rounded-lg shadow-sm hover:border-red-700/50 transition-all space-y-2">
-          <div class="flex justify-between items-start">
-            <div>
-              <div class="flex items-center space-x-2">
-                <span class="font-mono font-bold text-sm text-red-900">#${escapeHtml(m.memoNumber)}</span>
-                <span class="text-xs text-gray-500">${escapeHtml(m.date)}</span>
-                ${hasDue ? `
-                  <span class="bg-red-100 text-red-800 text-[10px] font-bold px-2 py-0.5 rounded-full">
-                    Due: ₹${m.balanceDue.toFixed(2)}
-                  </span>
-                ` : `
-                  <span class="bg-green-100 text-green-800 text-[10px] font-bold px-2 py-0.5 rounded-full">
-                    Paid
-                  </span>
-                `}
-              </div>
-              <div class="text-xs font-bold text-gray-800 mt-1">${escapeHtml(m.customerName) || 'Cash Sale'}</div>
-              ${m.customerMobile ? `<div class="text-[11px] text-gray-500">📞 ${escapeHtml(m.customerMobile)}</div>` : ''}
-            </div>
-            <div class="text-right">
-              <div class="text-xs text-gray-500">Total Payable</div>
-              <div class="text-sm font-black text-gray-900 font-mono">₹ ${(m.grandTotal + (m.previousDues || 0)).toFixed(2)}</div>
-            </div>
-          </div>
+    const now = Date.now();
+    const payload = {
+      id: state.currentMemoId || undefined,
+      memoNumber: String($('#editorMemoNumber').value || state.memoNumber || '').trim(),
+      date: String($('#editorDate').value || state.date || getTodayFormatted()).trim(),
+      customerName: String($('#editorCustomerName').value || '').trim(),
+      customerMobile: String($('#editorCustomerMobile').value || '').trim(),
+      customerAddress: String($('#editorCustomerAddress').value || '').trim(),
+      items: validItems,
+      subtotal: calc.subtotal,
+      discount: Number(state.discount) || 0,
+      discountType: state.discountType,
+      taxPercentage: Number(state.taxPercentage) || 0,
+      taxAmount: calc.taxAmount,
+      previousDues: Number(state.previousDues) || 0,
+      grandTotal: calc.grandTotal,
+      paidAmount: calc.effectivePaid,
+      balanceDue: calc.balanceDue,
+      paymentMethod: state.paymentMethod || 'Cash',
+      paymentStatusNote: calc.balanceDue > 0.009 ? (String(state.dueNote || '').trim() || 'Carry Forward') : 'Fully Paid',
+      isWholesale: Boolean(state.isWholesale),
+      createdAt: state.createdAt || now,
+      updatedAt: now
+    };
 
-          <div class="text-[11px] text-gray-600 truncate border-t border-gray-100 pt-1.5">
-            ${(m.items || []).map(i => `${i.description} (${i.quantity})`).join(', ')}
-          </div>
-
-          <div class="flex justify-between items-center pt-2 border-t border-gray-100 text-xs">
-            <div class="flex space-x-1.5">
-              <button class="px-2.5 py-1 bg-red-800 hover:bg-red-900 text-white font-medium rounded text-[11px] btn-memo-load" data-id="${m.id}">
-                Edit / View
-              </button>
-              <button class="px-2 py-1 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded text-[11px] btn-memo-dup" data-id="${m.id}">
-                Duplicate
-              </button>
-              <button class="px-2 py-1 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded text-[11px] btn-memo-print" data-id="${m.id}">
-                Print
-              </button>
-            </div>
-            <button class="p-1 text-gray-400 hover:text-red-600 transition-colors btn-memo-delete" data-id="${m.id}" title="Delete memo">
-              <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
-            </button>
-          </div>
-        </div>
-      `;
-    }).join('');
-
-    listContainer.querySelectorAll('.btn-memo-load').forEach(b => {
-      b.addEventListener('click', function () {
-        const memo = window.CashmemoDB.getMemoById(this.dataset.id);
-        if (memo) {
-          loadMemoIntoEditor(memo);
-          closeAllModals();
-        }
-      });
-    });
-
-    listContainer.querySelectorAll('.btn-memo-dup').forEach(b => {
-      b.addEventListener('click', function () {
-        const memo = window.CashmemoDB.getMemoById(this.dataset.id);
-        if (memo) {
-          duplicateMemo(memo);
-          closeAllModals();
-        }
-      });
-    });
-
-    listContainer.querySelectorAll('.btn-memo-print').forEach(b => {
-      b.addEventListener('click', function () {
-        const memo = window.CashmemoDB.getMemoById(this.dataset.id);
-        if (memo) {
-          loadMemoIntoEditor(memo);
-          closeAllModals();
-          setTimeout(() => window.print(), 200);
-        }
-      });
-    });
-
-    listContainer.querySelectorAll('.btn-memo-delete').forEach(b => {
-      b.addEventListener('click', async function () {
-        if (confirm('Delete this cash memo permanently?')) {
-          await window.CashmemoDB.deleteMemo(this.dataset.id);
-          renderHistoryList();
-          showToast('Memo deleted from server storage.', 'info');
-        }
-      });
-    });
+    try {
+      const saved = await DB.saveMemo(payload);
+      state.currentMemoId = saved.id;
+      state.createdAt = saved.createdAt;
+      updateEditorHeader();
+      updateLedgerTabCounts();
+      refreshCustomerLedgerIndicator(calc);
+      if (state.currentView === 'ledger' && state.ledgerTab === 'customers') {
+        renderCustomerList();
+      }
+      showToast(`Saved Memo #${saved.memoNumber}`, 'success');
+      if (andPrint) {
+        renderSlipPreview(calc);
+        setTimeout(() => window.print(), 80);
+      }
+      return saved;
+    } catch (e) {
+      showToast(`Failed to save memo: ${e.message}`, 'error');
+      return null;
+    }
   }
 
-  // --- Customer Directory Modal ---
-  function openCustomerModal() {
-    renderCustomerList();
-    document.getElementById('customerModal')?.classList.remove('hidden');
+  // =========================================================================
+  // Ledger -> Customers Tab, Customer Form, Profile History & Settle Due
+  // =========================================================================
+  function getBillsForCustomer(cust) {
+    if (!cust) return [];
+    return DB.getAllMemos().filter(bill =>
+      Domain.CustomerMatcher.matches(bill.customerName, bill.customerMobile, cust.name, cust.phoneNumber)
+    );
   }
 
   function renderCustomerList() {
-    const container = document.getElementById('customerListContainer');
-    const searchInput = document.getElementById('customerSearchInput');
+    const container = $('#customerListContainer');
     if (!container) return;
+    updateLedgerTabCounts();
 
-    const query = searchInput ? searchInput.value.trim().toLowerCase() : '';
-    let customers = window.CashmemoDB.getAllCustomers();
-    if (query) {
-      customers = customers.filter(c =>
-        c.name.toLowerCase().includes(query) || (c.phoneNumber && c.phoneNumber.includes(query)) || (c.address && c.address.toLowerCase().includes(query))
+    const q = String($('#customerSearchInput')?.value || '').trim().toLowerCase();
+    let list = DB.getAllCustomers();
+    if (q) {
+      list = list.filter(c =>
+        String(c.name || '').toLowerCase().includes(q) ||
+        String(c.phoneNumber || '').toLowerCase().includes(q) ||
+        String(c.address || '').toLowerCase().includes(q)
       );
     }
 
-    if (customers.length === 0) {
+    container.innerHTML = '';
+    if (list.length === 0) {
       container.innerHTML = `
-        <div class="text-center py-10 text-gray-400">
-          <div class="text-sm font-semibold">No customers registered</div>
-          <div class="text-xs">Saved customers will persist in ./data/customers.json</div>
+        <div class="text-center py-10 text-gray-500 text-xs border border-dashed border-gray-300 rounded-xl bg-gray-50/50">
+          ${q ? 'No customers match your search.' : 'No customers saved in Ledger yet. Tap "+ Add Customer Profile" or "+ Add" on a bill.'}
         </div>
       `;
       return;
     }
 
-    container.innerHTML = customers.map(c => {
-      const hasDue = (c.outstandingBalance || 0) > 0.009;
-      return `
-        <div class="p-3 bg-white border border-gray-200 rounded-lg hover:border-red-700/50 transition-colors flex justify-between items-center">
+    list.forEach(cust => {
+      const due = Number(cust.outstandingBalance) || 0;
+      const purchased = Number(cust.totalPurchased) || 0;
+      const card = document.createElement('div');
+      card.className = 'p-3.5 rounded-xl border border-[#E2D9D0] bg-[#FFFDF9] hover:border-[#8B1527]/50 transition-colors cursor-pointer flex items-center justify-between gap-3';
+      card.innerHTML = `
+        <div class="min-w-0 flex-1 space-y-0.5">
+          <div class="font-bold text-sm text-[#1F1A1C] truncate">${escapeHtml(cust.name)}</div>
+          <div class="text-xs text-[#6B5F63] truncate">
+            ${escapeHtml([cust.phoneNumber, cust.address].filter(Boolean).join(' • ') || 'No mobile / address')}
+          </div>
+          ${due > 0.009
+            ? `<div class="text-xs font-bold text-[#C62828] pt-0.5">Due: ₹${escapeHtml(formatNumberIn(due, false))} (${escapeHtml(cust.lastPromiseNote || 'Carry Forward')})</div>`
+            : `<div class="text-xs font-semibold text-[#1B6B3A] pt-0.5">Settled • Total: ₹${escapeHtml(formatNumberIn(purchased, false))}</div>`
+          }
+        </div>
+        <div class="flex items-center space-x-1.5 shrink-0">
+          ${due > 0.009 ? `
+            <button type="button" class="btn-cust-settle px-2.5 py-1.5 bg-[#E6F4EA] hover:bg-[#1B6B3A] text-[#1B6B3A] hover:text-white rounded-lg text-xs font-bold transition-colors" title="Settle Due">
+              ₹ Pay
+            </button>` : ''}
+          <button type="button" class="btn-cust-delete px-2 py-1.5 text-gray-400 hover:text-[#C62828] hover:bg-red-50 rounded-lg text-xs font-bold transition-colors" title="Delete Customer">
+            🗑️
+          </button>
+        </div>
+      `;
+
+      card.addEventListener('click', () => openCustomerProfileModal(cust.id));
+
+      const settleBtn = card.querySelector('.btn-cust-settle');
+      if (settleBtn) {
+        settleBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          openSettleDueModal(cust.id);
+        });
+      }
+
+      const delBtn = card.querySelector('.btn-cust-delete');
+      if (delBtn) {
+        delBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          confirmDeleteCustomer(cust);
+        });
+      }
+
+      container.appendChild(card);
+    });
+  }
+
+  function confirmDeleteCustomer(cust) {
+    showConfirmDialog({
+      title: 'Delete Customer Profile?',
+      message: `Remove "${cust.name}" from the Ledger? Existing cash memos will NOT be deleted.`,
+      okLabel: 'Delete',
+      okClass: 'bg-[#C62828] text-white',
+      onConfirm: async () => {
+        await DB.deleteCustomer(cust.id);
+        if (state.activeProfileCustomerId === cust.id) {
+          closeModal('customerProfileModal');
+          state.activeProfileCustomerId = null;
+        }
+        renderCustomerList();
+        refreshCustomerLedgerIndicator();
+        showToast(`Deleted "${cust.name}" from Ledger`, 'info');
+      }
+    });
+  }
+
+  function openCustomerFormModal(customer = null) {
+    state.editingCustomerId = customer ? customer.id : null;
+    $('#customerFormTitle').textContent = customer ? 'Edit Customer' : 'Add Customer';
+    $('#custFormName').value = customer ? (customer.name || '') : '';
+    $('#custFormPhone').value = customer ? (customer.phoneNumber || '') : '';
+    $('#custFormAddress').value = customer ? (customer.address || '') : '';
+    $('#btnSaveCustomerForm').disabled = !String($('#custFormName').value).trim();
+    openModal('customerFormModal');
+    setTimeout(() => $('#custFormName').focus(), 40);
+  }
+
+  async function submitCustomerForm() {
+    const name = String($('#custFormName').value || '').trim();
+    const phone = String($('#custFormPhone').value || '').trim();
+    const address = String($('#custFormAddress').value || '').trim();
+    if (!name) {
+      showToast('Customer name is required', 'error');
+      return;
+    }
+
+    if (state.editingCustomerId) {
+      const existing = DB.getAllCustomers().find(c => String(c.id) === String(state.editingCustomerId));
+      if (existing) {
+        await DB.saveCustomer({
+          ...existing,
+          name,
+          phoneNumber: phone,
+          address,
+          lastTransactionAt: Date.now()
+        });
+        showToast(`Updated "${name}"`, 'success');
+      }
+    } else {
+      const existingMatch = Domain.CustomerMatcher.findMatch(DB.getAllCustomers(), name, phone);
+      if (existingMatch) {
+        showToast(`"${existingMatch.name}" is already in Ledger`, 'info');
+      } else {
+        await DB.addRegularCustomer(name, phone, address);
+        showToast(`Added "${name}" to Ledger`, 'success');
+      }
+    }
+
+    closeModal('customerFormModal');
+    renderCustomerList();
+    refreshCustomerLedgerIndicator();
+    if (state.activeProfileCustomerId) {
+      openCustomerProfileModal(state.activeProfileCustomerId);
+    }
+  }
+
+  function openCustomerProfileModal(customerId) {
+    const cust = DB.getAllCustomers().find(c => String(c.id) === String(customerId));
+    if (!cust) return;
+    state.activeProfileCustomerId = cust.id;
+
+    const due = Number(cust.outstandingBalance) || 0;
+    $('#profileCustName').textContent = cust.name;
+    $('#profileCustMeta').textContent = [cust.phoneNumber, cust.address].filter(Boolean).join(' • ') || 'No phone or address';
+
+    const dueEl = $('#profileCustDue');
+    dueEl.textContent = formatInr(due);
+    dueEl.className = due > 0.009
+      ? 'text-xl font-black font-mono text-[#C62828]'
+      : 'text-xl font-black font-mono text-[#1B6B3A]';
+
+    $('#profileCustTotals').textContent = `Billed: ${formatInr(cust.totalPurchased)} • Paid: ${formatInr(cust.totalPaid)}`;
+
+    const settleBtn = $('#btnProfileSettleDue');
+    if (due > 0.009) {
+      settleBtn.classList.remove('hidden');
+    } else {
+      settleBtn.classList.add('hidden');
+    }
+
+    const custBills = getBillsForCustomer(cust);
+    $('#profileBillsHeading').textContent = `Billing History (${custBills.length})`;
+    const listEl = $('#profileBillsList');
+    listEl.innerHTML = '';
+
+    if (custBills.length === 0) {
+      listEl.innerHTML = `
+        <div class="p-6 text-center text-xs text-gray-500 bg-white rounded-xl border border-[#E2D9D0]">
+          No saved cash memos for this customer yet.
+        </div>
+      `;
+    } else {
+      custBills.forEach(bill => {
+        const billDue = Number(bill.balanceDue) || 0;
+        const row = document.createElement('div');
+        row.className = 'bg-white border border-[#E2D9D0] rounded-xl p-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2';
+        row.innerHTML = `
           <div>
-            <div class="flex items-center space-x-2">
-              <span class="font-bold text-sm text-gray-900">${escapeHtml(c.name)}</span>
-              ${hasDue ? `
-                <span class="bg-red-100 text-red-800 text-[10px] font-bold px-2 py-0.5 rounded-full">
-                  Due: ₹${Number(c.outstandingBalance).toFixed(2)}
-                </span>
-              ` : `
-                <span class="bg-green-100 text-green-800 text-[10px] font-bold px-2 py-0.5 rounded-full">
-                  Clear
-                </span>
-              `}
+            <div class="text-xs font-bold text-[#1F1A1C]">
+              Memo #${escapeHtml(bill.memoNumber)} • ${escapeHtml(bill.date)}
+              ${bill.isWholesale ? '<span class="ml-1.5 px-1.5 py-0.5 text-[10px] rounded bg-[#E6F4EA] text-[#1B6B3A]">Wholesale</span>' : ''}
             </div>
-            <div class="text-xs text-gray-500 mt-0.5">📞 ${escapeHtml(c.phoneNumber || 'N/A')} • 📍 ${escapeHtml(c.address || 'Sasaram')}</div>
+            <div class="text-[11px] font-mono mt-0.5 flex flex-wrap gap-x-2 gap-y-0.5">
+              <span>Total: ₹${escapeHtml(formatNumberIn(bill.grandTotal, false))}</span>
+              <span>| Paid: ₹${escapeHtml(formatNumberIn(bill.paidAmount, false))}</span>
+              <span class="font-bold ${billDue > 0.009 ? 'text-[#C62828]' : 'text-[#1B6B3A]'}">
+                | Due: ₹${escapeHtml(formatNumberIn(billDue, false))}
+              </span>
+            </div>
           </div>
-          <div class="flex items-center space-x-2">
-            <button class="px-2.5 py-1.5 bg-red-50 hover:bg-red-100 text-red-900 font-semibold rounded text-xs btn-cust-bill"
-              data-name="${escapeHtml(c.name)}"
-              data-phone="${escapeHtml(c.phoneNumber || '')}"
-              data-address="${escapeHtml(c.address || '')}"
-              data-balance="${c.outstandingBalance || 0}">
-              + New Bill
-            </button>
-            <button class="px-2 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded text-xs btn-cust-pay"
-              data-id="${c.id}"
-              data-name="${escapeHtml(c.name)}"
-              data-balance="${c.outstandingBalance || 0}">
-              Pay Due
-            </button>
+          <div class="flex flex-wrap items-center gap-1.5">
+            <button type="button" class="btn-prof-bill-edit px-2.5 py-1 bg-[#FDF2F4] text-[#8B1527] hover:bg-[#8B1527] hover:text-white rounded-lg text-[11px] font-bold">Edit</button>
+            <button type="button" class="btn-prof-bill-print px-2.5 py-1 bg-amber-100 text-amber-900 hover:bg-amber-200 rounded-lg text-[11px] font-bold">Print</button>
+            <button type="button" class="btn-prof-bill-jpeg px-2.5 py-1 bg-gray-100 text-gray-800 hover:bg-gray-200 rounded-lg text-[11px] font-bold">JPEG</button>
+            <button type="button" class="btn-prof-bill-pdf px-2.5 py-1 bg-gray-100 text-gray-800 hover:bg-gray-200 rounded-lg text-[11px] font-bold">PDF</button>
           </div>
-        </div>
-      `;
-    }).join('');
+        `;
 
-    container.querySelectorAll('.btn-cust-bill').forEach(b => {
-      b.addEventListener('click', function () {
-        createNewMemo();
-        state.customerName = this.dataset.name;
-        state.customerMobile = this.dataset.phone;
-        state.customerAddress = this.dataset.address;
-        state.previousDues = Number(this.dataset.balance) || 0;
+        row.querySelector('.btn-prof-bill-edit').addEventListener('click', () => {
+          loadMemoIntoEditor(bill);
+        });
+        row.querySelector('.btn-prof-bill-print').addEventListener('click', () => {
+          loadMemoIntoEditor(bill);
+          setTimeout(() => window.print(), 100);
+        });
+        row.querySelector('.btn-prof-bill-jpeg').addEventListener('click', () => {
+          showToast('JPEG export will be enabled in Phase 5; use Print for now', 'info');
+        });
+        row.querySelector('.btn-prof-bill-pdf').addEventListener('click', () => {
+          showToast('PDF export will be enabled in Phase 5; use Print for now', 'info');
+        });
 
-        document.getElementById('editorCustomerName').value = state.customerName;
-        document.getElementById('editorCustomerMobile').value = state.customerMobile;
-        document.getElementById('editorCustomerAddress').value = state.customerAddress;
-        document.getElementById('editorPreviousDues').value = state.previousDues > 0 ? state.previousDues : '';
-
-        updateLiveCalculations();
-        closeAllModals();
-        showToast(`Created bill for ${this.dataset.name}`, 'info');
+        listEl.appendChild(row);
       });
-    });
-
-    container.querySelectorAll('.btn-cust-pay').forEach(b => {
-      b.addEventListener('click', function () {
-        openPaymentSettlementModal(this.dataset.id, this.dataset.name, Number(this.dataset.balance) || 0);
-      });
-    });
-  }
-
-  function openPaymentSettlementModal(customerId, customerName, outstandingDue) {
-    const modal = document.getElementById('paymentSettleModal');
-    if (!modal) return;
-
-    document.getElementById('settleCustName').textContent = customerName;
-    document.getElementById('settleDueAmount').textContent = `₹ ${outstandingDue.toFixed(2)}`;
-    document.getElementById('settleAmountInput').value = outstandingDue.toFixed(2);
-    document.getElementById('settleNoteInput').value = 'Carry Forward';
-    modal.dataset.customerId = customerId;
-    modal.classList.remove('hidden');
-  }
-
-  // --- Plant Rate Catalog Modal ---
-  function openRatesModal() {
-    renderRatesList();
-    document.getElementById('ratesModal')?.classList.remove('hidden');
-  }
-
-  function renderRatesList() {
-    const container = document.getElementById('ratesListContainer');
-    const searchInput = document.getElementById('ratesSearchInput');
-    if (!container) return;
-
-    const query = searchInput ? searchInput.value.trim().toLowerCase() : '';
-    let rates = window.CashmemoDB.getAllRates();
-    if (query) {
-      rates = rates.filter(r => r.name.toLowerCase().includes(query) || (r.category && r.category.toLowerCase().includes(query)));
     }
 
+    openModal('customerProfileModal');
+  }
+
+  function openSettleDueModal(customerId) {
+    const cust = DB.getAllCustomers().find(c => String(c.id) === String(customerId));
+    if (!cust) return;
+    state.settlingCustomerId = cust.id;
+    const due = Number(cust.outstandingBalance) || 0;
+    $('#settleCustName').textContent = cust.name;
+    $('#settleDueAmount').textContent = formatInr(due);
+    $('#settleAmountInput').value = due > 0.009 ? formatEditable(due) : '';
+    $('#settleNoteInput').value = 'Paid in Cash';
+    $('#settleAmountError').classList.add('hidden');
+    $('#btnConfirmSettle').disabled = due <= 0;
+    openModal('paymentSettleModal');
+    setTimeout(() => {
+      const inp = $('#settleAmountInput');
+      if (inp) { inp.focus(); inp.select(); }
+    }, 40);
+  }
+
+  async function submitSettleDue() {
+    const custId = state.settlingCustomerId;
+    if (!custId) return;
+    const amount = Number($('#settleAmountInput').value);
+    const errEl = $('#settleAmountError');
+    if (!amount || amount <= 0) {
+      errEl.textContent = 'Enter a positive payment amount';
+      errEl.classList.remove('hidden');
+      return;
+    }
+    errEl.classList.add('hidden');
+
+    const note = String($('#settleNoteInput').value || '').trim() || 'Paid in Cash';
+    const updated = await DB.recordCustomerPayment(custId, amount, note);
+    closeModal('paymentSettleModal');
+    state.settlingCustomerId = null;
+
+    if (updated) {
+      showToast(`Recorded ${formatInr(amount, false)} payment for ${updated.name}`, 'success');
+    }
+    renderCustomerList();
+    if (state.activeProfileCustomerId === custId && !$('#customerProfileModal').classList.contains('hidden')) {
+      openCustomerProfileModal(custId);
+    }
+  }
+
+  // =========================================================================
+  // Temporary Phase 1 Rates List & History Drawer (upgraded in Phase 2 & 4)
+  // =========================================================================
+  function renderRatesList() {
+    const container = $('#ratesListContainer');
+    if (!container) return;
+    updateLedgerTabCounts();
+    const q = String($('#ratesSearchInput')?.value || '').trim().toLowerCase();
+    const rates = DB.getAllRates().filter(r =>
+      !q || String(r.name || '').toLowerCase().includes(q) || String(r.category || '').toLowerCase().includes(q)
+    );
+    container.innerHTML = '';
     if (rates.length === 0) {
-      container.innerHTML = `
-        <div class="text-center py-10 text-gray-400">
-          <div class="text-sm font-semibold">No plants in catalog</div>
-          <div class="text-xs">Click "+ Add Plant" to add custom plants and items</div>
+      container.innerHTML = `<div class="text-center py-8 text-xs text-gray-500">No plant rates saved.</div>`;
+      return;
+    }
+    rates.forEach(r => {
+      const row = document.createElement('div');
+      row.className = 'p-3 rounded-xl border border-[#E2D9D0] bg-[#FFFDF9] flex items-center justify-between gap-2 text-xs';
+      row.innerHTML = `
+        <div class="min-w-0">
+          <div class="font-bold text-gray-900 truncate">${escapeHtml(r.name)}</div>
+          ${r.category ? `<div class="text-[11px] text-gray-500">${escapeHtml(r.category)}</div>` : ''}
+        </div>
+        <div class="flex items-center gap-3 shrink-0 font-mono">
+          <span class="text-[#1B6B3A] font-bold">W: ₹${escapeHtml(formatNumberIn(r.wholesalePrice || 0, false))}</span>
+          <span class="text-[#8B1527] font-bold">R: ₹${escapeHtml(formatNumberIn(r.retailPrice || 0, false))}</span>
+          <button type="button" class="btn-del-rate text-gray-400 hover:text-[#C62828] px-1.5">🗑️</button>
         </div>
       `;
+      row.querySelector('.btn-del-rate').addEventListener('click', () => {
+        showConfirmDialog({
+          title: 'Delete Plant Rate?',
+          message: `Remove "${r.name}" from Plant Rates?`,
+          okLabel: 'Delete',
+          onConfirm: async () => {
+            await DB.deleteRate(r.id);
+            renderRatesList();
+            showToast(`Removed "${r.name}"`, 'info');
+          }
+        });
+      });
+      container.appendChild(row);
+    });
+  }
+
+  function openHistoryDrawer() {
+    renderHistoryDrawer();
+    openModal('historyDrawer');
+  }
+
+  function renderHistoryDrawer() {
+    const q = $('#historySearchInput')?.value || '';
+    const filter = $('#historyFilterSelect')?.value || 'ALL';
+    const allMemos = DB.getAllMemos();
+    const filtered = DB.searchMemos(q, filter, '');
+
+    let totalSales = 0;
+    let totalCollected = 0;
+    let carryForward = 0;
+    allMemos.forEach(m => {
+      totalSales += (Number(m.grandTotal) || 0) + (Number(m.previousDues) || 0);
+      totalCollected += Number(m.paidAmount) || 0;
+      carryForward += Number(m.balanceDue) || 0;
+    });
+
+    $('#historyKpiTotalSales').textContent = formatInr(totalSales, false);
+    $('#historyKpiCollected').textContent = formatInr(totalCollected, false);
+    $('#historyKpiPendingDues').textContent = formatInr(carryForward, false);
+
+    const container = $('#historyListContainer');
+    container.innerHTML = '';
+    if (filtered.length === 0) {
+      container.innerHTML = `<div class="text-center py-8 text-xs text-gray-500">No cash memos found.</div>`;
       return;
     }
 
-    container.innerHTML = rates.map(r => `
-      <div class="p-3 bg-white border border-gray-200 rounded-lg hover:border-red-700/50 transition-colors flex justify-between items-center">
-        <div>
-          <div class="font-bold text-sm text-gray-900">${escapeHtml(r.name)}</div>
-          <div class="text-xs text-gray-500">${escapeHtml(r.category || 'Plants')}</div>
-          <div class="flex space-x-3 text-xs mt-1">
-            <span class="font-semibold text-gray-700">Retail: <span class="text-red-900 font-bold font-mono">₹${r.retailPrice}</span></span>
-            <span class="font-semibold text-gray-700">Wholesale: <span class="text-blue-900 font-bold font-mono">₹${r.wholesalePrice}</span></span>
+    filtered.forEach(m => {
+      const due = Number(m.balanceDue) || 0;
+      const card = document.createElement('div');
+      card.className = 'p-3 rounded-xl border border-gray-200 bg-[#FFFDF9] space-y-1.5 text-xs';
+      card.innerHTML = `
+        <div class="flex justify-between items-start gap-2">
+          <div>
+            <div class="font-bold text-gray-900">
+              Memo #${escapeHtml(m.memoNumber)}
+              ${m.isWholesale ? '<span class="ml-1 px-1.5 py-0.5 text-[10px] rounded bg-[#E6F4EA] text-[#1B6B3A]">Wholesale</span>' : ''}
+            </div>
+            <div class="text-[11px] text-gray-600">${escapeHtml(m.customerName || '—')} ${m.customerMobile ? `• ${escapeHtml(m.customerMobile)}` : ''}</div>
+            <div class="text-[10px] text-gray-400">${escapeHtml(m.date)}</div>
+          </div>
+          <div class="text-right font-mono">
+            <div class="font-bold text-gray-900">₹${escapeHtml(formatNumberIn(m.grandTotal, false))}</div>
+            <div class="text-[11px] font-bold ${due > 0.009 ? 'text-[#C62828]' : 'text-[#1B6B3A]'}">
+              ${due > 0.009 ? `Due: ₹${escapeHtml(formatNumberIn(due, false))}` : 'Paid'}
+            </div>
           </div>
         </div>
-        <div class="flex items-center space-x-1.5">
-          <button class="px-3 py-1.5 bg-red-800 hover:bg-red-900 text-white font-semibold rounded text-xs btn-add-rate-bill"
-            data-name="${escapeHtml(r.name)}"
-            data-retail="${r.retailPrice}"
-            data-wholesale="${r.wholesalePrice}">
-            + Add to Bill
-          </button>
-          <button class="p-1.5 text-gray-400 hover:text-red-600 transition-colors btn-rate-del" data-id="${r.id}" title="Delete">
-            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
-          </button>
+        <div class="flex justify-end gap-2 pt-1 border-t border-gray-100">
+          <button type="button" class="btn-hist-edit px-2.5 py-1 bg-[#FDF2F4] text-[#8B1527] rounded font-bold">Edit</button>
+          <button type="button" class="btn-hist-del px-2.5 py-1 text-[#C62828] hover:bg-red-50 rounded font-bold">Delete</button>
+        </div>
+      `;
+      card.querySelector('.btn-hist-edit').addEventListener('click', () => loadMemoIntoEditor(m));
+      card.querySelector('.btn-hist-del').addEventListener('click', () => {
+        showConfirmDialog({
+          title: 'Delete Cash Memo?',
+          message: `Delete Memo #${m.memoNumber}? Linked customer dues will be recalculated.`,
+          okLabel: 'Delete',
+          onConfirm: async () => {
+            await DB.deleteMemo(m.id);
+            renderHistoryDrawer();
+            updateLedgerTabCounts();
+            if (state.currentMemoId === m.id) resetBlankMemo();
+            showToast(`Deleted Memo #${m.memoNumber}`, 'info');
+          }
+        });
+      });
+      container.appendChild(card);
+    });
+  }
+
+  // =========================================================================
+  // Settings & Backup Modals
+  // =========================================================================
+  function openSettingsModal() {
+    const p = DB.getBusinessProfile();
+    $('#cfgShopNameHindi').value = p.shopNameHindi || '';
+    $('#cfgShopNameEnglish').value = p.shopNameEnglish || '';
+    $('#cfgTagline').value = p.tagline || '';
+    $('#cfgPhone').value = p.phoneNumber || '';
+    $('#cfgGstin').value = Domain.cleanGstin(p.gstin);
+    $('#cfgAddress1').value = p.addressLine1 || '';
+    $('#cfgAddress2').value = p.addressLine2 || '';
+    $('#cfgUpiVpa').value = p.upiVpa || '';
+    $('#cfgSignerName').value = p.authorizedSignatory || '';
+    $('#cfgNextMemoNum').value = p.nextMemoNumber || 1001;
+    $('#cfgEnableTax').checked = Boolean(p.enableTax);
+    $('#cfgTaxRate').value = p.taxPercentage || 0;
+    $('#cfgTerms').value = p.termsAndFooter || '';
+    openModal('settingsModal');
+  }
+
+  async function saveSettingsFromModal() {
+    const p = DB.getBusinessProfile();
+    const gstin = Domain.cleanGstin($('#cfgGstin').value);
+    if (gstin && !Domain.isValidGstin(gstin)) {
+      showToast('GSTIN must be blank or 15 alphanumeric characters', 'error');
+      return;
+    }
+
+    const updated = await DB.saveBusinessProfile({
+      ...p,
+      shopNameHindi: $('#cfgShopNameHindi').value.trim(),
+      shopNameEnglish: $('#cfgShopNameEnglish').value.trim(),
+      tagline: $('#cfgTagline').value.trim(),
+      phoneNumber: $('#cfgPhone').value.trim(),
+      gstin,
+      addressLine1: $('#cfgAddress1').value.trim(),
+      addressLine2: $('#cfgAddress2').value.trim(),
+      upiVpa: $('#cfgUpiVpa').value.trim(),
+      authorizedSignatory: $('#cfgSignerName').value.trim(),
+      nextMemoNumber: parseInt($('#cfgNextMemoNum').value, 10) || p.nextMemoNumber || 1001,
+      enableTax: Boolean($('#cfgEnableTax').checked),
+      taxPercentage: parseFloat($('#cfgTaxRate').value) || 0,
+      termsAndFooter: $('#cfgTerms').value.trim()
+    });
+
+    closeModal('settingsModal');
+    updateNavbarShopInfo();
+    if (!state.currentMemoId) {
+      state.memoNumber = String(updated.nextMemoNumber || state.memoNumber);
+      syncInputsFromState();
+    }
+    recalculateTotalsAndRender();
+    showToast('Settings saved', 'success');
+  }
+
+  // =========================================================================
+  // Slip Preview (Classic & Modern - NO hardcoded dummy fallbacks)
+  // =========================================================================
+  function renderSlipPreview(calcInput = null) {
+    const container = $('#slipPreviewContainer');
+    if (!container) return;
+    const calc = calcInput || getCalculation();
+    const profile = DB.getBusinessProfile();
+    const memoNum = $('#editorMemoNumber')?.value || state.memoNumber || '';
+    const dateVal = $('#editorDate')?.value || state.date || '';
+    const custName = $('#editorCustomerName')?.value || state.customerName || '';
+    const custMobile = $('#editorCustomerMobile')?.value || state.customerMobile || '';
+    const custAddress = $('#editorCustomerAddress')?.value || state.customerAddress || '';
+    const cleanGstin = Domain.cleanGstin(profile.gstin);
+
+    const addressJoined = [profile.addressLine1, profile.addressLine2].filter(Boolean).join(', ');
+    const validItems = state.items.filter(it =>
+      String(it.description || '').trim() !== '' || (Number(it.rate) || 0) > 0
+    );
+
+    const minRows = 10;
+    const rowsHtml = [];
+    for (let i = 0; i < Math.max(validItems.length, minRows); i++) {
+      const it = validItems[i];
+      if (it) {
+        const qVal = Number(it.quantity !== undefined ? it.quantity : it.qty) || 0;
+        const qtyStr = Number.isInteger(qVal) ? String(qVal) : Domain.round2(qVal);
+        rowsHtml.push(`
+          <tr>
+            <td class="text-center w-8">${i + 1}</td>
+            <td class="font-medium">${escapeHtml(it.description)}</td>
+            <td class="text-center font-mono">${escapeHtml(qtyStr)}</td>
+            <td class="text-right font-mono">${escapeHtml(formatNumberIn(it.rate))}</td>
+            <td class="text-right font-mono font-semibold">${escapeHtml(formatNumberIn(it.amount))}</td>
+          </tr>
+        `);
+      } else {
+        rowsHtml.push(`
+          <tr>
+            <td class="text-center text-transparent">.</td><td></td><td></td><td></td><td></td>
+          </tr>
+        `);
+      }
+    }
+
+    const wordsTarget = calc.totalPayable > 0 ? calc.totalPayable : calc.grandTotal;
+    const wordsText = window.NumberToWordsConverter
+      ? window.NumberToWordsConverter.convertToIndianRupees(wordsTarget)
+      : 'Zero Rupees Only';
+
+    const validUpi = Domain.isValidUpiVpa(profile.upiVpa);
+    const qrAmount = Domain.resolveBillQrAmount(calc.effectivePaid, calc.totalPayable, calc.balanceDue);
+    const isModern = state.slipTheme === 'modern';
+
+    const statusBadge = calc.balanceDue > 0.009
+      ? `<span class="inline-block px-2 py-0.5 text-[10px] font-bold rounded border border-[#C62828]/40 bg-[#FFF1F2] text-[#C62828]">Balance Due: ${escapeHtml(formatInr(calc.balanceDue))}</span>`
+      : `<span class="inline-block px-2 py-0.5 text-[10px] font-bold rounded border border-[#1B6B3A]/40 bg-[#E6F4EA] text-[#1B6B3A]">PAID</span>`;
+
+    const qrBlockHtml = validUpi
+      ? `<div class="text-center">
+           <div id="slipQrBox" class="upi-qr-container inline-block p-1 bg-white border border-gray-300 rounded"></div>
+           <div class="text-[9px] text-gray-600 font-mono mt-0.5">Scan & Pay (UPI)</div>
+         </div>`
+      : '';
+
+    container.innerHTML = `
+      <div class="cashmemo-slip ${isModern ? 'border border-gray-300 p-4' : ''}">
+        <div class="${isModern ? '' : 'cashmemo-slip-outer-border'}">
+          <div class="${isModern ? '' : 'cashmemo-slip-inner-border'} space-y-2.5 text-xs">
+            <div class="text-center border-b border-[#8B1527]/30 pb-2">
+              <div class="flex justify-between items-center text-[10px] font-bold mb-1">
+                <span>${isModern ? 'CASH MEMO' : 'कैश मेमो / CASH MEMO'}</span>
+                ${profile.phoneNumber ? `<span>Mo.: ${escapeHtml(profile.phoneNumber)}</span>` : '<span></span>'}
+              </div>
+              ${profile.shopNameHindi ? `<div class="slip-title-hindi text-xl leading-tight">${escapeHtml(profile.shopNameHindi)}</div>` : ''}
+              ${profile.shopNameEnglish ? `<div class="text-sm font-black uppercase tracking-wide">${escapeHtml(profile.shopNameEnglish)}</div>` : ''}
+              ${profile.tagline ? `<div class="text-[10px] opacity-90">${escapeHtml(profile.tagline)}</div>` : ''}
+              ${addressJoined ? `<div class="text-[10px] font-semibold mt-0.5">${escapeHtml(addressJoined)}</div>` : ''}
+              ${cleanGstin ? `<div class="text-[10px] font-mono">GSTIN: ${escapeHtml(cleanGstin)}</div>` : ''}
+            </div>
+
+            <div class="flex justify-between items-start gap-2 text-[11px] bg-[#8B1527]/[0.03] p-2 rounded border border-[#8B1527]/20">
+              <div class="space-y-0.5 flex-1">
+                <div><span class="font-bold">To:</span> ${escapeHtml(custName || '—')}</div>
+                ${custMobile ? `<div><span class="font-bold">Mo.:</span> ${escapeHtml(custMobile)}</div>` : ''}
+                ${custAddress ? `<div><span class="font-bold">Address:</span> ${escapeHtml(custAddress)}</div>` : ''}
+              </div>
+              <div class="text-right shrink-0 space-y-0.5 font-mono">
+                <div><span class="font-bold">No.:</span> ${escapeHtml(memoNum)}</div>
+                <div><span class="font-bold">Date:</span> ${escapeHtml(dateVal)}</div>
+              </div>
+            </div>
+
+            <table class="slip-table">
+              <thead>
+                <tr>
+                  <th class="w-8">Sr</th>
+                  <th class="text-left">Particulars</th>
+                  <th class="w-14">Qty</th>
+                  <th class="w-20 text-right">Rate</th>
+                  <th class="w-24 text-right">Amount</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${rowsHtml.join('')}
+              </tbody>
+            </table>
+
+            <div class="grid grid-cols-12 gap-2 pt-1 items-end">
+              <div class="col-span-7 space-y-2">
+                <div class="slip-words text-[11px] leading-snug">
+                  <span class="font-bold not-italic">${isModern ? 'In Words:' : 'शब्दों में:'}</span> ${escapeHtml(wordsText)}
+                </div>
+                <div>${statusBadge}</div>
+                ${qrBlockHtml}
+              </div>
+              <div class="col-span-5 text-[11px] space-y-1 border border-[#8B1527]/30 rounded p-2 bg-[#8B1527]/[0.02]">
+                <div class="flex justify-between"><span>Subtotal:</span><span class="font-mono">${escapeHtml(formatInr(calc.subtotal))}</span></div>
+                ${calc.overallDiscountAmount > 0 ? `<div class="flex justify-between"><span>Discount:</span><span class="font-mono">- ${escapeHtml(formatInr(calc.overallDiscountAmount))}</span></div>` : ''}
+                ${calc.taxAmount > 0 ? `<div class="flex justify-between"><span>Tax:</span><span class="font-mono">+ ${escapeHtml(formatInr(calc.taxAmount))}</span></div>` : ''}
+                <div class="flex justify-between font-bold border-t border-[#8B1527]/30 pt-1"><span>Grand Total:</span><span class="font-mono">${escapeHtml(formatInr(calc.grandTotal))}</span></div>
+                ${calc.previousDues > 0 ? `<div class="flex justify-between"><span>Prev Dues:</span><span class="font-mono">${escapeHtml(formatInr(calc.previousDues))}</span></div>` : ''}
+                ${calc.previousDues > 0 ? `<div class="flex justify-between font-bold"><span>Total Payable:</span><span class="font-mono">${escapeHtml(formatInr(calc.totalPayable))}</span></div>` : ''}
+                <div class="flex justify-between"><span>Paid (${escapeHtml(state.paymentMethod)}):</span><span class="font-mono">${escapeHtml(formatInr(calc.effectivePaid))}</span></div>
+                <div class="flex justify-between font-black border-t border-[#8B1527]/30 pt-1">
+                  <span>Balance Due:</span><span class="font-mono">${escapeHtml(formatInr(calc.balanceDue))}</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="flex justify-between items-end pt-2 border-t border-[#8B1527]/20 text-[10px]">
+              <div class="italic">${escapeHtml(profile.termsAndFooter || '')}</div>
+              <div class="digital-signature-badge font-bold">
+                ${escapeHtml(profile.authorizedSignatory || profile.shopNameEnglish || profile.shopNameHindi || 'Authorized Signatory')}
+              </div>
+            </div>
+          </div>
         </div>
       </div>
-    `).join('');
+    `;
 
-    container.querySelectorAll('.btn-add-rate-bill').forEach(b => {
-      b.addEventListener('click', function () {
-        const name = this.dataset.name;
-        const price = state.isWholesaleMode ? Number(this.dataset.wholesale) : Number(this.dataset.retail);
-
-        const first = state.items[0];
-        if (state.items.length === 1 && (!first.description || first.description.trim() === '') && first.amount === 0) {
-          first.description = name;
-          first.rate = price;
-          first.quantity = 1;
-        } else {
-          state.items.push(createItem(state.items.length + 1, name, 1, price));
+    if (validUpi && window.QRCode) {
+      const qrBox = document.getElementById('slipQrBox');
+      if (qrBox) {
+        qrBox.innerHTML = '';
+        const upiUri = Domain.buildUpiUri(
+          profile.upiVpa,
+          profile.shopNameEnglish || profile.shopNameHindi || 'Nursery',
+          qrAmount,
+          `Memo #${memoNum}`
+        );
+        if (upiUri) {
+          new window.QRCode(qrBox, {
+            text: upiUri,
+            width: 82,
+            height: 82,
+            colorDark: '#1F1A1C',
+            colorLight: '#FFFFFF',
+            correctLevel: window.QRCode.CorrectLevel.M
+          });
         }
-
-        renderEditorItems();
-        updateLiveCalculations();
-        showToast(`Added ${name} (₹${price}) to bill!`, 'success');
-      });
-    });
-
-    container.querySelectorAll('.btn-rate-del').forEach(b => {
-      b.addEventListener('click', async function () {
-        if (confirm('Delete this item from plant rate catalog?')) {
-          await window.CashmemoDB.deleteRate(this.dataset.id);
-          renderRatesList();
-          showToast('Plant deleted from catalog.', 'info');
-        }
-      });
-    });
-  }
-
-  // --- Business Profile Settings ---
-  function openSettingsModal() {
-    const profile = window.CashmemoDB.getBusinessProfile();
-    document.getElementById('cfgShopNameHindi').value = profile.shopNameHindi || '';
-    document.getElementById('cfgShopNameEnglish').value = profile.shopNameEnglish || '';
-    document.getElementById('cfgTagline').value = profile.tagline || '';
-    document.getElementById('cfgPhone').value = profile.phone || '';
-    document.getElementById('cfgAddress1').value = profile.addressLine1 || '';
-    document.getElementById('cfgAddress2').value = profile.addressLine2 || '';
-    // GSTIN strictly set to "NaN" if not present
-    document.getElementById('cfgGstin').value = profile.gstin || 'NaN';
-    document.getElementById('cfgUpiVpa').value = profile.upiVpa || 'dangerousop@ybl';
-    document.getElementById('cfgSignerName').value = profile.signerName || 'VISHAL NURSERY';
-    document.getElementById('cfgNextMemoNum').value = profile.nextMemoNumber || 1001;
-    document.getElementById('cfgEnableTax').checked = Boolean(profile.enableTax);
-    document.getElementById('cfgTaxRate').value = profile.defaultTaxPercentage || 0;
-    // Terms & Notes strictly matching specification
-    document.getElementById('cfgTerms').value = profile.termsNote || 'Thanks For Visiting Vishal Nurshri !! Visit Again... Thanks';
-
-    document.getElementById('settingsModal')?.classList.remove('hidden');
-  }
-
-  async function saveSettings() {
-    const updated = {
-      shopNameHindi: document.getElementById('cfgShopNameHindi').value.trim(),
-      shopNameEnglish: document.getElementById('cfgShopNameEnglish').value.trim(),
-      tagline: document.getElementById('cfgTagline').value.trim(),
-      phone: document.getElementById('cfgPhone').value.trim(),
-      addressLine1: document.getElementById('cfgAddress1').value.trim(),
-      addressLine2: document.getElementById('cfgAddress2').value.trim(),
-      gstin: document.getElementById('cfgGstin').value.trim() || 'NaN',
-      upiVpa: document.getElementById('cfgUpiVpa').value.trim(),
-      signerName: document.getElementById('cfgSignerName').value.trim(),
-      nextMemoNumber: parseInt(document.getElementById('cfgNextMemoNum').value, 10) || 1001,
-      enableTax: document.getElementById('cfgEnableTax').checked,
-      defaultTaxPercentage: Number(document.getElementById('cfgTaxRate').value) || 0,
-      termsNote: document.getElementById('cfgTerms').value.trim() || 'Thanks For Visiting Vishal Nurshri !! Visit Again... Thanks'
-    };
-
-    await window.CashmemoDB.saveBusinessProfile(updated);
-    closeAllModals();
-    updateLiveCalculations();
-    showToast('Settings saved to ./data/settings.json!', 'success');
-  }
-
-  // --- Backup & Restore ---
-  function openBackupModal() {
-    document.getElementById('backupModal')?.classList.remove('hidden');
-  }
-
-  function downloadBackupJson() {
-    const jsonStr = window.CashmemoDB.exportFullBackup();
-    const blob = new Blob([jsonStr], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `Cashmemo_Backup_${new Date().toISOString().slice(0, 10)}.json`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
-    showToast('Backup JSON file downloaded!', 'success');
-  }
-
-  function restoreBackupJson(file) {
-    const reader = new FileReader();
-    reader.onload = async function (e) {
-      const res = await window.CashmemoDB.importFullBackup(e.target.result);
-      if (res.success) {
-        showToast(`Restored: ${res.memosCount} Memos, ${res.customersCount} Customers, ${res.ratesCount} Rates!`, 'success');
-        closeAllModals();
-        createNewMemo();
-      } else {
-        showToast(`Restore failed: ${res.error}`, 'error');
       }
-    };
-    reader.readAsText(file);
+    }
   }
 
-  function closeAllModals() {
-    document.querySelectorAll('.modal-backdrop, .drawer-backdrop').forEach(el => el.classList.add('hidden'));
+  // =========================================================================
+  // Wire UI Event Listeners
+  // =========================================================================
+  function bindEvents() {
+    // Navbar view navigation
+    $('#btnNavReview')?.addEventListener('click', () => switchView('review'));
+    $('#btnNavLedger')?.addEventListener('click', () => switchView('ledger', state.ledgerTab));
+    $('#tabLedgerCustomers')?.addEventListener('click', () => switchLedgerTab('customers'));
+    $('#tabLedgerRates')?.addEventListener('click', () => switchLedgerTab('rates'));
+
+    $('#btnNewMemo')?.addEventListener('click', handleNewMemoClick);
+    $('#btnSaveMemo')?.addEventListener('click', () => handleSaveMemo(false));
+    $('#btnPrintMemo')?.addEventListener('click', () => handleSaveMemo(true));
+
+    $('#btnOpenHistory')?.addEventListener('click', openHistoryDrawer);
+    $('#btnOpenSettings')?.addEventListener('click', openSettingsModal);
+    $('#btnOpenBackup')?.addEventListener('click', () => openModal('backupModal'));
+    $('#btnOpenShortcuts')?.addEventListener('click', () => openModal('shortcutsModal'));
+
+    // Modal close buttons
+    document.querySelectorAll('.btn-close-modal').forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        const modal = e.target.closest('.modal-backdrop, .drawer-backdrop');
+        if (modal) modal.classList.add('hidden');
+      });
+    });
+
+    // Confirm dialog
+    $('#btnConfirmCancel')?.addEventListener('click', closeConfirmDialog);
+    $('#btnConfirmOk')?.addEventListener('click', async () => {
+      const cb = confirmCallback;
+      closeConfirmDialog();
+      if (typeof cb === 'function') await cb();
+    });
+
+    // Review editor header & customer inputs
+    $('#editorMemoNumber')?.addEventListener('input', (e) => {
+      state.memoNumber = e.target.value;
+      updateEditorHeader();
+      renderSlipPreview();
+    });
+    $('#editorDate')?.addEventListener('input', (e) => {
+      state.date = e.target.value;
+      renderSlipPreview();
+    });
+
+    $('#rateModeToggle')?.addEventListener('change', (e) => {
+      applyWholesaleToggle(e.target.checked, true);
+    });
+
+    $('#editorCustomerName')?.addEventListener('input', (e) => {
+      state.customerName = e.target.value;
+      renderCustomerSuggestions();
+      recalculateTotalsAndRender();
+    });
+    $('#editorCustomerName')?.addEventListener('blur', () => {
+      setTimeout(hideCustomerSuggestions, 150);
+    });
+
+    $('#editorCustomerMobile')?.addEventListener('input', (e) => {
+      state.customerMobile = e.target.value;
+      if (state.customerMobile.trim().length > 0) {
+        hideCustomerSuggestions();
+      } else {
+        renderCustomerSuggestions();
+      }
+      recalculateTotalsAndRender();
+    });
+
+    $('#editorCustomerAddress')?.addEventListener('input', (e) => {
+      state.customerAddress = e.target.value;
+      renderSlipPreview();
+    });
+
+    // + Add / ✓ Ledger Pill in Review Screen
+    $('#btnCustomerLedgerPill')?.addEventListener('click', async () => {
+      const cleanName = String(state.customerName || '').trim();
+      const cleanMobile = String(state.customerMobile || '').trim();
+      const cleanAddr = String(state.customerAddress || '').trim();
+      if (!cleanName && !cleanMobile) return;
+
+      const existing = findMatchedLedgerCustomer();
+      if (existing) {
+        openCustomerProfileModal(existing.id);
+        return;
+      }
+
+      const added = await DB.addRegularCustomer(cleanName, cleanMobile, cleanAddr);
+      updateLedgerTabCounts();
+      refreshCustomerLedgerIndicator();
+      showToast(`Added "${added ? added.name : cleanName}" to Ledger`, 'success');
+    });
+
+    // Add Row
+    $('#btnAddRow')?.addEventListener('click', () => addRow(true));
+
+    // Totals & Settlement inputs
+    $('#editorDiscount')?.addEventListener('input', (e) => {
+      state.discount = e.target.value === '' ? 0 : (parseFloat(e.target.value) || 0);
+      recalculateTotalsAndRender();
+    });
+    $('#editorDiscountType')?.addEventListener('change', (e) => {
+      state.discountType = e.target.value === '%' ? '%' : 'amount';
+      recalculateTotalsAndRender();
+    });
+    $('#editorTax')?.addEventListener('input', (e) => {
+      state.taxPercentage = e.target.value === '' ? 0 : (parseFloat(e.target.value) || 0);
+      recalculateTotalsAndRender();
+    });
+    $('#editorPreviousDues')?.addEventListener('input', (e) => {
+      state.previousDues = e.target.value === '' ? 0 : (parseFloat(e.target.value) || 0);
+      recalculateTotalsAndRender();
+    });
+    $('#editorPaymentMethod')?.addEventListener('change', (e) => {
+      state.paymentMethod = e.target.value || 'Cash';
+      renderSlipPreview();
+    });
+    $('#editorPaidAmount')?.addEventListener('input', (e) => {
+      const raw = String(e.target.value || '').trim();
+      if (raw === '') {
+        state.hasCustomPayment = false;
+        state.paidAmount = 0;
+      } else {
+        state.hasCustomPayment = true;
+        state.paidAmount = parseFloat(raw) || 0;
+      }
+      recalculateTotalsAndRender();
+    });
+    $('#editorDueNote')?.addEventListener('input', (e) => {
+      state.dueNote = e.target.value;
+    });
+
+    // Theme selector
+    $('#themeSelectTraditional')?.addEventListener('click', () => {
+      state.slipTheme = 'traditional';
+      $('#themeSelectTraditional').className = 'px-2.5 py-1 text-xs font-bold rounded-l-md bg-[#8B1527] text-white transition-colors';
+      $('#themeSelectModern').className = 'px-2.5 py-1 text-xs font-semibold rounded-r-md bg-gray-100 text-gray-700 hover:bg-gray-200 transition-colors';
+      renderSlipPreview();
+    });
+    $('#themeSelectModern')?.addEventListener('click', () => {
+      state.slipTheme = 'modern';
+      $('#themeSelectTraditional').className = 'px-2.5 py-1 text-xs font-semibold rounded-l-md bg-gray-100 text-gray-700 hover:bg-gray-200 transition-colors';
+      $('#themeSelectModern').className = 'px-2.5 py-1 text-xs font-bold rounded-r-md bg-[#8B1527] text-white transition-colors';
+      renderSlipPreview();
+    });
+
+    // Ledger -> Customers actions
+    $('#btnAddCustomerProfile')?.addEventListener('click', () => openCustomerFormModal(null));
+    $('#customerSearchInput')?.addEventListener('input', renderCustomerList);
+    $('#custFormName')?.addEventListener('input', (e) => {
+      $('#btnSaveCustomerForm').disabled = !String(e.target.value || '').trim();
+    });
+    $('#btnSaveCustomerForm')?.addEventListener('click', submitCustomerForm);
+
+    // Customer Profile modal buttons
+    $('#btnCloseCustomerProfile')?.addEventListener('click', () => {
+      closeModal('customerProfileModal');
+      state.activeProfileCustomerId = null;
+    });
+    $('#btnProfileSettleDue')?.addEventListener('click', () => {
+      if (state.activeProfileCustomerId) openSettleDueModal(state.activeProfileCustomerId);
+    });
+    $('#btnProfileEditCustomer')?.addEventListener('click', () => {
+      const cust = DB.getAllCustomers().find(c => c.id === state.activeProfileCustomerId);
+      if (cust) openCustomerFormModal(cust);
+    });
+    $('#btnProfileNewBill')?.addEventListener('click', () => {
+      const cust = DB.getAllCustomers().find(c => c.id === state.activeProfileCustomerId);
+      if (cust) createNewBillForCustomer(cust);
+    });
+
+    // Settle Due modal
+    $('#settleAmountInput')?.addEventListener('input', (e) => {
+      const v = Number(e.target.value);
+      $('#btnConfirmSettle').disabled = !v || v <= 0;
+      $('#settleAmountError').classList.add('hidden');
+    });
+    $('#btnConfirmSettle')?.addEventListener('click', submitSettleDue);
+
+    // Ledger -> Rates basic search (full dialog in Phase 2)
+    $('#ratesSearchInput')?.addEventListener('input', renderRatesList);
+    $('#btnAddNewRateModal')?.addEventListener('click', () => {
+      showToast('Full Plant Rate editor will be added in Phase 2', 'info');
+    });
+
+    // History drawer filters
+    $('#historySearchInput')?.addEventListener('input', renderHistoryDrawer);
+    $('#historyFilterSelect')?.addEventListener('change', renderHistoryDrawer);
+
+    // Settings modal & Recalculate All Customers
+    $('#btnSaveSettings')?.addEventListener('click', saveSettingsFromModal);
+    $('#btnRecalculateAllCustomers')?.addEventListener('click', () => {
+      showConfirmDialog({
+        title: 'Recalculate All Customers?',
+        message: 'Recompute Total Purchased, Total Paid, Outstanding Balance, and Notes for every customer in the Ledger from saved bills?',
+        okLabel: 'Recalculate',
+        okClass: 'bg-[#8B1527] text-white',
+        onConfirm: async () => {
+          const updated = await DB.recalculateAllCustomers();
+          updateLedgerTabCounts();
+          renderCustomerList();
+          refreshCustomerLedgerIndicator();
+          showToast(`Recalculated ${updated.length} customers from bills`, 'success');
+        }
+      });
+    });
+
+    // Backup modal
+    $('#btnDownloadBackup')?.addEventListener('click', () => {
+      const jsonStr = DB.exportFullBackup();
+      const blob = new Blob([jsonStr], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `cashmemo_backup_${getTodayFormatted().replace(/\//g, '-')}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('Backup JSON downloaded', 'success');
+    });
+
+    $('#backupFileInput')?.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      try {
+        const text = await file.text();
+        const res = await DB.importFullBackup(text, 'merge');
+        if (res && res.success) {
+          closeModal('backupModal');
+          updateNavbarShopInfo();
+          updateLedgerTabCounts();
+          renderCustomerList();
+          renderRatesList();
+          showToast('Backup merged successfully', 'success');
+        } else {
+          showToast(res?.error || 'Restore failed', 'error');
+        }
+      } catch (err) {
+        showToast(`Invalid backup file: ${err.message}`, 'error');
+      } finally {
+        e.target.value = '';
+      }
+    });
+
+    // Close dropdowns on outside click
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest('#rateSuggest_' + state.activeRateDropdownRowIndex) &&
+          !e.target.classList.contains('item-desc-input')) {
+        hideAllRateSuggestions();
+      }
+      if (!e.target.closest('#customerSuggestions') && e.target.id !== 'editorCustomerName') {
+        hideCustomerSuggestions();
+      }
+    });
+
+    // Keyboard shortcuts
+    if (window.KeyboardShortcuts) {
+      window.KeyboardShortcuts.init({
+        onEscape: () => {
+          hideAllRateSuggestions();
+          hideCustomerSuggestions();
+          closeTopModal();
+        },
+        onSaveAndPrint: () => handleSaveMemo(true),
+        onSaveOnly: () => handleSaveMemo(false),
+        onNewRow: () => {
+          if (state.currentView === 'review') addRow(true);
+        },
+        onToggleHistory: () => openHistoryDrawer(),
+        onToggleCustomers: () => switchView('ledger', 'customers'),
+        onToggleRates: () => switchView('ledger', 'rates')
+      });
+    }
   }
 
-  function escapeHtml(str) {
-    if (!str) return '';
-    return String(str)
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#039;');
-  }
-
-  // --- Application Initialization ---
-  async function init() {
-    // Connect to server-side persistent local storage
-    const status = await window.CashmemoDB.initDatabase();
-
-    const profile = window.CashmemoDB.getBusinessProfile();
-    state.memoNumber = String(profile.nextMemoNumber || 1001);
-    state.taxPercentage = profile.enableTax ? profile.defaultTaxPercentage : 0;
-
-    // Initialize DOM inputs
-    document.getElementById('editorMemoNumber').value = state.memoNumber;
-    document.getElementById('editorDate').value = state.date;
-    document.getElementById('editorDueNote').value = 'Carry Forward';
-
-    // Top Navigation Listeners
-    document.getElementById('btnNewMemo')?.addEventListener('click', createNewMemo);
-    document.getElementById('btnSaveMemo')?.addEventListener('click', () => saveCurrentMemo(false));
-    document.getElementById('btnPrintMemo')?.addEventListener('click', () => saveCurrentMemo(true));
-    document.getElementById('btnOpenHistory')?.addEventListener('click', openHistoryDrawer);
-    document.getElementById('btnOpenCustomers')?.addEventListener('click', openCustomerModal);
-    document.getElementById('btnOpenRates')?.addEventListener('click', openRatesModal);
-    document.getElementById('btnOpenSettings')?.addEventListener('click', openSettingsModal);
-    document.getElementById('btnOpenBackup')?.addEventListener('click', openBackupModal);
-    document.getElementById('btnOpenShortcuts')?.addEventListener('click', () => {
-      document.getElementById('shortcutsModal')?.classList.remove('hidden');
-    });
-
-    // Theme Switchers
-    document.getElementById('themeSelectTraditional')?.addEventListener('click', function () {
-      state.previewTheme = 'traditional';
-      this.classList.add('bg-red-900', 'text-white');
-      this.classList.remove('bg-gray-100', 'text-gray-700');
-      document.getElementById('themeSelectModern')?.classList.remove('bg-red-900', 'text-white');
-      document.getElementById('themeSelectModern')?.classList.add('bg-gray-100', 'text-gray-700');
-      updateLiveCalculations();
-    });
-
-    document.getElementById('themeSelectModern')?.addEventListener('click', function () {
-      state.previewTheme = 'modern';
-      this.classList.add('bg-red-900', 'text-white');
-      this.classList.remove('bg-gray-100', 'text-gray-700');
-      document.getElementById('themeSelectTraditional')?.classList.remove('bg-red-900', 'text-white');
-      document.getElementById('themeSelectTraditional')?.classList.add('bg-gray-100', 'text-gray-700');
-      updateLiveCalculations();
-    });
-
-    // Retail vs Wholesale Mode
-    document.getElementById('rateModeToggle')?.addEventListener('change', function () {
-      state.isWholesaleMode = this.checked;
-      showToast(`Pricing mode: ${state.isWholesaleMode ? 'Wholesale (थोक मूल्य)' : 'Retail (खुदरा मूल्य)'}`, 'info');
-      updateLiveCalculations();
-    });
-
-    // Add Row Button
-    document.getElementById('btnAddRow')?.addEventListener('click', function () {
-      state.items.push(createItem(state.items.length + 1, '', 1, 0));
-      renderEditorItems();
-      updateLiveCalculations();
-    });
-
-    // Inputs Binding
-    document.getElementById('editorMemoNumber')?.addEventListener('input', function () {
-      state.memoNumber = this.value;
-      updateLiveCalculations();
-    });
-
-    document.getElementById('editorDate')?.addEventListener('input', function () {
-      state.date = this.value;
-      updateLiveCalculations();
-    });
-
-    document.getElementById('editorCustomerAddress')?.addEventListener('input', function () {
-      state.customerAddress = this.value;
-      updateLiveCalculations();
-    });
-
-    document.getElementById('editorPreviousDues')?.addEventListener('input', function () {
-      state.previousDues = parseFloat(this.value) || 0;
-      updateLiveCalculations();
-    });
-
-    document.getElementById('editorDiscount')?.addEventListener('input', function () {
-      state.discount = parseFloat(this.value) || 0;
-      updateLiveCalculations();
-    });
-
-    document.getElementById('editorDiscountType')?.addEventListener('change', function () {
-      state.discountType = this.value;
-      updateLiveCalculations();
-    });
-
-    document.getElementById('editorTax')?.addEventListener('input', function () {
-      state.taxPercentage = parseFloat(this.value) || 0;
-      updateLiveCalculations();
-    });
-
-    document.getElementById('editorPaidAmount')?.addEventListener('input', function () {
-      state.hasCustomPayment = true;
-      state.paidAmount = parseFloat(this.value) || 0;
-      updateLiveCalculations();
-    });
-
-    document.getElementById('editorPaymentMethod')?.addEventListener('change', function () {
-      state.paymentMethod = this.value;
-      updateLiveCalculations();
-    });
-
-    document.getElementById('editorDueNote')?.addEventListener('input', function () {
-      state.paymentStatusNote = this.value;
-      updateLiveCalculations();
-    });
-
-    // Close buttons
-    document.querySelectorAll('.btn-close-modal').forEach(b => b.addEventListener('click', closeAllModals));
-
-    // History filter/search
-    document.getElementById('historySearchInput')?.addEventListener('input', renderHistoryList);
-    document.getElementById('historyFilterSelect')?.addEventListener('change', renderHistoryList);
-
-    // Customer search & add
-    document.getElementById('customerSearchInput')?.addEventListener('input', renderCustomerList);
-    document.getElementById('btnAddNewCustomerModal')?.addEventListener('click', async function () {
-      const name = prompt('Customer Name:');
-      if (!name) return;
-      const phone = prompt('Mobile Number:') || '';
-      const address = prompt('Address:') || '';
-      await window.CashmemoDB.saveCustomer({ name, phoneNumber: phone, address });
-      renderCustomerList();
-      showToast(`Added customer ${name}`, 'success');
-    });
-
-    // Rate search & add
-    document.getElementById('ratesSearchInput')?.addEventListener('input', renderRatesList);
-    document.getElementById('btnAddNewRateModal')?.addEventListener('click', async function () {
-      const name = prompt('Plant / Item Name:');
-      if (!name) return;
-      const retail = Number(prompt('Retail Price (₹):') || 0);
-      const wholesale = Number(prompt('Wholesale Price (₹):') || 0);
-      const category = prompt('Category (e.g. फूल, फलदार पौधे, गमला):') || 'Plants';
-      await window.CashmemoDB.saveRate({ name, retailPrice: retail, wholesalePrice: wholesale, category });
-      renderRatesList();
-      showToast(`Added ${name} to plant catalog!`, 'success');
-    });
-
-    // Settings save
-    document.getElementById('btnSaveSettings')?.addEventListener('click', saveSettings);
-
-    // Backup & Restore
-    document.getElementById('btnDownloadBackup')?.addEventListener('click', downloadBackupJson);
-    document.getElementById('backupFileInput')?.addEventListener('change', function () {
-      if (this.files && this.files[0]) restoreBackupJson(this.files[0]);
-    });
-
-    // Settle due action
-    document.getElementById('btnConfirmSettle')?.addEventListener('click', async function () {
-      const modal = document.getElementById('paymentSettleModal');
-      const custId = modal.dataset.customerId;
-      const amt = parseFloat(document.getElementById('settleAmountInput').value) || 0;
-      const method = document.getElementById('settlePaymentMethod').value;
-      const note = document.getElementById('settleNoteInput').value;
-
-      await window.CashmemoDB.recordCustomerPayment(custId, amt, method, note);
-      modal.classList.add('hidden');
-      renderCustomerList();
-      updateLiveCalculations();
-      showToast(`Recorded payment of ₹${amt}`, 'success');
-    });
-
-    // Initialize Autocomplete, Items, and Hotkeys
-    initCustomerAutocomplete();
-    renderEditorItems();
-    updateLiveCalculations();
-
-    window.KeyboardShortcuts.init({
-      onSaveAndPrint: () => saveCurrentMemo(true),
-      onSaveOnly: () => saveCurrentMemo(false),
-      onNewRow: () => {
-        state.items.push(createItem(state.items.length + 1, '', 1, 0));
-        renderEditorItems();
-        updateLiveCalculations();
-        showToast('Inserted new item row (Alt+N)', 'info');
-      },
-      onToggleHistory: openHistoryDrawer,
-      onToggleRates: openRatesModal,
-      onToggleCustomers: openCustomerModal,
-      onEscape: closeAllModals
-    });
+  // =========================================================================
+  // Boot
+  // =========================================================================
+  async function bootstrap() {
+    DB.onConnectionStatusChange(updateConnectionChip);
+    bindEvents();
+    resetBlankMemo();
+    const conn = await DB.initDatabase();
+    updateConnectionChip(conn);
+    updateNavbarShopInfo();
+    updateLedgerTabCounts();
+    if (!state.currentMemoId && !hasUnsavedDraftContent()) {
+      resetBlankMemo();
+    } else {
+      recalculateTotalsAndRender();
+    }
   }
 
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', init);
+    document.addEventListener('DOMContentLoaded', bootstrap);
   } else {
-    init();
+    bootstrap();
   }
-
-})(window, document);
+})();
