@@ -11,17 +11,23 @@
   const EditorLogic = window.CashmemoEditorLogic;
   const LedgerLogic = window.CashmemoLedgerLogic;
   const HistoryLogic = window.CashmemoHistoryLogic;
+  const NotesLogic = window.CashmemoNotesLogic;
 
   // =========================================================================
   // Application State
   // =========================================================================
   const state = {
-    currentView: 'review',       // 'review' | 'ledger' | 'scan' | 'history' | 'settings'
+    currentView: 'review',       // 'review' | 'ledger' | 'scan' | 'history' | 'notes' | 'settings'
     ledgerTab: 'customers',      // 'customers' | 'rates'
     customerFilterMode: 'ALL',   // 'ALL' | 'DUE'
     profilePaymentsExpanded: false,
     settleState: null,
     historyTab: 'sales',         // 'sales' | 'orders'
+    notesTab: 'notes',           // 'notes' | 'todos'
+    todoFilter: 'ALL',           // 'ALL' | 'PENDING' | 'OVERDUE' | 'DONE'
+    noteEditorDraft: null,
+    noteEditorBaseline: null,
+    todoEditorDraft: null,
     currentMemoId: null,
     createdAt: null,
     memoType: 'CASH',            // 'CASH' | 'ORDER'
@@ -177,9 +183,15 @@
       closeConfirmDialog();
       return true;
     }
+    const noteModal = $('#noteEditorModal');
+    if (noteModal && !noteModal.classList.contains('hidden')) {
+      closeNoteEditorWithGuard();
+      return true;
+    }
     const order = [
       'replaceConfirmModal',
       'unsavedSettingsModal',
+      'todoEditorModal',
       'geminiKeyModal',
       'aiScanReviewModal',
       'aiPasteMemoModal',
@@ -272,12 +284,14 @@
     const viewReview = $('#viewReview');
     const viewLedger = $('#viewLedger');
     const viewHistory = $('#viewHistory');
+    const viewNotes = $('#viewNotes');
     const viewScan = $('#viewScan');
     const viewSettings = $('#viewSettings');
     const btnReview = $('#btnNavReview');
     const btnLedger = $('#btnNavLedger');
     const btnScan = $('#btnNavScan');
     const btnHistory = $('#btnOpenHistory');
+    const btnNotes = $('#btnNavNotes');
     const btnSettings = $('#btnOpenSettings');
 
     const navInactive = 'px-2.5 py-1.5 bg-white/10 hover:bg-white/20 rounded-md text-white text-xs font-semibold transition-colors';
@@ -286,12 +300,14 @@
     viewReview.classList.add('hidden');
     viewLedger.classList.add('hidden');
     viewHistory?.classList.add('hidden');
+    viewNotes?.classList.add('hidden');
     viewScan?.classList.add('hidden');
     viewSettings?.classList.add('hidden');
     btnReview.className = navInactive;
     btnLedger.className = navInactive;
     if (btnScan) btnScan.className = navInactive;
     if (btnHistory) btnHistory.className = navInactive;
+    if (btnNotes) btnNotes.className = navInactive;
     if (btnSettings) btnSettings.className = navInactive;
 
     if (viewName === 'ledger') {
@@ -307,6 +323,10 @@
       if (btnHistory) btnHistory.className = navActive;
       state.expandedHistoryDates = {};
       renderHistoryView();
+    } else if (viewName === 'notes') {
+      viewNotes?.classList.remove('hidden');
+      if (btnNotes) btnNotes.className = navActive;
+      renderNotesView();
     } else if (viewName === 'settings') {
       viewSettings?.classList.remove('hidden');
       if (btnSettings) btnSettings.className = navActive;
@@ -2873,6 +2893,478 @@
   }
 
   // =========================================================================
+  // Notes & To-Do Tasks View + Editors (Mirrors NotesScreen & NotesViewModel)
+  // =========================================================================
+  function updateNotesTabAndFilterUi(counts) {
+    const isTodos = state.notesTab === 'todos';
+    const tabNotes = $('#tabNotesGeneral');
+    const tabTodos = $('#tabNotesTodos');
+    if (tabNotes && counts) tabNotes.textContent = `General Notes (${counts.totalNotesCount})`;
+    if (tabTodos && counts) tabTodos.textContent = `To-Do (${counts.pendingTodosCount})`;
+    if (tabNotes && tabTodos) {
+      tabNotes.className = !isTodos
+        ? 'py-2.5 px-3 text-xs sm:text-sm font-bold text-[#8B1527] border-b-2 border-[#8B1527] transition-colors truncate'
+        : 'py-2.5 px-3 text-xs sm:text-sm font-bold text-gray-500 border-b-2 border-transparent hover:text-[#8B1527] transition-colors truncate';
+      tabTodos.className = isTodos
+        ? 'py-2.5 px-3 text-xs sm:text-sm font-bold text-[#8B1527] border-b-2 border-[#8B1527] transition-colors truncate'
+        : 'py-2.5 px-3 text-xs sm:text-sm font-bold text-gray-500 border-b-2 border-transparent hover:text-[#8B1527] transition-colors truncate';
+    }
+    $('#notesGeneralPane')?.classList.toggle('hidden', isTodos);
+    $('#notesTodosPane')?.classList.toggle('hidden', !isTodos);
+
+    const searchInp = $('#notesSearchInput');
+    if (searchInp) {
+      searchInp.placeholder = isTodos ? 'Search tasks or date...' : 'Search notes or customer...';
+    }
+    const fab = $('#btnNotesFab');
+    if (fab) {
+      const fabLabel = isTodos ? 'New Task' : 'New Note';
+      fab.title = fabLabel;
+      fab.setAttribute('aria-label', fabLabel);
+    }
+
+    const overdueBtn = $('#btnTodoFilterOverdue');
+    if (overdueBtn && counts) {
+      overdueBtn.textContent = counts.overdueTodosCount > 0 ? `Overdue (${counts.overdueTodosCount})` : 'Overdue';
+    }
+    document.querySelectorAll('.todo-filter-chip').forEach(btn => {
+      const active = (btn.dataset.todoFilter || 'ALL') === (state.todoFilter || 'ALL');
+      btn.className = active
+        ? 'todo-filter-chip px-3 py-1 rounded-full font-bold bg-[#8B1527] text-white'
+        : 'todo-filter-chip px-3 py-1 rounded-full font-semibold bg-gray-100 text-gray-700 hover:bg-gray-200';
+    });
+  }
+
+  function renderNotesView() {
+    const q = $('#notesSearchInput')?.value || '';
+    if ($('#btnClearNotesSearch')) {
+      $('#btnClearNotesSearch').classList.toggle('hidden', !q.trim());
+    }
+
+    const allNotes = DB.getAllNotes ? DB.getAllNotes() : [];
+    const allTodos = DB.getAllTodos ? DB.getAllTodos() : [];
+    const todayEpochDay = Domain.DateUtils.todayEpochDay();
+    const counts = NotesLogic
+      ? NotesLogic.computeNotesCounts(allNotes, allTodos, todayEpochDay)
+      : { totalNotesCount: allNotes.length, pendingTodosCount: 0, overdueTodosCount: 0 };
+
+    updateNotesTabAndFilterUi(counts);
+
+    // Render General Notes
+    const notesContainer = $('#notesListContainer');
+    if (notesContainer) {
+      notesContainer.innerHTML = '';
+      const filteredNotes = NotesLogic ? NotesLogic.filterAndSortNotes(allNotes, q) : allNotes;
+      if (filteredNotes.length === 0) {
+        notesContainer.innerHTML = `
+          <div class="bg-white rounded-xl border border-[#E2D9D0] p-10 text-center text-xs text-[#6B5F63]">
+            No general notes yet. Tap + to create one.
+          </div>
+        `;
+      } else {
+        filteredNotes.forEach(note => {
+          const isPinned = Boolean(note.isPinned);
+          const card = document.createElement('div');
+          card.className = isPinned
+            ? 'p-3 rounded-xl border border-[#8B1527]/45 bg-[#FDF2F4]/40 cursor-pointer space-y-1.5 transition-colors hover:border-[#8B1527]'
+            : 'p-3 rounded-xl border border-[#E2D9D0] bg-[#FFFDF9] cursor-pointer space-y-1.5 transition-colors hover:border-[#8B1527]/50';
+          card.innerHTML = `
+            <div class="flex items-start justify-between gap-2">
+              <div class="font-bold text-sm text-[#1F1A1C] truncate flex-1">${escapeHtml(note.title || 'Untitled Note')}</div>
+              <div class="flex items-center gap-1 shrink-0">
+                <button type="button" class="btn-note-pin p-1.5 rounded-lg hover:bg-gray-100 text-xs ${isPinned ? 'text-[#8B1527] font-bold' : 'text-gray-400 opacity-70'}" title="${isPinned ? 'Unpin Note' : 'Pin Note'}" aria-label="${isPinned ? 'Unpin Note' : 'Pin Note'}">
+                  📌
+                </button>
+                <button type="button" class="btn-note-del p-1.5 rounded-lg hover:bg-red-50 text-[#C62828] text-xs" title="Delete Note" aria-label="Delete Note">
+                  🗑️
+                </button>
+              </div>
+            </div>
+            ${note.customerName ? `<div><span class="inline-block px-2 py-0.5 rounded-lg bg-[#E6F4EA] text-[#1B6B3A] text-[11px] font-semibold">${escapeHtml(note.customerName)}</span></div>` : ''}
+            ${note.body ? `<div class="text-xs text-[#6B5F63] line-clamp-3 whitespace-pre-wrap">${escapeHtml(note.body)}</div>` : ''}
+          `;
+
+          card.addEventListener('click', () => openNoteEditorModal(note));
+          card.querySelector('.btn-note-pin')?.addEventListener('click', async (e) => {
+            e.stopPropagation();
+            await DB.togglePinNote(note.id);
+            renderNotesView();
+          });
+          card.querySelector('.btn-note-del')?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            showConfirmDialog({
+              title: 'Delete Note?',
+              message: `Remove "${note.title || 'Untitled Note'}"?`,
+              okLabel: 'Delete',
+              okClass: 'bg-[#C62828] text-white',
+              onConfirm: async () => {
+                await DB.deleteNote(note.id);
+                renderNotesView();
+                showToast('Note deleted', 'info');
+              }
+            });
+          });
+          notesContainer.appendChild(card);
+        });
+      }
+    }
+
+    // Render To-Do Tasks grouped into Android sections
+    const todosContainer = $('#todosListContainer');
+    if (todosContainer) {
+      todosContainer.innerHTML = '';
+      const sortedTodos = NotesLogic
+        ? NotesLogic.filterAndSortTodos(allTodos, q, state.todoFilter || 'ALL', todayEpochDay)
+        : allTodos;
+      const sections = NotesLogic ? NotesLogic.bucketTodosForDisplay(sortedTodos, todayEpochDay) : [];
+
+      if (sections.length === 0) {
+        todosContainer.innerHTML = `
+          <div class="bg-white rounded-xl border border-[#E2D9D0] p-10 text-center text-xs text-[#6B5F63]">
+            No tasks match your filter. Tap + to add one.
+          </div>
+        `;
+      } else {
+        const toneTitleClass = {
+          red: 'text-[#C62828]',
+          green: 'text-[#1B6B3A]',
+          amber: 'text-amber-800',
+          maroon: 'text-[#8B1527]',
+          muted: 'text-[#6B5F63]'
+        };
+        sections.forEach(section => {
+          const hdr = document.createElement('div');
+          hdr.className = `text-xs font-extrabold pt-1 ${toneTitleClass[section.tone] || 'text-[#6B5F63]'}`;
+          hdr.textContent = `${section.title} (${section.tasks.length})`;
+          todosContainer.appendChild(hdr);
+
+          section.tasks.forEach(task => {
+            const isOverdue = !task.isDone && Domain.DateUtils.isOverdue(task.dueDate, todayEpochDay);
+            const pri = Domain.parseTodoPriority(task.priority);
+            const priBadge = pri === 'HIGH'
+              ? 'bg-[#FFF1F2] text-[#C62828]'
+              : pri === 'LOW'
+                ? 'bg-[#E6F4EA] text-[#1B6B3A]'
+                : 'bg-amber-100 text-amber-900';
+            const priLabel = pri === 'HIGH' ? 'High' : pri === 'LOW' ? 'Low' : 'Medium';
+
+            const card = document.createElement('div');
+            card.className = `p-2.5 rounded-xl border ${isOverdue ? 'border-[#C62828]/45' : 'border-[#E2D9D0]'} bg-[#FFFDF9] flex items-center gap-2.5 cursor-pointer hover:border-[#8B1527]/50 transition-colors`;
+            card.innerHTML = `
+              <input type="checkbox" class="todo-done-chk w-4 h-4 rounded text-[#1B6B3A] shrink-0 cursor-pointer" ${task.isDone ? 'checked' : ''} aria-label="Toggle task done" />
+              <div class="min-w-0 flex-1 space-y-1">
+                <div class="text-xs font-semibold ${task.isDone ? 'line-through text-[#6B5F63]' : 'text-[#1F1A1C]'} truncate">
+                  ${escapeHtml(task.title)}
+                </div>
+                <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+                  <span class="px-1.5 py-0.5 rounded-lg text-[10px] font-bold ${priBadge}">${priLabel}</span>
+                  ${task.dueDate ? `<span class="${isOverdue ? 'font-bold text-[#C62828]' : 'text-[#6B5F63]'}">${isOverdue ? `Overdue: ${escapeHtml(task.dueDate)}` : escapeHtml(task.dueDate)}</span>` : ''}
+                  ${task.customerName ? `<span class="text-[#1B6B3A] font-medium truncate">• ${escapeHtml(task.customerName)}</span>` : ''}
+                </div>
+              </div>
+              <button type="button" class="btn-todo-del p-1.5 rounded-lg hover:bg-red-50 text-[#C62828] text-xs shrink-0" title="Delete Task" aria-label="Delete Task">
+                🗑️
+              </button>
+            `;
+
+            card.addEventListener('click', () => openTodoEditorModal(task));
+            card.querySelector('.todo-done-chk')?.addEventListener('click', async (e) => {
+              e.stopPropagation();
+              await DB.toggleTodoDone(task.id);
+              renderNotesView();
+            });
+            card.querySelector('.btn-todo-del')?.addEventListener('click', (e) => {
+              e.stopPropagation();
+              showConfirmDialog({
+                title: 'Delete Task?',
+                message: `Remove "${task.title}"?`,
+                okLabel: 'Delete',
+                okClass: 'bg-[#C62828] text-white',
+                onConfirm: async () => {
+                  await DB.deleteTodo(task.id);
+                  renderNotesView();
+                  showToast('Task deleted', 'info');
+                }
+              });
+            });
+
+            todosContainer.appendChild(card);
+          });
+        });
+      }
+    }
+  }
+
+  function syncNoteEditorUi() {
+    const d = state.noteEditorDraft;
+    if (!d) return;
+    $('#noteEditorTitleHeading').textContent = d.id ? 'Edit Note' : 'New Note';
+    const pinBtn = $('#btnNoteTogglePin');
+    if (pinBtn) {
+      pinBtn.className = d.isPinned
+        ? 'p-2 rounded-full border border-[#8B1527] bg-[#FDF2F4] text-[#8B1527] text-sm font-bold'
+        : 'p-2 rounded-full border border-gray-300 bg-white hover:bg-gray-50 text-gray-400 text-sm opacity-75';
+      pinBtn.title = d.isPinned ? 'Unpin' : 'Pin';
+    }
+    const clearCustBtn = $('#btnNoteClearCustomer');
+    if (clearCustBtn) {
+      clearCustBtn.classList.toggle('hidden', !String(d.customerName || '').trim());
+    }
+    const canSave = Boolean(String(d.title || '').trim() || String(d.body || '').trim());
+    if ($('#btnSaveNoteEditor')) $('#btnSaveNoteEditor').disabled = !canSave;
+  }
+
+  function isNoteEditorDirty() {
+    const d = state.noteEditorDraft;
+    const b = state.noteEditorBaseline;
+    if (!d || !b) return false;
+    return d.title !== b.title || d.body !== b.body || d.customerName !== b.customerName || d.isPinned !== b.isPinned;
+  }
+
+  function openNoteEditorModal(note = null) {
+    const draft = {
+      id: note?.id || null,
+      createdAt: note?.createdAt || null,
+      title: String(note?.title || ''),
+      body: String(note?.body || ''),
+      customerId: String(note?.customerId || ''),
+      customerName: String(note?.customerName || ''),
+      isPinned: Boolean(note?.isPinned)
+    };
+    state.noteEditorDraft = { ...draft };
+    state.noteEditorBaseline = { ...draft };
+    $('#noteEditTitle').value = draft.title;
+    $('#noteEditCustomerName').value = draft.customerName;
+    $('#noteEditBody').value = draft.body;
+    $('#noteCustomerSuggestions')?.classList.add('hidden');
+    syncNoteEditorUi();
+    openModal('noteEditorModal');
+  }
+
+  function closeNoteEditorWithGuard() {
+    if (isNoteEditorDirty()) {
+      showConfirmDialog({
+        title: 'Discard changes?',
+        message: 'You have unsaved edits in this note.',
+        okLabel: 'Discard',
+        okClass: 'bg-[#C62828] text-white',
+        onConfirm: () => {
+          state.noteEditorDraft = null;
+          state.noteEditorBaseline = null;
+          closeModal('noteEditorModal');
+        }
+      });
+      return;
+    }
+    state.noteEditorDraft = null;
+    state.noteEditorBaseline = null;
+    closeModal('noteEditorModal');
+  }
+
+  function renderNoteCustomerSuggestions() {
+    const box = $('#noteCustomerSuggestions');
+    const d = state.noteEditorDraft;
+    if (!box || !d) return;
+    const q = String(d.customerName || '').trim().toLowerCase();
+    if (!q) {
+      box.classList.add('hidden');
+      box.innerHTML = '';
+      return;
+    }
+    const matches = DB.getAllCustomers()
+      .filter(c => String(c.name || '').toLowerCase().includes(q) || String(c.phoneNumber || '').toLowerCase().includes(q))
+      .slice(0, 5);
+    if (matches.length === 0) {
+      box.classList.add('hidden');
+      box.innerHTML = '';
+      return;
+    }
+    box.innerHTML = '';
+    matches.forEach(c => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'w-full px-3 py-2 text-left hover:bg-[#FDF2F4] flex items-center justify-between border-b last:border-b-0 border-gray-100';
+      btn.innerHTML = `<span class="font-semibold text-[#1F1A1C]">${escapeHtml(c.name)}</span><span class="text-[11px] text-[#6B5F63]">${escapeHtml(c.phoneNumber || '')}</span>`;
+      btn.addEventListener('click', () => {
+        d.customerId = c.id;
+        d.customerName = c.name;
+        $('#noteEditCustomerName').value = c.name;
+        box.classList.add('hidden');
+        syncNoteEditorUi();
+      });
+      box.appendChild(btn);
+    });
+    box.classList.remove('hidden');
+  }
+
+  async function saveNoteFromModal() {
+    const d = state.noteEditorDraft;
+    if (!d) return;
+    if (!String(d.title || '').trim() && !String(d.body || '').trim()) return;
+    try {
+      await DB.saveNote({
+        id: d.id || undefined,
+        createdAt: d.createdAt || Date.now(),
+        title: String(d.title || '').trim(),
+        body: String(d.body || '').replace(/\s+$/, ''),
+        customerId: d.customerId || '',
+        customerName: String(d.customerName || '').trim(),
+        isPinned: Boolean(d.isPinned)
+      });
+      state.noteEditorDraft = null;
+      state.noteEditorBaseline = null;
+      closeModal('noteEditorModal');
+      renderNotesView();
+      showToast('Note saved', 'success');
+    } catch (e) {
+      showToast(`Save failed: ${e.message}`, 'error');
+    }
+  }
+
+  function syncTodoEditorUi() {
+    const d = state.todoEditorDraft;
+    if (!d) return;
+    $('#todoEditorTitleHeading').textContent = d.id ? 'Edit Task' : 'New Task';
+    document.querySelectorAll('.todo-priority-chip').forEach(btn => {
+      const active = btn.dataset.priority === d.priority;
+      btn.className = active
+        ? 'todo-priority-chip py-1.5 rounded-full font-bold border border-[#8B1527] bg-[#8B1527] text-white'
+        : 'todo-priority-chip py-1.5 rounded-full font-semibold border border-gray-300 bg-white text-gray-700 hover:bg-gray-50';
+    });
+    const disp = $('#todoDueDateDisplay');
+    const clrBtn = $('#btnClearTodoDueDate');
+    const picker = $('#todoDueDatePicker');
+    if (disp) {
+      const cleanDue = String(d.dueDate || '').trim();
+      if (cleanDue) {
+        disp.textContent = cleanDue;
+        disp.className = 'text-xs font-semibold text-[#1F1A1C]';
+      } else {
+        disp.textContent = 'Tap to pick date';
+        disp.className = 'text-xs text-[#6B5F63]';
+      }
+      if (clrBtn) clrBtn.classList.toggle('hidden', !cleanDue);
+      if (picker) picker.value = ddMmYyyyToIsoDate(cleanDue);
+    }
+    if ($('#btnSaveTodoEditor')) {
+      $('#btnSaveTodoEditor').disabled = !String(d.title || '').trim();
+    }
+  }
+
+  function renderTodoCustomerSuggestions() {
+    const box = $('#todoCustomerSuggestions');
+    const d = state.todoEditorDraft;
+    if (!box || !d) return;
+    const q = String(d.customerName || '').trim().toLowerCase();
+    if (!q) {
+      box.classList.add('hidden');
+      box.innerHTML = '';
+      return;
+    }
+    const matches = DB.getAllCustomers()
+      .filter(c => String(c.name || '').toLowerCase().includes(q) || String(c.phoneNumber || '').toLowerCase().includes(q))
+      .slice(0, 4);
+    if (matches.length === 0) {
+      box.classList.add('hidden');
+      box.innerHTML = '';
+      return;
+    }
+    box.innerHTML = '';
+    matches.forEach(c => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'w-full px-3 py-2 text-left hover:bg-[#FDF2F4] flex items-center justify-between border-b last:border-b-0 border-gray-100';
+      btn.innerHTML = `<span class="font-medium text-[#1F1A1C]">${escapeHtml(c.name)}</span><span class="text-[11px] text-[#6B5F63]">${escapeHtml(c.phoneNumber || '')}</span>`;
+      btn.addEventListener('click', () => {
+        d.customerId = c.id;
+        d.customerName = c.name;
+        $('#todoEditCustomerName').value = c.name;
+        box.classList.add('hidden');
+      });
+      box.appendChild(btn);
+    });
+    box.classList.remove('hidden');
+  }
+
+  function openTodoEditorModal(todo = null) {
+    const draft = {
+      id: todo?.id || null,
+      createdAt: todo?.createdAt || null,
+      isDone: Boolean(todo?.isDone),
+      doneAt: Number(todo?.doneAt) || 0,
+      title: String(todo?.title || ''),
+      dueDate: String(todo?.dueDate || ''),
+      priority: Domain.parseTodoPriority(todo?.priority),
+      customerId: String(todo?.customerId || ''),
+      customerName: String(todo?.customerName || '')
+    };
+    state.todoEditorDraft = draft;
+    $('#todoEditTitle').value = draft.title;
+    $('#todoEditCustomerName').value = draft.customerName;
+    $('#todoCustomerSuggestions')?.classList.add('hidden');
+
+    const quickWrap = $('#todoQuickRemindersWrap');
+    const quickList = $('#todoQuickRemindersList');
+    const pendingOrders = (DB.getAllOrders ? DB.getAllOrders() : [])
+      .filter(o => Domain.parseOrderStatus(o.orderStatus) === 'PENDING')
+      .slice(0, 8);
+    if (quickWrap && quickList) {
+      if (!draft.id && pendingOrders.length > 0) {
+        quickWrap.classList.remove('hidden');
+        quickList.innerHTML = '';
+        pendingOrders.forEach(order => {
+          const chip = document.createElement('button');
+          chip.type = 'button';
+          chip.className = 'px-2.5 py-1 rounded-full border border-[#8B1527]/35 bg-[#FDF2F4] text-[#8B1527] text-[11px] font-semibold hover:bg-[#8B1527] hover:text-white transition-colors';
+          chip.textContent = `#${order.memoNumber || ''} ${order.customerName || 'Order'}`;
+          chip.addEventListener('click', () => {
+            const rem = NotesLogic.buildOrderReminderFields(order);
+            draft.title = rem.title;
+            draft.dueDate = rem.dueDate;
+            draft.priority = rem.priority;
+            draft.customerName = rem.customerName;
+            draft.customerId = '';
+            $('#todoEditTitle').value = draft.title;
+            $('#todoEditCustomerName').value = draft.customerName;
+            syncTodoEditorUi();
+          });
+          quickList.appendChild(chip);
+        });
+      } else {
+        quickWrap.classList.add('hidden');
+        quickList.innerHTML = '';
+      }
+    }
+
+    syncTodoEditorUi();
+    openModal('todoEditorModal');
+  }
+
+  async function saveTodoFromModal() {
+    const d = state.todoEditorDraft;
+    if (!d || !String(d.title || '').trim()) return;
+    try {
+      await DB.saveTodo({
+        id: d.id || undefined,
+        createdAt: d.createdAt || Date.now(),
+        title: String(d.title || '').trim(),
+        dueDate: String(d.dueDate || '').trim(),
+        priority: d.priority,
+        customerId: d.customerId || '',
+        customerName: String(d.customerName || '').trim(),
+        isDone: Boolean(d.isDone),
+        doneAt: Number(d.doneAt) || 0
+      });
+      state.todoEditorDraft = null;
+      closeModal('todoEditorModal');
+      renderNotesView();
+      showToast('Task saved', 'success');
+    } catch (e) {
+      showToast(`Save failed: ${e.message}`, 'error');
+    }
+  }
+
+  // =========================================================================
   // Settings Screen (Collapsible Sections, Draft Snapshot & Save/Discard Guard)
   // =========================================================================
   function captureSettingsSnapshot(profile = DB.getBusinessProfile(), apiKey = DB.getGeminiApiKey()) {
@@ -3612,6 +4104,7 @@
     $('#btnPrintMemo')?.addEventListener('click', () => handleSaveMemo(true));
 
     $('#btnOpenHistory')?.addEventListener('click', openHistoryView);
+    $('#btnNavNotes')?.addEventListener('click', () => switchView('notes'));
     $('#btnOpenSettings')?.addEventListener('click', () => switchView('settings'));
     $('#btnSettingsBack')?.addEventListener('click', () => attemptLeaveSettings(() => switchView('review')));
     $('#btnOpenBackup')?.addEventListener('click', () => openModal('backupModal'));
@@ -3919,7 +4412,7 @@
     });
     $('#btnApplyAiReviewToEditor')?.addEventListener('click', applyAiScanReviewToBill);
 
-    // Browser Back button navigation (returns from Ledger/History/Scan to Review preserving draft)
+    // Browser Back button navigation (returns from Ledger/History/Scan/Notes to Review preserving draft)
     window.addEventListener('popstate', (e) => {
       if (closeTopModal()) {
         return;
@@ -3929,6 +4422,8 @@
         switchView('ledger', st.ledgerTab || 'customers', { fromPopstate: true });
       } else if (st.view === 'history') {
         switchView('history', state.ledgerTab, { fromPopstate: true });
+      } else if (st.view === 'notes') {
+        switchView('notes', state.ledgerTab, { fromPopstate: true });
       } else if (st.view === 'scan') {
         switchView('scan', state.ledgerTab, { fromPopstate: true });
       } else if (st.view === 'settings') {
@@ -3937,6 +4432,148 @@
         switchView('review', state.ledgerTab, { fromPopstate: true });
       }
     });
+
+    // Notes & To-Do view + modals
+    $('#tabNotesGeneral')?.addEventListener('click', () => {
+      state.notesTab = 'notes';
+      renderNotesView();
+    });
+    $('#tabNotesTodos')?.addEventListener('click', () => {
+      state.notesTab = 'todos';
+      renderNotesView();
+    });
+    const notesPagerEl = $('#notesPagerContainer');
+    if (notesPagerEl) {
+      let touchStartX = null;
+      let touchStartY = null;
+      notesPagerEl.addEventListener('touchstart', (e) => {
+        if (e.touches && e.touches.length === 1) {
+          touchStartX = e.touches[0].clientX;
+          touchStartY = e.touches[0].clientY;
+        }
+      }, { passive: true });
+      notesPagerEl.addEventListener('touchend', (e) => {
+        if (touchStartX === null || !e.changedTouches || e.changedTouches.length === 0) return;
+        const dx = e.changedTouches[0].clientX - touchStartX;
+        const dy = e.changedTouches[0].clientY - touchStartY;
+        touchStartX = null;
+        touchStartY = null;
+        if (Math.abs(dx) > 64 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+          const nextTab = dx < 0 ? 'todos' : 'notes';
+          if (state.notesTab !== nextTab) {
+            state.notesTab = nextTab;
+            renderNotesView();
+          }
+        }
+      }, { passive: true });
+    }
+    $('#notesSearchInput')?.addEventListener('input', renderNotesView);
+    $('#btnClearNotesSearch')?.addEventListener('click', () => {
+      if ($('#notesSearchInput')) $('#notesSearchInput').value = '';
+      renderNotesView();
+    });
+    document.querySelectorAll('.todo-filter-chip').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.todoFilter = btn.dataset.todoFilter || 'ALL';
+        renderNotesView();
+      });
+    });
+    $('#btnNotesFab')?.addEventListener('click', () => {
+      if (state.notesTab === 'todos') {
+        openTodoEditorModal(null);
+      } else {
+        openNoteEditorModal(null);
+      }
+    });
+
+    // Note Editor modal listeners
+    $('#btnCloseNoteEditor')?.addEventListener('click', closeNoteEditorWithGuard);
+    $('#btnNoteAppendDate')?.addEventListener('click', () => {
+      const d = state.noteEditorDraft;
+      if (!d) return;
+      const bodyEl = $('#noteEditBody');
+      const next = NotesLogic
+        ? NotesLogic.formatAppendDateLine(d.body, getTodayFormatted())
+        : `${d.body ? d.body + '\n' : ''}${getTodayFormatted()} — `;
+      d.body = next;
+      if (bodyEl) {
+        bodyEl.value = next;
+        bodyEl.focus();
+      }
+      syncNoteEditorUi();
+    });
+    $('#btnNoteTogglePin')?.addEventListener('click', () => {
+      if (!state.noteEditorDraft) return;
+      state.noteEditorDraft.isPinned = !state.noteEditorDraft.isPinned;
+      syncNoteEditorUi();
+    });
+    $('#noteEditTitle')?.addEventListener('input', (e) => {
+      autoCapitalizeSentencePreserveCaret(e.target);
+      if (state.noteEditorDraft) {
+        state.noteEditorDraft.title = e.target.value;
+        syncNoteEditorUi();
+      }
+    });
+    $('#noteEditCustomerName')?.addEventListener('input', (e) => {
+      autoCapitalizeWordsPreserveCaret(e.target);
+      if (state.noteEditorDraft) {
+        state.noteEditorDraft.customerName = e.target.value;
+        state.noteEditorDraft.customerId = '';
+        renderNoteCustomerSuggestions();
+        syncNoteEditorUi();
+      }
+    });
+    $('#btnNoteClearCustomer')?.addEventListener('click', () => {
+      if (!state.noteEditorDraft) return;
+      state.noteEditorDraft.customerName = '';
+      state.noteEditorDraft.customerId = '';
+      $('#noteEditCustomerName').value = '';
+      $('#noteCustomerSuggestions')?.classList.add('hidden');
+      syncNoteEditorUi();
+    });
+    $('#noteEditBody')?.addEventListener('input', (e) => {
+      if (state.noteEditorDraft) {
+        state.noteEditorDraft.body = e.target.value;
+        syncNoteEditorUi();
+      }
+    });
+    $('#btnSaveNoteEditor')?.addEventListener('click', saveNoteFromModal);
+
+    // To-Do Task Editor modal listeners
+    $('#todoEditTitle')?.addEventListener('input', (e) => {
+      autoCapitalizeSentencePreserveCaret(e.target);
+      if (state.todoEditorDraft) {
+        state.todoEditorDraft.title = e.target.value;
+        syncTodoEditorUi();
+      }
+    });
+    document.querySelectorAll('.todo-priority-chip').forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (!state.todoEditorDraft) return;
+        state.todoEditorDraft.priority = Domain.parseTodoPriority(btn.dataset.priority);
+        syncTodoEditorUi();
+      });
+    });
+    $('#todoDueDatePicker')?.addEventListener('change', (e) => {
+      if (!state.todoEditorDraft) return;
+      state.todoEditorDraft.dueDate = isoDateToDdMmYyyy(e.target.value || '');
+      syncTodoEditorUi();
+    });
+    $('#btnClearTodoDueDate')?.addEventListener('click', () => {
+      if (!state.todoEditorDraft) return;
+      state.todoEditorDraft.dueDate = '';
+      if ($('#todoDueDatePicker')) $('#todoDueDatePicker').value = '';
+      syncTodoEditorUi();
+    });
+    $('#todoEditCustomerName')?.addEventListener('input', (e) => {
+      autoCapitalizeWordsPreserveCaret(e.target);
+      if (state.todoEditorDraft) {
+        state.todoEditorDraft.customerName = e.target.value;
+        state.todoEditorDraft.customerId = '';
+        renderTodoCustomerSuggestions();
+      }
+    });
+    $('#btnSaveTodoEditor')?.addEventListener('click', saveTodoFromModal);
 
     // Theme selector
     $('#themeSelectTraditional')?.addEventListener('click', () => {
