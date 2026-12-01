@@ -9,6 +9,7 @@
   const Domain = window.CashmemoDomain;
   const DB = window.CashmemoDB;
   const EditorLogic = window.CashmemoEditorLogic;
+  const LedgerLogic = window.CashmemoLedgerLogic;
 
   // =========================================================================
   // Application State
@@ -16,6 +17,9 @@
   const state = {
     currentView: 'review',       // 'review' | 'ledger' | 'scan' | 'history' | 'settings'
     ledgerTab: 'customers',      // 'customers' | 'rates'
+    customerFilterMode: 'ALL',   // 'ALL' | 'DUE'
+    profilePaymentsExpanded: false,
+    settleState: null,
     historyTab: 'sales',         // 'sales' | 'orders'
     currentMemoId: null,
     createdAt: null,
@@ -1655,9 +1659,25 @@
   function getBillsForCustomer(cust) {
     if (!cust) return [];
     const cashMemos = DB.getAllCashMemos ? DB.getAllCashMemos() : DB.getAllMemos().filter(b => Domain.parseMemoType(b.memoType) !== 'ORDER');
+    if (LedgerLogic) {
+      return LedgerLogic.filterBillsForCustomer(cust, cashMemos);
+    }
     return cashMemos.filter(bill =>
       Domain.CustomerMatcher.matches(bill.customerName, bill.customerMobile, cust.name, cust.phoneNumber)
     );
+  }
+
+  function renderCustomerFilterChipsUi(summary) {
+    const allBtn = $('#btnCustFilterAll');
+    const dueBtn = $('#btnCustFilterDue');
+    if (allBtn && summary) allBtn.textContent = `All (${summary.totalCount})`;
+    if (dueBtn && summary) dueBtn.textContent = `Due (${summary.dueCount})`;
+    document.querySelectorAll('.cust-filter-chip').forEach(btn => {
+      const active = (btn.dataset.filter || 'ALL') === (state.customerFilterMode || 'ALL');
+      btn.className = active
+        ? 'cust-filter-chip px-3 py-1 rounded-full text-xs font-bold bg-[#8B1527] text-white'
+        : 'cust-filter-chip px-3 py-1 rounded-full text-xs font-semibold bg-gray-100 text-gray-700 hover:bg-gray-200';
+    });
   }
 
   function renderCustomerList() {
@@ -1665,21 +1685,38 @@
     if (!container) return;
     updateLedgerTabCounts();
 
-    const q = String($('#customerSearchInput')?.value || '').trim().toLowerCase();
-    let list = DB.getAllCustomers();
-    if (q) {
-      list = list.filter(c =>
-        String(c.name || '').toLowerCase().includes(q) ||
-        String(c.phoneNumber || '').toLowerCase().includes(q) ||
-        String(c.address || '').toLowerCase().includes(q)
-      );
-    }
+    const allCustomers = DB.getAllCustomers();
+    const summary = LedgerLogic ? LedgerLogic.computeCustomersSummary(allCustomers) : {
+      totalCount: allCustomers.length,
+      dueCount: allCustomers.filter(c => (Number(c.outstandingBalance) || 0) > 0.009).length,
+      totalBilled: allCustomers.reduce((s, c) => s + (Number(c.totalPurchased) || 0), 0),
+      totalDue: allCustomers.reduce((s, c) => s + Math.max(0, Number(c.outstandingBalance) || 0), 0)
+    };
+    if ($('#custKpiCountLabel')) $('#custKpiCountLabel').textContent = `Customers (${summary.totalCount})`;
+    if ($('#custKpiDueCount')) $('#custKpiDueCount').textContent = `${summary.dueCount} Due`;
+    if ($('#custKpiBilled')) $('#custKpiBilled').textContent = formatInr(summary.totalBilled);
+    if ($('#custKpiBalanceDue')) $('#custKpiBalanceDue').textContent = formatInr(summary.totalDue);
+    renderCustomerFilterChipsUi(summary);
+
+    const q = String($('#customerSearchInput')?.value || '').trim();
+    const list = LedgerLogic
+      ? LedgerLogic.filterCustomers(allCustomers, q, state.customerFilterMode)
+      : allCustomers.filter(c => {
+        if (state.customerFilterMode === 'DUE' && (Number(c.outstandingBalance) || 0) <= 0.009) return false;
+        if (!q) return true;
+        const ql = q.toLowerCase();
+        return String(c.name || '').toLowerCase().includes(ql) ||
+          String(c.phoneNumber || '').toLowerCase().includes(ql) ||
+          String(c.address || '').toLowerCase().includes(ql);
+      });
 
     container.innerHTML = '';
     if (list.length === 0) {
       container.innerHTML = `
         <div class="text-center py-10 text-gray-500 text-xs border border-dashed border-gray-300 rounded-xl bg-gray-50/50">
-          ${q ? 'No customers match your search.' : 'No customers saved in Ledger yet. Tap "+ Add Customer Profile" or "+ Add" on a bill.'}
+          ${allCustomers.length === 0
+            ? 'No customers saved in Ledger yet. Tap "+ Add Customer" or "+ Add" on a bill.'
+            : 'No customers match your filter.'}
         </div>
       `;
       return;
@@ -1697,13 +1734,13 @@
             ${escapeHtml([cust.phoneNumber, cust.address].filter(Boolean).join(' • ') || 'No mobile / address')}
           </div>
           ${due > 0.009
-            ? `<div class="text-xs font-bold text-[#C62828] pt-0.5">Due: ₹${escapeHtml(formatNumberIn(due, false))} (${escapeHtml(cust.lastPromiseNote || 'Carry Forward')})</div>`
+            ? `<div class="text-xs font-bold text-[#C62828] pt-0.5">Due: ₹${escapeHtml(formatNumberIn(due, false))}${cust.lastPromiseNote ? ` (${escapeHtml(cust.lastPromiseNote)})` : ''}</div>`
             : `<div class="text-xs font-semibold text-[#1B6B3A] pt-0.5">Settled • Total: ₹${escapeHtml(formatNumberIn(purchased, false))}</div>`
           }
         </div>
         <div class="flex items-center space-x-1.5 shrink-0">
           ${due > 0.009 ? `
-            <button type="button" class="btn-cust-settle px-2.5 py-1.5 bg-[#E6F4EA] hover:bg-[#1B6B3A] text-[#1B6B3A] hover:text-white rounded-lg text-xs font-bold transition-colors" title="Settle Due">
+            <button type="button" class="btn-cust-settle px-2.5 py-1.5 bg-[#E6F4EA] hover:bg-[#1B6B3A] text-[#1B6B3A] hover:text-white rounded-lg text-xs font-bold transition-colors" title="Receive Payment">
               ₹ Pay
             </button>` : ''}
           <button type="button" class="btn-cust-delete px-2 py-1.5 text-gray-400 hover:text-[#C62828] hover:bg-red-50 rounded-lg text-xs font-bold transition-colors" title="Delete Customer">
@@ -1803,9 +1840,84 @@
     }
   }
 
-  function openCustomerProfileModal(customerId) {
+  function getPaymentsForCustomer(cust) {
+    if (!cust) return [];
+    const allPayments = DB.getAllPayments ? DB.getAllPayments() : [];
+    return LedgerLogic
+      ? LedgerLogic.filterPaymentsForCustomer(cust, allPayments)
+      : allPayments.filter(p => String(p.customerId || '') === String(cust.id));
+  }
+
+  function renderProfilePaymentsSection(cust, custBills) {
+    const heading = $('#profilePaymentsHeading');
+    const chevron = $('#profilePaymentsChevron');
+    const wrap = $('#profilePaymentsListWrap');
+    const custPayments = getPaymentsForCustomer(cust);
+    const billsById = new Map(custBills.map(b => [String(b.id), b]));
+
+    if (heading) heading.textContent = `Payments (${custPayments.length})`;
+    if (chevron) chevron.textContent = state.profilePaymentsExpanded ? '▾' : '▸';
+    if (!wrap) return;
+
+    wrap.classList.toggle('hidden', !state.profilePaymentsExpanded);
+    if (!state.profilePaymentsExpanded) return;
+
+    wrap.innerHTML = '';
+    if (custPayments.length === 0) {
+      wrap.innerHTML = `<div class="text-xs text-[#6B5F63] py-1">No standalone payments recorded yet.</div>`;
+      return;
+    }
+
+    custPayments.forEach(payment => {
+      const covered = LedgerLogic
+        ? LedgerLogic.mapPaymentCoveredMemos(payment, billsById)
+        : [];
+      const card = document.createElement('div');
+      card.className = 'bg-white border border-[#E2D9D0] rounded-lg px-3 py-2 flex items-center justify-between gap-2';
+      card.innerHTML = `
+        <div class="min-w-0 flex-1 space-y-0.5">
+          <div class="text-xs font-bold text-[#1B6B3A]">
+            ${escapeHtml(formatInr(payment.amount))}  •  ${escapeHtml(payment.method || 'Cash')}  •  ${escapeHtml(payment.date || '')}
+          </div>
+          ${covered.length > 0 ? `<div class="text-[11px] text-[#6B5F63]">Applied to: ${escapeHtml(covered.join(', '))}</div>` : ''}
+          ${payment.note ? `<div class="text-[11px] text-gray-600">${escapeHtml(payment.note)}</div>` : ''}
+        </div>
+        <button type="button" class="btn-del-payment p-1.5 text-[#C62828] hover:bg-red-50 rounded-lg text-xs font-bold shrink-0" title="Delete Payment" aria-label="Delete Payment">
+          🗑️
+        </button>
+      `;
+
+      card.querySelector('.btn-del-payment')?.addEventListener('click', () => {
+        showConfirmDialog({
+          title: 'Delete Payment?',
+          message: `Remove ${formatInr(payment.amount)} (${payment.method || 'Cash'} on ${payment.date || ''}) and recalculate ${cust.name}'s balance?`,
+          okLabel: 'Delete',
+          okClass: 'bg-[#C62828] text-white',
+          onConfirm: async () => {
+            try {
+              await DB.deletePayment(payment.id);
+              renderCustomerList();
+              refreshCustomerLedgerIndicator();
+              openCustomerProfileModal(cust.id, false);
+              showToast('Payment deleted', 'info');
+            } catch (e) {
+              showToast(`Delete payment failed: ${e.message}`, 'error');
+            }
+          }
+        });
+      });
+
+      wrap.appendChild(card);
+    });
+  }
+
+  function openCustomerProfileModal(customerId, resetPaymentsAccordion = null) {
     const cust = DB.getAllCustomers().find(c => String(c.id) === String(customerId));
     if (!cust) return;
+    const isDifferentCustomer = String(state.activeProfileCustomerId || '') !== String(cust.id);
+    if (resetPaymentsAccordion === true || (resetPaymentsAccordion === null && isDifferentCustomer)) {
+      state.profilePaymentsExpanded = false;
+    }
     state.activeProfileCustomerId = cust.id;
 
     const due = Number(cust.outstandingBalance) || 0;
@@ -1818,7 +1930,7 @@
       ? 'text-xl font-black font-mono text-[#C62828]'
       : 'text-xl font-black font-mono text-[#1B6B3A]';
 
-    $('#profileCustTotals').textContent = `Billed: ${formatInr(cust.totalPurchased)} • Paid: ${formatInr(cust.totalPaid)}`;
+    $('#profileCustTotals').textContent = `Billed: ${formatInr(cust.totalPurchased, false)}  •  Paid: ${formatInr(cust.totalPaid, false)}`;
 
     const settleBtn = $('#btnProfileSettleDue');
     if (due > 0.009) {
@@ -1828,6 +1940,8 @@
     }
 
     const custBills = getBillsForCustomer(cust);
+    renderProfilePaymentsSection(cust, custBills);
+
     $('#profileBillsHeading').textContent = `Billing History (${custBills.length})`;
     const listEl = $('#profileBillsList');
     listEl.innerHTML = '';
@@ -1835,12 +1949,14 @@
     if (custBills.length === 0) {
       listEl.innerHTML = `
         <div class="p-6 text-center text-xs text-gray-500 bg-white rounded-xl border border-[#E2D9D0]">
-          No saved cash memos for this customer yet.
+          No past cash memos found for this customer.
         </div>
       `;
     } else {
       custBills.forEach(bill => {
-        const billDue = Number(bill.balanceDue) || 0;
+        const eff = Domain.withEffectiveAmounts(bill);
+        const totalPayable = Domain.round2((Number(eff.grandTotal) || 0) + (Number(eff.previousDues) || 0));
+        const hasPendingDue = Domain.hasEffectivePendingDue(eff);
         const row = document.createElement('div');
         row.className = 'bg-white border border-[#E2D9D0] rounded-xl p-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2';
         row.innerHTML = `
@@ -1849,12 +1965,10 @@
               Memo #${escapeHtml(bill.memoNumber)} • ${escapeHtml(bill.date)}
               ${bill.isWholesale ? '<span class="ml-1.5 px-1.5 py-0.5 text-[10px] rounded bg-[#E6F4EA] text-[#1B6B3A]">Wholesale</span>' : ''}
             </div>
-            <div class="text-[11px] font-mono mt-0.5 flex flex-wrap gap-x-2 gap-y-0.5">
-              <span>Total: ₹${escapeHtml(formatNumberIn(bill.grandTotal, false))}</span>
-              <span>| Paid: ₹${escapeHtml(formatNumberIn(bill.paidAmount, false))}</span>
-              <span class="font-bold ${billDue > 0.009 ? 'text-[#C62828]' : 'text-[#1B6B3A]'}">
-                | Due: ₹${escapeHtml(formatNumberIn(billDue, false))}
-              </span>
+            <div class="text-[11px] font-mono mt-0.5 flex flex-wrap gap-x-2 gap-y-0.5 ${hasPendingDue ? 'text-[#C62828]' : 'text-[#1B6B3A]'} font-semibold">
+              <span>Total: ${escapeHtml(formatInr(totalPayable))}</span>
+              <span>| Paid: ${escapeHtml(formatInr(eff.paidAmount))}</span>
+              <span>| Due: ${escapeHtml(formatInr(eff.balanceDue))}</span>
             </div>
           </div>
           <div class="flex flex-wrap items-center gap-1.5">
@@ -1885,17 +1999,112 @@
     openModal('customerProfileModal');
   }
 
+  function updateSettleMethodChipsUi() {
+    const activeMethod = state.settleState?.method || 'Cash';
+    document.querySelectorAll('.settle-method-chip').forEach(btn => {
+      const selected = btn.dataset.method === activeMethod;
+      btn.className = selected
+        ? 'settle-method-chip px-4 py-1.5 rounded-full text-xs font-bold border border-[#1B6B3A] bg-[#E6F4EA] text-[#1B6B3A]'
+        : 'settle-method-chip px-4 py-1.5 rounded-full text-xs font-semibold border border-gray-300 bg-white text-gray-700 hover:bg-gray-50';
+    });
+  }
+
+  function refreshReceivePaymentPreviewUi() {
+    const s = state.settleState;
+    const cust = s ? DB.getAllCustomers().find(c => String(c.id) === String(s.customerId)) : null;
+    if (!s || !cust || !LedgerLogic) return;
+
+    const amtInput = $('#settleAmountInput')?.value || '';
+    const preview = LedgerLogic.computeReceivePaymentPreview(cust, s.openBills, s.selectedIds, amtInput, '₹');
+
+    const errEl = $('#settleAmountError');
+    if (errEl) {
+      if (preview.exceedsDue) {
+        errEl.textContent = `Cannot exceed outstanding due (${formatInr(preview.maxDue)})`;
+        errEl.classList.remove('hidden');
+      } else {
+        errEl.classList.add('hidden');
+      }
+    }
+    if ($('#btnConfirmSettle')) {
+      $('#btnConfirmSettle').disabled = !preview.isValid;
+    }
+
+    const billsWrap = $('#settleOpenBillsWrap');
+    const billsHeading = $('#settleOpenBillsHeading');
+    const billsList = $('#settleOpenBillsList');
+    if (billsWrap && billsList) {
+      if (s.openBills.length === 0) {
+        billsWrap.classList.add('hidden');
+      } else {
+        billsWrap.classList.remove('hidden');
+        if (billsHeading) {
+          billsHeading.textContent = `Open Bills (${preview.selectedCount}/${preview.totalOpenCount} selected)`;
+        }
+        billsList.innerHTML = '';
+        preview.billRows.forEach(item => {
+          const row = document.createElement('label');
+          row.className = item.checked
+            ? 'flex items-center gap-2.5 p-2 rounded-lg border border-[#1B6B3A]/40 bg-[#E6F4EA]/35 cursor-pointer'
+            : 'flex items-center gap-2.5 p-2 rounded-lg border border-[#E2D9D0] bg-[#F8F5F0] cursor-pointer';
+          row.innerHTML = `
+            <input type="checkbox" class="settle-bill-chk rounded text-[#1B6B3A]" ${item.checked ? 'checked' : ''} />
+            <div class="min-w-0 flex-1">
+              <div class="text-xs font-bold text-[#1F1A1C]">#${escapeHtml(item.bill.memoNumber)} • ${escapeHtml(item.bill.date)}</div>
+              <div class="text-[11px] font-semibold ${item.isCovered ? 'text-[#1B6B3A]' : 'text-[#C62828]'}">${escapeHtml(item.statusText)}</div>
+            </div>
+          `;
+          row.querySelector('.settle-bill-chk')?.addEventListener('change', (e) => {
+            const bid = String(item.bill.id);
+            if (e.target.checked) {
+              if (!s.selectedIds.includes(bid)) s.selectedIds = [...s.selectedIds, bid];
+            } else {
+              s.selectedIds = s.selectedIds.filter(id => id !== bid);
+            }
+            refreshReceivePaymentPreviewUi();
+          });
+          billsList.appendChild(row);
+        });
+      }
+    }
+
+    const remEl = $('#settleRemainingDueText');
+    if (remEl) {
+      remEl.textContent = `Remaining Due: ${formatInr(preview.remainingDue)}`;
+      remEl.className = preview.remainingDue > 0.009
+        ? 'text-xs font-bold text-[#C62828]'
+        : 'text-xs font-bold text-[#1B6B3A]';
+    }
+
+    const allocEl = $('#settleAllocatedSummary');
+    if (allocEl) {
+      if (s.openBills.length > 0 && preview.allocation.totalAllocated > 0.009) {
+        allocEl.textContent = `Allocated to ${preview.allocation.allocations.length} bill(s): ${formatInr(preview.allocation.totalAllocated)}`;
+        allocEl.classList.remove('hidden');
+      } else {
+        allocEl.classList.add('hidden');
+      }
+    }
+  }
+
   function openSettleDueModal(customerId) {
     const cust = DB.getAllCustomers().find(c => String(c.id) === String(customerId));
     if (!cust) return;
     state.settlingCustomerId = cust.id;
-    const due = Number(cust.outstandingBalance) || 0;
+    const custBills = getBillsForCustomer(cust);
+    state.settleState = LedgerLogic
+      ? LedgerLogic.createReceivePaymentState(cust, custBills, getTodayFormatted())
+      : { customerId: cust.id, maxDue: Number(cust.outstandingBalance) || 0, openBills: [], selectedIds: [], amountText: '', method: 'Cash', date: getTodayFormatted(), note: '' };
+
     $('#settleCustName').textContent = cust.name;
-    $('#settleDueAmount').textContent = formatInr(due);
-    $('#settleAmountInput').value = due > 0.009 ? formatEditable(due) : '';
-    $('#settleNoteInput').value = 'Paid in Cash';
-    $('#settleAmountError').classList.add('hidden');
-    $('#btnConfirmSettle').disabled = due <= 0;
+    $('#settleDueAmount').textContent = formatInr(state.settleState.maxDue);
+    $('#settleAmountInput').value = state.settleState.amountText;
+    $('#settleNoteInput').value = '';
+    if ($('#settleDateDisplay')) $('#settleDateDisplay').textContent = state.settleState.date;
+    if ($('#settleDatePicker')) $('#settleDatePicker').value = ddMmYyyyToIsoDate(state.settleState.date);
+    updateSettleMethodChipsUi();
+    refreshReceivePaymentPreviewUi();
+
     openModal('paymentSettleModal');
     setTimeout(() => {
       const inp = $('#settleAmountInput');
@@ -1905,27 +2114,47 @@
 
   async function submitSettleDue() {
     const custId = state.settlingCustomerId;
-    if (!custId) return;
-    const amount = Number($('#settleAmountInput').value);
-    const errEl = $('#settleAmountError');
-    if (!amount || amount <= 0) {
-      errEl.textContent = 'Enter a positive payment amount';
-      errEl.classList.remove('hidden');
+    const cust = DB.getAllCustomers().find(c => String(c.id) === String(custId));
+    const s = state.settleState;
+    if (!custId || !cust || !s) return;
+
+    const preview = LedgerLogic.computeReceivePaymentPreview(
+      cust,
+      s.openBills,
+      s.selectedIds,
+      $('#settleAmountInput')?.value || '',
+      '₹'
+    );
+    if (!preview.isValid) {
+      refreshReceivePaymentPreviewUi();
       return;
     }
-    errEl.classList.add('hidden');
 
-    const note = String($('#settleNoteInput').value || '').trim() || 'Paid in Cash';
-    const updated = await DB.recordCustomerPayment(custId, amount, note);
-    closeModal('paymentSettleModal');
-    state.settlingCustomerId = null;
+    const note = String($('#settleNoteInput')?.value || '').trim();
+    const method = s.method || 'Cash';
+    const dateText = s.date || getTodayFormatted();
+    const selectedArg = s.openBills.length === 0 ? null : s.selectedIds;
 
-    if (updated) {
-      showToast(`Recorded ${formatInr(amount, false)} payment for ${updated.name}`, 'success');
-    }
-    renderCustomerList();
-    if (state.activeProfileCustomerId === custId && !$('#customerProfileModal').classList.contains('hidden')) {
-      openCustomerProfileModal(custId);
+    try {
+      const res = await DB.recordCustomerPayment(custId, preview.enteredAmount, note, method, dateText, selectedArg);
+      const updatedCust = res?.customer || res;
+      closeModal('paymentSettleModal');
+      state.settlingCustomerId = null;
+      state.settleState = null;
+
+      showToast(`Recorded ${formatInr(preview.enteredAmount, false)} payment for ${updatedCust?.name || cust.name}`, 'success');
+      renderCustomerList();
+      refreshCustomerLedgerIndicator();
+      if (state.activeProfileCustomerId === custId && !$('#customerProfileModal').classList.contains('hidden')) {
+        openCustomerProfileModal(custId, false);
+      }
+    } catch (e) {
+      const errEl = $('#settleAmountError');
+      if (errEl) {
+        errEl.textContent = e.message || 'Payment failed';
+        errEl.classList.remove('hidden');
+      }
+      showToast(`Payment failed: ${e.message}`, 'error');
     }
   }
 
@@ -3599,6 +3828,12 @@
     // Ledger -> Customers actions
     $('#btnAddCustomerProfile')?.addEventListener('click', () => openCustomerFormModal(null));
     $('#customerSearchInput')?.addEventListener('input', renderCustomerList);
+    document.querySelectorAll('.cust-filter-chip').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.customerFilterMode = btn.dataset.filter || 'ALL';
+        renderCustomerList();
+      });
+    });
     $('#custFormName')?.addEventListener('input', (e) => {
       $('#btnSaveCustomerForm').disabled = !String(e.target.value || '').trim();
     });
@@ -3616,16 +3851,44 @@
       const cust = DB.getAllCustomers().find(c => c.id === state.activeProfileCustomerId);
       if (cust) openCustomerFormModal(cust);
     });
+    $('#btnProfileRecalculate')?.addEventListener('click', async () => {
+      if (!state.activeProfileCustomerId) return;
+      const updated = await DB.recalculateCustomerFromBills(state.activeProfileCustomerId);
+      renderCustomerList();
+      refreshCustomerLedgerIndicator();
+      openCustomerProfileModal(state.activeProfileCustomerId, false);
+      showToast(`Recalculated ${updated?.name || 'customer'} from bills`, 'success');
+    });
+    $('#btnProfilePaymentsToggle')?.addEventListener('click', () => {
+      state.profilePaymentsExpanded = !state.profilePaymentsExpanded;
+      const cust = DB.getAllCustomers().find(c => String(c.id) === String(state.activeProfileCustomerId));
+      if (cust) {
+        renderProfilePaymentsSection(cust, getBillsForCustomer(cust));
+      }
+    });
     $('#btnProfileNewBill')?.addEventListener('click', () => {
       const cust = DB.getAllCustomers().find(c => c.id === state.activeProfileCustomerId);
       if (cust) createNewBillForCustomer(cust);
     });
 
-    // Settle Due modal
-    $('#settleAmountInput')?.addEventListener('input', (e) => {
-      const v = Number(e.target.value);
-      $('#btnConfirmSettle').disabled = !v || v <= 0;
-      $('#settleAmountError').classList.add('hidden');
+    // Receive Payment modal
+    $('#settleAmountInput')?.addEventListener('input', refreshReceivePaymentPreviewUi);
+    document.querySelectorAll('.settle-method-chip').forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (state.settleState) {
+          state.settleState.method = btn.dataset.method || 'Cash';
+          updateSettleMethodChipsUi();
+        }
+      });
+    });
+    $('#settleDatePicker')?.addEventListener('change', (e) => {
+      if (state.settleState) {
+        const picked = isoDateToDdMmYyyy(e.target.value || '');
+        if (picked) {
+          state.settleState.date = picked;
+          if ($('#settleDateDisplay')) $('#settleDateDisplay').textContent = picked;
+        }
+      }
     });
     $('#btnConfirmSettle')?.addEventListener('click', submitSettleDue);
 

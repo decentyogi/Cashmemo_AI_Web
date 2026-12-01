@@ -387,12 +387,35 @@
 
       <!-- Customers Tab Content -->
       <div id="ledgerCustomersPane" class="p-4 space-y-3">
-        <div class="flex flex-col sm:flex-row gap-2.5">
-          <button id="btnAddCustomerProfile" class="px-4 py-2.5 bg-[#8B1527] hover:bg-[#5E0B19] text-white font-bold rounded-full text-xs flex items-center justify-center space-x-1.5 shadow-sm">
-            <span>+</span>
-            <span>Add Customer Profile</span>
-          </button>
-          <input type="text" id="customerSearchInput" class="flex-1 text-xs border border-gray-300 rounded-xl px-3.5 py-2 focus:outline-none focus:ring-1 focus:ring-[#8B1527]" placeholder="Search customers by name, mobile, address..." />
+        <!-- Customers KPI Summary Strip + Search + All/Due Filter + Add Customer -->
+        <div class="bg-[#FFFDF9] border border-[#E2D9D0] rounded-xl p-3 space-y-2.5">
+          <div class="grid grid-cols-3 gap-2 text-center">
+            <div class="rounded-lg bg-[#FDF2F4] border border-[#8B1527]/15 px-2 py-1.5">
+              <div id="custKpiCountLabel" class="text-[10px] font-bold text-[#6B5F63]">Customers (0)</div>
+              <div id="custKpiDueCount" class="text-xs font-black font-mono text-[#8B1527]">0 Due</div>
+            </div>
+            <div class="rounded-lg bg-[#E6F4EA] border border-[#1B6B3A]/15 px-2 py-1.5">
+              <div class="text-[10px] font-bold text-[#6B5F63]">Billed</div>
+              <div id="custKpiBilled" class="text-xs font-black font-mono text-[#1B6B3A]">₹ 0.00</div>
+            </div>
+            <div class="rounded-lg bg-[#FFF1F2] border border-[#C62828]/15 px-2 py-1.5">
+              <div class="text-[10px] font-bold text-[#6B5F63]">Balance Due</div>
+              <div id="custKpiBalanceDue" class="text-xs font-black font-mono text-[#C62828]">₹ 0.00</div>
+            </div>
+          </div>
+
+          <input type="text" id="customerSearchInput" class="w-full text-xs border border-gray-300 rounded-xl px-3.5 py-2 bg-white focus:outline-none focus:ring-1 focus:ring-[#8B1527]" placeholder="Search customer, phone or village..." />
+
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-1.5" role="group" aria-label="Customer Filter">
+              <button type="button" id="btnCustFilterAll" data-filter="ALL" class="cust-filter-chip px-3 py-1 rounded-full text-xs font-bold bg-[#8B1527] text-white">All (0)</button>
+              <button type="button" id="btnCustFilterDue" data-filter="DUE" class="cust-filter-chip px-3 py-1 rounded-full text-xs font-semibold bg-gray-100 text-gray-700 hover:bg-gray-200">Due (0)</button>
+            </div>
+            <button id="btnAddCustomerProfile" class="px-4 py-2 bg-[#8B1527] hover:bg-[#5E0B19] text-white font-bold rounded-full text-xs flex items-center justify-center space-x-1.5 shadow-sm">
+              <span>+</span>
+              <span>Add Customer</span>
+            </button>
+          </div>
         </div>
 
         <div id="customerListContainer" class="space-y-2.5"></div>
@@ -888,18 +911,26 @@
 
       <div class="flex-1 overflow-y-auto p-4 space-y-3">
         <!-- Outstanding Due Card -->
-        <div class="bg-[#FFFDF9] border border-[#E2D9D0] rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <div class="text-[11px] text-[#6B5F63] font-semibold">Outstanding Due</div>
-            <div id="profileCustDue" class="text-xl font-black font-mono text-[#1B6B3A]">₹ 0.00</div>
-            <div id="profileCustTotals" class="text-[11px] text-[#6B5F63] mt-0.5">Billed: ₹ 0 • Paid: ₹ 0</div>
+        <div class="bg-[#FFFDF9] border border-[#E2D9D0] rounded-xl p-4 space-y-2.5">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div class="text-[11px] text-[#6B5F63] font-semibold">Outstanding Due</div>
+              <div id="profileCustDue" class="text-xl font-black font-mono text-[#1B6B3A]">₹ 0.00</div>
+            </div>
+            <div class="flex items-center space-x-2">
+              <button id="btnProfileSettleDue" class="px-3.5 py-2 bg-[#1B6B3A] hover:bg-[#14522C] text-white text-xs font-bold rounded-full hidden">
+                Receive Payment
+              </button>
+              <button id="btnProfileEditCustomer" class="px-3.5 py-2 border border-gray-300 bg-white hover:bg-gray-50 text-gray-800 text-xs font-bold rounded-full">
+                Edit Profile
+              </button>
+            </div>
           </div>
-          <div class="flex items-center space-x-2">
-            <button id="btnProfileSettleDue" class="px-3.5 py-2 bg-[#1B6B3A] hover:bg-[#14522C] text-white text-xs font-bold rounded-full hidden">
-              Settle Due
-            </button>
-            <button id="btnProfileEditCustomer" class="px-3.5 py-2 border border-gray-300 bg-white hover:bg-gray-50 text-gray-800 text-xs font-bold rounded-full">
-              Edit Profile
+          <div class="border-t border-[#E2D9D0] pt-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <div id="profileCustTotals" class="text-[#6B5F63]">Billed: ₹ 0 • Paid: ₹ 0</div>
+            <button type="button" id="btnProfileRecalculate" class="text-[#8B1527] hover:underline font-bold flex items-center gap-1">
+              <span>↻</span>
+              <span>Recalculate from bills</span>
             </button>
           </div>
         </div>
@@ -910,6 +941,15 @@
           <span>Create New Bill for this Customer</span>
         </button>
 
+        <!-- Collapsible Standalone Payments History (collapsed by default) -->
+        <div class="bg-[#FFFDF9] border border-[#E2D9D0] rounded-xl overflow-hidden">
+          <button type="button" id="btnProfilePaymentsToggle" class="w-full px-3.5 py-2.5 flex items-center justify-between text-left hover:bg-[#F8F5F0]/70 transition-colors">
+            <span id="profilePaymentsHeading" class="text-xs font-bold text-[#8B1527]">Payments (0)</span>
+            <span id="profilePaymentsChevron" class="text-xs font-bold text-[#8B1527]">▸</span>
+          </button>
+          <div id="profilePaymentsListWrap" class="hidden border-t border-[#E2D9D0] p-3 space-y-2 bg-[#F8F5F0]/50"></div>
+        </div>
+
         <!-- Billing History (N) -->
         <div>
           <h3 id="profileBillsHeading" class="text-xs font-bold text-[#6B5F63] uppercase tracking-wider mb-2">Billing History (0)</h3>
@@ -919,42 +959,69 @@
     </div>
   </div>
 
-  <!-- 4. SETTLE DUE DIALOG -->
-  <div id="paymentSettleModal" class="modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 hidden">
-    <div class="bg-[#FFFDF9] rounded-2xl shadow-2xl max-w-sm w-full overflow-hidden border border-[#E2D9D0]">
-      <div class="p-4 bg-[#8B1527] text-white flex justify-between items-center">
-        <h2 class="text-base font-black">Settle Due</h2>
+  <!-- 4. RECEIVE PAYMENT DIALOG -->
+  <div id="paymentSettleModal" class="modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 hidden">
+    <div class="bg-[#FFFDF9] rounded-2xl shadow-2xl max-w-md w-full max-h-[90vh] flex flex-col overflow-hidden border border-[#E2D9D0]">
+      <div class="p-4 bg-[#8B1527] text-white flex justify-between items-center shrink-0">
+        <h2 class="text-base font-black">Receive Payment</h2>
         <button class="btn-close-modal p-1.5 hover:bg-white/20 rounded-md text-white">✕</button>
       </div>
 
-      <div class="p-5 space-y-3 text-xs">
-        <div>
-          <span class="text-gray-500">Customer:</span>
-          <div id="settleCustName" class="font-bold text-sm text-gray-900 mt-0.5"></div>
-        </div>
-
-        <div class="flex justify-between items-center p-2.5 bg-red-50 rounded-lg border border-red-200">
-          <span class="font-bold text-[#C62828]">Outstanding Due:</span>
-          <span id="settleDueAmount" class="font-mono font-black text-sm text-[#C62828]">₹ 0.00</span>
+      <div class="flex-1 overflow-y-auto p-4 sm:p-5 space-y-3 text-xs">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <span class="text-gray-500">Customer:</span>
+            <span id="settleCustName" class="font-bold text-sm text-gray-900 ml-1"></span>
+          </div>
+          <div class="px-2.5 py-1 bg-red-50 rounded-lg border border-red-200">
+            <span class="font-bold text-[#C62828]">Outstanding Due:</span>
+            <span id="settleDueAmount" class="font-mono font-black text-xs text-[#C62828] ml-1">₹ 0.00</span>
+          </div>
         </div>
 
         <div>
           <label class="block font-bold text-gray-700 mb-1">Amount (₹)</label>
-          <input type="number" id="settleAmountInput" step="any" min="0.01" class="w-full border border-gray-300 rounded-xl px-3 py-2 font-mono font-bold text-base text-[#1B6B3A] focus:outline-none focus:ring-1 focus:ring-[#8B1527]" />
-          <div id="settleAmountError" class="text-[11px] text-[#C62828] mt-1 hidden"></div>
+          <input type="number" id="settleAmountInput" step="any" min="0.01" class="w-full border border-gray-300 rounded-xl px-3 py-2 font-mono font-bold text-base text-[#1B6B3A] bg-white focus:outline-none focus:ring-1 focus:ring-[#8B1527]" />
+          <div id="settleAmountError" class="text-[11px] text-[#C62828] font-semibold mt-1 hidden"></div>
         </div>
 
         <div>
-          <label class="block font-bold text-gray-700 mb-1">Note</label>
-          <input type="text" id="settleNoteInput" class="w-full border border-gray-300 rounded-xl px-3 py-2 focus:outline-none focus:ring-1 focus:ring-[#8B1527]" value="Paid in Cash" />
+          <label class="block font-bold text-gray-700 mb-1">Payment Method</label>
+          <div class="flex gap-2" role="group" aria-label="Payment Method">
+            <button type="button" data-method="Cash" class="settle-method-chip px-4 py-1.5 rounded-full text-xs font-bold border border-[#1B6B3A] bg-[#E6F4EA] text-[#1B6B3A]">Cash</button>
+            <button type="button" data-method="Online" class="settle-method-chip px-4 py-1.5 rounded-full text-xs font-semibold border border-gray-300 bg-white text-gray-700">Online</button>
+          </div>
         </div>
 
-        <div class="flex justify-end space-x-2 pt-2">
-          <button class="btn-close-modal px-4 py-2 bg-gray-200 text-gray-700 rounded-lg text-xs font-semibold">Cancel</button>
-          <button id="btnConfirmSettle" class="px-4 py-2 bg-[#1B6B3A] hover:bg-[#14522C] text-white font-bold rounded-lg shadow-sm disabled:opacity-40">
-            Record Payment
-          </button>
+        <div class="flex items-center justify-between gap-2 rounded-xl border border-[#E2D9D0] px-3 py-2 bg-white">
+          <div>
+            <div class="text-[11px] text-[#6B5F63]">Payment Date</div>
+            <div id="settleDateDisplay" class="text-xs font-semibold text-[#1F1A1C]"></div>
+          </div>
+          <input type="date" id="settleDatePicker" class="text-xs border border-gray-300 rounded-lg px-2 py-1 text-gray-700 bg-white focus:outline-none focus:ring-1 focus:ring-[#8B1527]" aria-label="Pick Date" />
         </div>
+
+        <div>
+          <label class="block font-bold text-gray-700 mb-1">Note (optional)</label>
+          <input type="text" id="settleNoteInput" class="w-full border border-gray-300 rounded-xl px-3 py-2 bg-white focus:outline-none focus:ring-1 focus:ring-[#8B1527]" value="" placeholder="Note (optional)" />
+        </div>
+
+        <div id="settleOpenBillsWrap" class="hidden space-y-1.5">
+          <div id="settleOpenBillsHeading" class="text-[11px] font-bold text-[#8B1527]">Open Bills (0/0 selected)</div>
+          <div id="settleOpenBillsList" class="space-y-1.5"></div>
+        </div>
+
+        <div class="rounded-xl bg-[#F8F5F0] border border-[#E2D9D0] p-3 space-y-0.5">
+          <div id="settleRemainingDueText" class="text-xs font-bold text-[#1B6B3A]">Remaining Due: ₹ 0.00</div>
+          <div id="settleAllocatedSummary" class="text-[11px] text-[#6B5F63] hidden"></div>
+        </div>
+      </div>
+
+      <div class="p-3 bg-white border-t border-gray-200 flex justify-end space-x-2 shrink-0">
+        <button class="btn-close-modal px-4 py-2 bg-gray-200 text-gray-700 rounded-lg text-xs font-semibold">Cancel</button>
+        <button id="btnConfirmSettle" class="px-4 py-2 bg-[#1B6B3A] hover:bg-[#14522C] text-white font-bold rounded-lg shadow-sm disabled:opacity-40">
+          Receive Payment
+        </button>
       </div>
     </div>
   </div>
@@ -1393,6 +1460,7 @@
   <script src="js/domain.js"></script>
   <script src="js/db.js"></script>
   <script src="js/editorLogic.js"></script>
+  <script src="js/ledgerLogic.js"></script>
   <script src="js/aiParser.js"></script>
   <script src="js/pdfWriter.js"></script>
   <script src="js/billRenderer.js"></script>

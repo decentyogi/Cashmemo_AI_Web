@@ -6,7 +6,7 @@
  * - Handwritten memo parsing (JSON and key-value / table lines)
  * - CSV export builder with UTF-8 BOM and header PlantName,Category,RetailPrice,WholesalePrice
  */
-(function (window) {
+(function (root) {
   'use strict';
 
   const DEVANAGARI_DIGITS = {
@@ -235,25 +235,34 @@
   }
 
   function exportMemosCsv(memos) {
+    const Domain = root.CashmemoDomain || (typeof require === 'function' ? require('./domain.js') : null);
+    const cashOnly = (memos || []).filter(m =>
+      Domain ? Domain.parseMemoType(m?.memoType) !== 'ORDER' : String(m?.memoType || 'CASH').toUpperCase() !== 'ORDER'
+    );
     const header = 'MemoNumber,Date,CustomerName,CustomerMobile,CustomerAddress,Tier,ItemsCount,Subtotal,Discount,TaxAmount,PreviousDues,GrandTotal,PaidAmount,BalanceDue,PaymentMethod,StatusNote';
-    const rows = (memos || []).map(m => [
-      csvEscape(m.memoNumber || ''),
-      csvEscape(m.date || ''),
-      csvEscape(m.customerName || ''),
-      csvEscape(m.customerMobile || ''),
-      csvEscape(m.customerAddress || ''),
-      csvEscape(m.isWholesale ? 'Wholesale' : 'Retail'),
-      csvEscape(Array.isArray(m.items) ? m.items.length : 0),
-      csvEscape(Number(m.subtotal) || 0),
-      csvEscape(Number(m.discount) || 0),
-      csvEscape(Number(m.taxAmount) || 0),
-      csvEscape(Number(m.previousDues) || 0),
-      csvEscape(Number(m.grandTotal) || 0),
-      csvEscape(Number(m.paidAmount) || 0),
-      csvEscape(Number(m.balanceDue) || 0),
-      csvEscape(m.paymentMethod || ''),
-      csvEscape(m.paymentStatusNote || '')
-    ].join(','));
+    const rows = cashOnly.map(raw => {
+      const m = Domain ? Domain.withEffectiveAmounts(raw) : raw;
+      const hasDue = Domain ? Domain.hasEffectivePendingDue(m) : (Number(m.balanceDue) || 0) > 0.009;
+      const statusNote = hasDue ? (m.paymentStatusNote || 'Carry Forward') : 'Fully Paid';
+      return [
+        csvEscape(m.memoNumber || ''),
+        csvEscape(m.date || ''),
+        csvEscape(m.customerName || ''),
+        csvEscape(m.customerMobile || ''),
+        csvEscape(m.customerAddress || ''),
+        csvEscape(m.isWholesale ? 'Wholesale' : 'Retail'),
+        csvEscape(Array.isArray(m.items) ? m.items.length : 0),
+        csvEscape(Number(m.subtotal) || 0),
+        csvEscape(Number(m.discount) || 0),
+        csvEscape(Number(m.taxAmount) || 0),
+        csvEscape(Number(m.previousDues) || 0),
+        csvEscape(Number(m.grandTotal) || 0),
+        csvEscape(Number(m.paidAmount) || 0),
+        csvEscape(Number(m.balanceDue) || 0),
+        csvEscape(m.paymentMethod || ''),
+        csvEscape(statusNote)
+      ].join(',');
+    });
     return '\uFEFF' + [header, ...rows].join('\r\n');
   }
 
@@ -404,7 +413,7 @@
     }
   };
 
-  window.CashmemoAiParser = {
+  const exported = {
     toAsciiDigits,
     cleanNumber,
     stripCodeFences,
@@ -414,4 +423,9 @@
     parseMemoText,
     AiPrompts
   };
-})(window);
+
+  root.CashmemoAiParser = exported;
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = exported;
+  }
+})(typeof window !== 'undefined' ? window : globalThis);
