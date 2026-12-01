@@ -16,7 +16,17 @@ from cashmemo_domain import (
     DEFAULT_SETTINGS,
     normalize_settings,
     round2,
+    parse_memo_type,
+    parse_order_status,
+    parse_todo_priority,
+    increment_next_if_needed,
+    today_dd_mm_yyyy,
+    effective_due,
+    find_open_bills,
+    allocate_payment,
     customer_matches,
+    matches_customer_record,
+    find_matching_customer,
     reconcile_customer_from_memos,
     reconcile_matched_customer,
     reconcile_all_customers,
@@ -66,6 +76,9 @@ def ensure_data_files():
         (data_path('bills.json'), []),
         (data_path('customers.json'), []),
         (data_path('rates.json'), []),
+        (data_path('payments.json'), []),
+        (data_path('notes.json'), []),
+        (data_path('todos.json'), []),
         (data_path('settings.json'), dict(DEFAULT_SETTINGS)),
     ]
     for filepath, initial_content in defaults:
@@ -130,7 +143,7 @@ def create_data_snapshot(max_keep=10):
         ts = int(time.time() * 1000)
         snap_dir = os.path.join(snap_root, f"snapshot_{ts}")
         os.makedirs(snap_dir, exist_ok=True)
-        for name in ('bills.json', 'customers.json', 'rates.json', 'settings.json', 'extras.json'):
+        for name in ('bills.json', 'customers.json', 'rates.json', 'payments.json', 'notes.json', 'todos.json', 'settings.json', 'extras.json'):
             src = data_path(name)
             if os.path.exists(src):
                 shutil.copy2(src, os.path.join(snap_dir, name))
@@ -192,6 +205,9 @@ def get_server_info():
     bills = read_json(data_path('bills.json'), [])
     customers = read_json(data_path('customers.json'), [])
     rates = read_json(data_path('rates.json'), [])
+    payments = read_json(data_path('payments.json'), [])
+    notes = read_json(data_path('notes.json'), [])
+    todos = read_json(data_path('todos.json'), [])
     port = request.host.split(':')[-1] if ':' in request.host else str(os.environ.get('PORT', 8080))
     ips = get_lan_ips()
     urls = [f"http://{ip}:{port}" for ip in ips]
@@ -202,8 +218,18 @@ def get_server_info():
         "billsCount": len(bills),
         "customersCount": len(customers),
         "ratesCount": len(rates),
+        "paymentsCount": len(payments),
+        "notesCount": len(notes),
+        "todosCount": len(todos),
         "dataDir": get_data_dir(),
     })
+
+
+@app.route('/api/snapshot', methods=['POST'])
+def create_snapshot_endpoint():
+    with file_lock:
+        snap_dir = create_data_snapshot(max_keep=10)
+    return jsonify({"success": True, "snapshotDir": snap_dir})
 
 
 # =========================================================================
@@ -218,12 +244,22 @@ def get_settings():
 
 @app.route('/api/settings', methods=['POST', 'PUT'])
 def save_settings():
-    incoming = request.get_json(silent=True) or {}
+    incoming = dict(request.get_json(silent=True) or {})
+    explicit_counters = bool(incoming.pop('setCountersExplicitly', False) or incoming.pop('explicitCounterUpdate', False))
     with file_lock:
-        current = read_json(data_path('settings.json'), dict(DEFAULT_SETTINGS))
+        current = normalize_settings(read_json(data_path('settings.json'), dict(DEFAULT_SETTINGS)))
         merged_raw = {**current, **incoming}
         merged_raw.pop('geminiApiKey', None)
         normalized = normalize_settings(merged_raw)
+        if not explicit_counters:
+            normalized['nextMemoNumber'] = max(
+                int(current.get('nextMemoNumber') or 1001),
+                int(normalized.get('nextMemoNumber') or 1001),
+            )
+            normalized['nextOrderNumber'] = max(
+                int(current.get('nextOrderNumber') or 101),
+                int(normalized.get('nextOrderNumber') or 101),
+            )
         write_json(data_path('settings.json'), normalized)
     return jsonify({"success": True, "settings": normalized})
 
@@ -236,6 +272,9 @@ def normalize_bill_payload(bill_data, existing_bill=None, now_ms=None):
     if now_ms is None:
         now_ms = int(time.time() * 1000)
     bill = dict(bill_data)
+    bill.pop('laterPaid', None)
+    bill.pop('linkedOrderId', None)
+
     bill_id = str(bill.get('id') or '').strip()
     if not bill_id:
         bill_id = f"memo_{now_ms}_{os.urandom(2).hex()}"
@@ -248,6 +287,9 @@ def normalize_bill_payload(bill_data, existing_bill=None, now_ms=None):
     incoming_updated = int(bill.get('updatedAt') or 0)
     bill['updatedAt'] = incoming_updated if incoming_updated > 0 else now_ms
 
+    memo_type = parse_memo_type(bill.get('memoType'))
+    bill['memoType'] = memo_type
+
     bill['isWholesale'] = bool(bill.get('isWholesale', False))
     bill['customerName'] = str(bill.get('customerName') or '').strip()
     bill['customerMobile'] = str(bill.get('customerMobile') or '').strip()
@@ -255,7 +297,7 @@ def normalize_bill_payload(bill_data, existing_bill=None, now_ms=None):
     bill['customerGstin'] = str(bill.get('customerGstin') or '').strip()
     bill['date'] = str(bill.get('date') or '').strip()
     bill['memoNumber'] = str(bill.get('memoNumber') or '').strip()
-    bill['dueDate'] = str(bill.get('dueDate') or '').strip()
+    bill['linkedMemoId'] = str(bill.get('linkedMemoId') or '').strip()
     bill['discountType'] = '%' if bill.get('discountType') == '%' else 'amount'
     bill['paymentMethod'] = str(bill.get('paymentMethod') or 'Cash').strip() or 'Cash'
     bal_due = round2(float(bill.get('balanceDue') or 0.0))
@@ -264,10 +306,18 @@ def normalize_bill_payload(bill_data, existing_bill=None, now_ms=None):
     bill['discount'] = round2(float(bill.get('discount') or 0.0))
     bill['taxPercentage'] = round2(float(bill.get('taxPercentage') or 0.0))
     bill['taxAmount'] = round2(float(bill.get('taxAmount') or 0.0))
-    bill['previousDues'] = round2(float(bill.get('previousDues') or 0.0))
     bill['grandTotal'] = round2(float(bill.get('grandTotal') or 0.0))
     bill['paidAmount'] = round2(float(bill.get('paidAmount') or 0.0))
-    if str(bill.get('memoType') or 'CASH').upper() != 'ORDER':
+
+    if memo_type == 'ORDER':
+        bill['orderStatus'] = parse_order_status(bill.get('orderStatus'))
+        bill['dueDate'] = str(bill.get('dueDate') or '').strip()
+        bill['previousDues'] = 0.0
+        bill['paymentStatusNote'] = str(bill.get('paymentStatusNote') or '').strip()
+    else:
+        bill['orderStatus'] = ''
+        bill['dueDate'] = ''
+        bill['previousDues'] = round2(float(bill.get('previousDues') or 0.0))
         if bal_due <= 0.009:
             bill['paymentStatusNote'] = 'Fully Paid'
         else:
@@ -275,14 +325,31 @@ def normalize_bill_payload(bill_data, existing_bill=None, now_ms=None):
     return bill
 
 
+def _sanitize_bill_response(b):
+    out = dict(b)
+    out.pop('laterPaid', None)
+    mtype = parse_memo_type(out.get('memoType'))
+    out['memoType'] = mtype
+    out['orderStatus'] = parse_order_status(out.get('orderStatus')) if mtype == 'ORDER' else ''
+    out['linkedMemoId'] = str(out.get('linkedMemoId') or '').strip()
+    out['dueDate'] = str(out.get('dueDate') or '').strip() if mtype == 'ORDER' else ''
+    return out
+
+
 @app.route('/api/bills', methods=['GET'])
 def list_bills():
-    bills = read_json(data_path('bills.json'), [])
+    bills = [_sanitize_bill_response(b) for b in read_json(data_path('bills.json'), [])]
     q = request.args.get('q', '').strip().lower()
     filter_mode = request.args.get('filter', 'ALL')
     date_filter = request.args.get('date', '').strip()
+    type_filter = request.args.get('type', 'all').strip().lower()
 
     bills.sort(key=lambda b: int(b.get('createdAt') or 0), reverse=True)
+
+    if type_filter == 'cash':
+        bills = [b for b in bills if b.get('memoType') == 'CASH']
+    elif type_filter == 'order':
+        bills = [b for b in bills if b.get('memoType') == 'ORDER']
 
     if not q and filter_mode == 'ALL' and not date_filter:
         return jsonify(bills)
@@ -307,6 +374,7 @@ def list_bills():
                 or q in str(b.get('customerMobile', '')).lower()
                 or q in str(b.get('customerAddress', '')).lower()
                 or q in str(b.get('date', '')).lower()
+                or q in str(b.get('dueDate', '')).lower()
                 or item_match
             )
             if not match:
@@ -321,7 +389,7 @@ def get_bill(memo_id):
     bills = read_json(data_path('bills.json'), [])
     for b in bills:
         if str(b.get('id')) == str(memo_id):
-            return jsonify(b)
+            return jsonify(_sanitize_bill_response(b))
     return jsonify({"error": "Bill not found"}), 404
 
 
@@ -330,11 +398,13 @@ def _upsert_bill_internal(bill_data):
         bills_file = data_path('bills.json')
         settings_file = data_path('settings.json')
         customers_file = data_path('customers.json')
+        payments_file = data_path('payments.json')
 
         bills = read_json(bills_file, [])
         settings = normalize_settings(read_json(settings_file, dict(DEFAULT_SETTINGS)))
         now_ms = int(time.time() * 1000)
 
+        linked_order_id = str(bill_data.get('linkedOrderId') or '').strip()
         incoming_id = str(bill_data.get('id') or '').strip()
         existing_idx = None
         previous_version = None
@@ -346,27 +416,42 @@ def _upsert_bill_internal(bill_data):
                     break
 
         clean_bill = normalize_bill_payload(bill_data, existing_bill=previous_version, now_ms=now_ms)
+        memo_type = clean_bill['memoType']
 
-        # Update nextMemoNumber if numeric digits >= current nextMemoNumber
-        if str(clean_bill.get('memoType', 'CASH')).upper() != 'ORDER':
-            digits_only = ''.join(c for c in str(clean_bill.get('memoNumber', '')) if c.isdigit())
-            if digits_only:
-                num_val = int(digits_only)
-                current_next = int(settings.get('nextMemoNumber') or 1001)
-                if num_val >= current_next:
-                    settings['nextMemoNumber'] = num_val + 1
-                    write_json(settings_file, settings)
+        # Update memo or order counter if numeric digits >= current next
+        if memo_type == 'ORDER':
+            next_ord = increment_next_if_needed(settings.get('nextOrderNumber', 101), clean_bill.get('memoNumber', ''), 101)
+            if next_ord != int(settings.get('nextOrderNumber') or 101):
+                settings['nextOrderNumber'] = next_ord
+                write_json(settings_file, settings)
+        else:
+            next_memo = increment_next_if_needed(settings.get('nextMemoNumber', 1001), clean_bill.get('memoNumber', ''), 1001)
+            if next_memo != int(settings.get('nextMemoNumber') or 1001):
+                settings['nextMemoNumber'] = next_memo
+                write_json(settings_file, settings)
 
         if existing_idx is not None:
             bills[existing_idx] = clean_bill
         else:
             bills.insert(0, clean_bill)
 
+        # If delivering an order alongside saving this CASH memo, mark order DELIVERED & link
+        if memo_type != 'ORDER' and linked_order_id:
+            for idx, b in enumerate(bills):
+                if str(b.get('id')) == linked_order_id and parse_memo_type(b.get('memoType')) == 'ORDER':
+                    b_copy = dict(b)
+                    b_copy['orderStatus'] = 'DELIVERED'
+                    b_copy['linkedMemoId'] = clean_bill['id']
+                    b_copy['updatedAt'] = now_ms
+                    bills[idx] = b_copy
+                    break
+
         write_json(bills_file, bills)
 
-        # Reconcile customer totals ONLY if customer already exists in customers.json
-        if str(clean_bill.get('memoType', 'CASH')).upper() != 'ORDER':
+        # Reconcile customer totals ONLY if customer already exists in customers.json and memoType is CASH
+        if memo_type != 'ORDER':
             customers = read_json(customers_file, [])
+            payments = read_json(payments_file, [])
             changed = False
             if reconcile_customer_from_memos(
                 customers,
@@ -375,6 +460,7 @@ def _upsert_bill_internal(bill_data):
                 clean_bill.get('customerMobile', ''),
                 clean_bill.get('customerAddress', ''),
                 now_ms=now_ms,
+                payments=payments,
             ) is not None:
                 changed = True
             if previous_version is not None and not customer_matches(
@@ -390,6 +476,7 @@ def _upsert_bill_internal(bill_data):
                     previous_version.get('customerMobile', ''),
                     previous_version.get('customerAddress', ''),
                     now_ms=now_ms,
+                    payments=payments,
                 ) is not None:
                     changed = True
             if changed:
@@ -416,11 +503,36 @@ def update_bill(memo_id):
     return jsonify({"success": True, "bill": saved})
 
 
+@app.route('/api/orders/<order_id>/status', methods=['POST', 'PUT'])
+def update_order_status_endpoint(order_id):
+    data = request.get_json(silent=True) or {}
+    status = parse_order_status(data.get('orderStatus') or data.get('status'))
+    now_ms = int(time.time() * 1000)
+    with file_lock:
+        bills_file = data_path('bills.json')
+        bills = read_json(bills_file, [])
+        for idx, b in enumerate(bills):
+            if str(b.get('id')) == str(order_id):
+                if parse_memo_type(b.get('memoType')) != 'ORDER':
+                    return jsonify({"error": "Not an order memo"}), 400
+                updated = dict(b)
+                updated['orderStatus'] = status
+                if status == 'PENDING':
+                    updated['linkedMemoId'] = ''
+                updated['updatedAt'] = now_ms
+                bills[idx] = updated
+                write_json(bills_file, bills)
+                return jsonify({"success": True, "bill": updated})
+    return jsonify({"error": "Order not found"}), 404
+
+
 @app.route('/api/bills/<memo_id>', methods=['DELETE'])
 def delete_bill(memo_id):
+    now_ms = int(time.time() * 1000)
     with file_lock:
         bills_file = data_path('bills.json')
         customers_file = data_path('customers.json')
+        payments_file = data_path('payments.json')
         bills = read_json(bills_file, [])
         existing_bill = None
         new_bills = []
@@ -432,17 +544,43 @@ def delete_bill(memo_id):
         if existing_bill is None:
             return jsonify({"error": "Bill not found"}), 404
 
+        if parse_memo_type(existing_bill.get('memoType')) == 'ORDER':
+            write_json(bills_file, new_bills)
+            return jsonify({"success": True, "deletedId": memo_id})
+
+        # Revert any order linked to this cash memo back to PENDING
+        for idx, b in enumerate(new_bills):
+            if parse_memo_type(b.get('memoType')) == 'ORDER' and str(b.get('linkedMemoId') or '') == str(memo_id):
+                b_copy = dict(b)
+                b_copy['orderStatus'] = 'PENDING'
+                b_copy['linkedMemoId'] = ''
+                b_copy['updatedAt'] = now_ms
+                new_bills[idx] = b_copy
         write_json(bills_file, new_bills)
-        if str(existing_bill.get('memoType', 'CASH')).upper() != 'ORDER':
-            customers = read_json(customers_file, [])
-            if reconcile_customer_from_memos(
-                customers,
-                new_bills,
-                existing_bill.get('customerName', ''),
-                existing_bill.get('customerMobile', ''),
-                existing_bill.get('customerAddress', ''),
-            ) is not None:
-                write_json(customers_file, customers)
+
+        # Remove payment allocations pointing to deleted memo (payment records remain)
+        payments = read_json(payments_file, [])
+        alloc_changed = False
+        for p in payments:
+            allocs = p.get('allocations') or []
+            filtered_allocs = [a for a in allocs if str(a.get('memoId') or '') != str(memo_id)]
+            if len(filtered_allocs) != len(allocs):
+                p['allocations'] = filtered_allocs
+                alloc_changed = True
+        if alloc_changed:
+            write_json(payments_file, payments)
+
+        customers = read_json(customers_file, [])
+        if reconcile_customer_from_memos(
+            customers,
+            new_bills,
+            existing_bill.get('customerName', ''),
+            existing_bill.get('customerMobile', ''),
+            existing_bill.get('customerAddress', ''),
+            now_ms=now_ms,
+            payments=payments,
+        ) is not None:
+            write_json(customers_file, customers)
 
     return jsonify({"success": True, "deletedId": memo_id})
 
@@ -490,9 +628,9 @@ def save_customer():
                 "createdAt": int(data.get('createdAt') or old.get('createdAt') or now_ms),
                 "lastTransactionAt": last_tx_val,
             }
-            if reconcile_flag:
-                bills = read_json(bills_file, [])
-                reconcile_matched_customer(updated, bills, updated['name'], updated['phoneNumber'], updated['address'], now_ms=now_ms)
+            bills = read_json(bills_file, [])
+            payments = read_json(data_path('payments.json'), [])
+            reconcile_matched_customer(updated, bills, updated['name'], updated['phoneNumber'], updated['address'], now_ms=now_ms, payments=payments)
             customers[existing_idx] = updated
             write_json(customers_file, customers)
             return jsonify({"success": True, "customer": updated})
@@ -520,36 +658,215 @@ def save_customer():
             "lastTransactionAt": last_tx_val,
             "createdAt": incoming_created if incoming_created > 0 else now_ms,
         }
-        if reconcile_flag:
-            bills = read_json(bills_file, [])
-            reconcile_matched_customer(new_c, bills, clean_name, clean_phone, clean_addr, now_ms=now_ms)
+        bills = read_json(bills_file, [])
+        payments = read_json(data_path('payments.json'), [])
+        reconcile_matched_customer(new_c, bills, clean_name, clean_phone, clean_addr, now_ms=now_ms, payments=payments)
 
         customers.append(new_c)
         write_json(customers_file, customers)
         return jsonify({"success": True, "customer": new_c})
 
 
+def _later_paid_map(payments):
+    totals = {}
+    for p in payments:
+        for a in (p.get('allocations') or []):
+            mid = str(a.get('memoId') or '').strip()
+            if not mid:
+                continue
+            totals[mid] = round2(totals.get(mid, 0.0) + float(a.get('amount') or 0.0))
+    return totals
+
+
+def _normalize_payment_payload(data, existing=None, now_ms=None):
+    if now_ms is None:
+        now_ms = int(time.time() * 1000)
+    pay_id = str(data.get('id') or (existing or {}).get('id') or '').strip()
+    if not pay_id:
+        pay_id = f"pay_{now_ms}_{os.urandom(3).hex()}"
+    created_at = int(data.get('createdAt') or (existing or {}).get('createdAt') or now_ms)
+    raw_allocs = data.get('allocations') if isinstance(data.get('allocations'), list) else []
+    clean_allocs = []
+    for idx, a in enumerate(raw_allocs):
+        if not isinstance(a, dict):
+            continue
+        memo_id = str(a.get('memoId') or '').strip()
+        amt = round2(max(0.0, float(a.get('amount') or 0.0)))
+        if not memo_id or amt <= 0.009:
+            continue
+        alloc_id = str(a.get('id') or '').strip() or f"alloc_{now_ms}_{idx}_{os.urandom(3).hex()}"
+        clean_allocs.append({
+            "id": alloc_id,
+            "paymentId": pay_id,
+            "memoId": memo_id,
+            "amount": amt,
+        })
+    return {
+        "id": pay_id,
+        "customerId": str(data.get('customerId') or '').strip(),
+        "customerName": str(data.get('customerName') or '').strip(),
+        "customerMobile": str(data.get('customerMobile') or '').strip(),
+        "amount": round2(max(0.0, float(data.get('amount') or 0.0))),
+        "method": str(data.get('method') or 'Cash').strip() or 'Cash',
+        "note": str(data.get('note') or '').strip(),
+        "date": str(data.get('date') or '').strip() or today_dd_mm_yyyy(),
+        "createdAt": created_at,
+        "allocations": clean_allocs,
+    }
+
+
+def _reconcile_payment_customer(customers, bills, payments, payment_obj, now_ms=None):
+    cust_id = str(payment_obj.get('customerId') or '').strip()
+    matched = None
+    if cust_id:
+        matched = next((c for c in customers if str(c.get('id') or '') == cust_id), None)
+    if matched is None:
+        matched = find_matching_customer(
+            customers, payment_obj.get('customerName', ''), payment_obj.get('customerMobile', '')
+        )
+    if matched is None:
+        return None
+    return reconcile_matched_customer(
+        matched,
+        bills,
+        matched.get('name', ''),
+        matched.get('phoneNumber', ''),
+        matched.get('address', ''),
+        now_ms=now_ms,
+        payments=payments,
+    )
+
+
+@app.route('/api/payments', methods=['GET'])
+def list_payments():
+    payments = read_json(data_path('payments.json'), [])
+    payments.sort(key=lambda p: int(p.get('createdAt') or 0), reverse=True)
+    return jsonify(payments)
+
+
+@app.route('/api/payments', methods=['POST'])
+def save_payment():
+    data = dict(request.get_json(silent=True) or {})
+    now_ms = int(time.time() * 1000)
+    with file_lock:
+        payments_file = data_path('payments.json')
+        customers_file = data_path('customers.json')
+        bills_file = data_path('bills.json')
+        payments = read_json(payments_file, [])
+        customers = read_json(customers_file, [])
+        bills = read_json(bills_file, [])
+
+        pay_id = str(data.get('id') or '').strip()
+        existing_idx = next((i for i, p in enumerate(payments) if pay_id and str(p.get('id')) == pay_id), None)
+        existing = payments[existing_idx] if existing_idx is not None else None
+        entity = _normalize_payment_payload(data, existing=existing, now_ms=now_ms)
+        if entity['amount'] <= 0.009:
+            return jsonify({"error": "Payment amount must be greater than zero"}), 400
+
+        if existing_idx is not None:
+            payments[existing_idx] = entity
+        else:
+            payments.insert(0, entity)
+        write_json(payments_file, payments)
+
+        reconciled = _reconcile_payment_customer(customers, bills, payments, entity, now_ms=now_ms)
+        if existing is not None and (
+            str(existing.get('customerId') or '') != entity['customerId']
+            or not customer_matches(
+                existing.get('customerName', ''), existing.get('customerMobile', ''),
+                entity['customerName'], entity['customerMobile'],
+            )
+        ):
+            _reconcile_payment_customer(customers, bills, payments, existing, now_ms=now_ms)
+        write_json(customers_file, customers)
+    return jsonify({"success": True, "payment": entity, "customer": reconciled})
+
+
+@app.route('/api/payments/<pay_id>', methods=['DELETE'])
+def delete_payment(pay_id):
+    now_ms = int(time.time() * 1000)
+    with file_lock:
+        payments_file = data_path('payments.json')
+        customers_file = data_path('customers.json')
+        bills_file = data_path('bills.json')
+        payments = read_json(payments_file, [])
+        existing = next((p for p in payments if str(p.get('id')) == str(pay_id)), None)
+        new_payments = [p for p in payments if str(p.get('id')) != str(pay_id)]
+        write_json(payments_file, new_payments)
+
+        if existing is not None:
+            customers = read_json(customers_file, [])
+            bills = read_json(bills_file, [])
+            if _reconcile_payment_customer(customers, bills, new_payments, existing, now_ms=now_ms) is not None:
+                write_json(customers_file, customers)
+    return jsonify({"success": True, "deletedId": pay_id})
+
+
 @app.route('/api/customers/<cust_id>/pay', methods=['POST'])
 def record_customer_payment(cust_id):
     data = request.get_json(silent=True) or {}
     amount_paid = round2(max(0.0, float(data.get('amount') or 0.0)))
-    promise_note = str(data.get('promiseNote') or data.get('note') or 'Carry Forward').strip() or 'Carry Forward'
+    if amount_paid <= 0.009:
+        return jsonify({"error": "Payment amount must be greater than zero"}), 400
+    promise_note = str(data.get('promiseNote') or data.get('note') or '').strip()
+    method = str(data.get('method') or 'Cash').strip() or 'Cash'
+    pay_date = str(data.get('date') or '').strip() or today_dd_mm_yyyy()
+    selected_ids = set(str(x) for x in data['selectedMemoIds']) if isinstance(data.get('selectedMemoIds'), list) else None
+    now_ms = int(time.time() * 1000)
 
     with file_lock:
         customers_file = data_path('customers.json')
+        bills_file = data_path('bills.json')
+        payments_file = data_path('payments.json')
         customers = read_json(customers_file, [])
-        for c in customers:
-            if str(c.get('id')) == str(cust_id):
-                old_due = float(c.get('outstandingBalance') or 0.0)
-                new_due = round2(max(0.0, old_due - amount_paid))
-                c['outstandingBalance'] = new_due
-                c['totalPaid'] = round2(float(c.get('totalPaid') or 0.0) + amount_paid)
-                c['lastPromiseNote'] = 'Fully Paid' if new_due <= 0.009 else promise_note
-                c['lastTransactionAt'] = int(time.time() * 1000)
-                write_json(customers_file, customers)
-                return jsonify({"success": True, "customer": c})
+        bills = read_json(bills_file, [])
+        payments = read_json(payments_file, [])
 
-    return jsonify({"error": "Customer not found"}), 404
+        cust = next((c for c in customers if str(c.get('id')) == str(cust_id)), None)
+        if cust is None:
+            return jsonify({"error": "Customer not found"}), 404
+
+        later_paid = _later_paid_map(payments)
+        customer_memos = [
+            {**b, "laterPaid": later_paid.get(str(b.get('id') or ''), 0.0)}
+            for b in bills
+            if parse_memo_type(b.get('memoType')) != 'ORDER'
+            and matches_customer_record(b.get('customerName', ''), b.get('customerMobile', ''), cust)
+        ]
+        open_bills = find_open_bills(customer_memos)
+        target_bills = [b for b in open_bills if str(b.get('id')) in selected_ids] if selected_ids is not None else open_bills
+        alloc_result = allocate_payment(target_bills, amount_paid)
+
+        pay_id = f"pay_{now_ms}_{os.urandom(3).hex()}"
+        new_payment = {
+            "id": pay_id,
+            "customerId": cust['id'],
+            "customerName": cust.get('name', ''),
+            "customerMobile": cust.get('phoneNumber', ''),
+            "amount": amount_paid,
+            "method": method,
+            "note": promise_note,
+            "date": pay_date,
+            "createdAt": now_ms,
+            "allocations": [
+                {
+                    "id": f"alloc_{now_ms}_{idx}_{os.urandom(3).hex()}",
+                    "paymentId": pay_id,
+                    "memoId": share['memoId'],
+                    "amount": share['amount'],
+                }
+                for idx, share in enumerate(alloc_result['allocations'])
+            ],
+        }
+        payments.insert(0, new_payment)
+        write_json(payments_file, payments)
+
+        reconcile_matched_customer(
+            cust, bills, cust.get('name', ''), cust.get('phoneNumber', ''), cust.get('address', ''),
+            now_ms=now_ms, payments=payments,
+        )
+        write_json(customers_file, customers)
+        return jsonify({"success": True, "customer": cust, "payment": new_payment})
 
 
 @app.route('/api/customers/<cust_id>', methods=['DELETE'])
@@ -567,9 +884,11 @@ def recalculate_all_customers_endpoint():
     with file_lock:
         customers_file = data_path('customers.json')
         bills_file = data_path('bills.json')
+        payments_file = data_path('payments.json')
         customers = read_json(customers_file, [])
         bills = read_json(bills_file, [])
-        reconcile_all_customers(customers, bills)
+        payments = read_json(payments_file, [])
+        reconcile_all_customers(customers, bills, payments=payments)
         write_json(customers_file, customers)
         customers.sort(key=lambda c: int(c.get('lastTransactionAt') or 0), reverse=True)
     return jsonify({"success": True, "customers": customers, "count": len(customers)})
@@ -580,14 +899,135 @@ def recalculate_single_customer_endpoint(cust_id):
     with file_lock:
         customers_file = data_path('customers.json')
         bills_file = data_path('bills.json')
+        payments_file = data_path('payments.json')
         customers = read_json(customers_file, [])
         bills = read_json(bills_file, [])
+        payments = read_json(payments_file, [])
         for c in customers:
             if str(c.get('id')) == str(cust_id):
-                reconcile_matched_customer(c, bills, c.get('name', ''), c.get('phoneNumber', ''), c.get('address', ''))
+                reconcile_matched_customer(
+                    c, bills, c.get('name', ''), c.get('phoneNumber', ''), c.get('address', ''), payments=payments
+                )
                 write_json(customers_file, customers)
                 return jsonify({"success": True, "customer": c})
     return jsonify({"error": "Customer not found"}), 404
+
+
+# =========================================================================
+# BACKEND API ENDPOINTS: NOTES & TO-DO
+# =========================================================================
+
+def _normalize_note_payload(data, existing=None, now_ms=None):
+    if now_ms is None:
+        now_ms = int(time.time() * 1000)
+    note_id = str(data.get('id') or (existing or {}).get('id') or '').strip()
+    if not note_id:
+        note_id = f"note_{now_ms}_{os.urandom(3).hex()[:5]}"
+    created_at = int(data.get('createdAt') or (existing or {}).get('createdAt') or now_ms)
+    updated_at = int(data.get('updatedAt') or 0) or now_ms
+    return {
+        "id": note_id,
+        "title": str(data.get('title') or '').strip(),
+        "body": str(data.get('body') or '').rstrip(),
+        "customerId": str(data.get('customerId') or '').strip(),
+        "customerName": str(data.get('customerName') or '').strip(),
+        "isPinned": bool(data.get('isPinned', False)),
+        "createdAt": created_at,
+        "updatedAt": updated_at,
+    }
+
+
+def _normalize_todo_payload(data, existing=None, now_ms=None):
+    if now_ms is None:
+        now_ms = int(time.time() * 1000)
+    todo_id = str(data.get('id') or (existing or {}).get('id') or '').strip()
+    if not todo_id:
+        todo_id = f"todo_{now_ms}_{os.urandom(3).hex()[:5]}"
+    created_at = int(data.get('createdAt') or (existing or {}).get('createdAt') or now_ms)
+    updated_at = int(data.get('updatedAt') or 0) or now_ms
+    is_done = bool(data.get('isDone', False))
+    done_at = int(data.get('doneAt') or 0) if is_done else 0
+    return {
+        "id": todo_id,
+        "title": str(data.get('title') or '').strip(),
+        "dueDate": str(data.get('dueDate') or '').strip(),
+        "priority": parse_todo_priority(data.get('priority')),
+        "customerId": str(data.get('customerId') or '').strip(),
+        "customerName": str(data.get('customerName') or '').strip(),
+        "isDone": is_done,
+        "doneAt": done_at,
+        "createdAt": created_at,
+        "updatedAt": updated_at,
+    }
+
+
+@app.route('/api/notes', methods=['GET'])
+def list_notes():
+    notes = read_json(data_path('notes.json'), [])
+    notes.sort(key=lambda n: (bool(n.get('isPinned')), int(n.get('updatedAt') or 0)), reverse=True)
+    return jsonify(notes)
+
+
+@app.route('/api/notes', methods=['POST'])
+def save_note():
+    data = dict(request.get_json(silent=True) or {})
+    now_ms = int(time.time() * 1000)
+    with file_lock:
+        notes_file = data_path('notes.json')
+        notes = read_json(notes_file, [])
+        note_id = str(data.get('id') or '').strip()
+        existing_idx = next((i for i, n in enumerate(notes) if note_id and str(n.get('id')) == note_id), None)
+        existing = notes[existing_idx] if existing_idx is not None else None
+        entity = _normalize_note_payload(data, existing=existing, now_ms=now_ms)
+        if existing_idx is not None:
+            notes[existing_idx] = entity
+        else:
+            notes.insert(0, entity)
+        write_json(notes_file, notes)
+    return jsonify({"success": True, "note": entity})
+
+
+@app.route('/api/notes/<note_id>', methods=['DELETE'])
+def delete_note(note_id):
+    with file_lock:
+        notes_file = data_path('notes.json')
+        notes = read_json(notes_file, [])
+        write_json(notes_file, [n for n in notes if str(n.get('id')) != str(note_id)])
+    return jsonify({"success": True, "deletedId": note_id})
+
+
+@app.route('/api/todos', methods=['GET'])
+def list_todos():
+    todos = read_json(data_path('todos.json'), [])
+    return jsonify(todos)
+
+
+@app.route('/api/todos', methods=['POST'])
+def save_todo():
+    data = dict(request.get_json(silent=True) or {})
+    now_ms = int(time.time() * 1000)
+    with file_lock:
+        todos_file = data_path('todos.json')
+        todos = read_json(todos_file, [])
+        todo_id = str(data.get('id') or '').strip()
+        existing_idx = next((i for i, t in enumerate(todos) if todo_id and str(t.get('id')) == todo_id), None)
+        existing = todos[existing_idx] if existing_idx is not None else None
+        entity = _normalize_todo_payload(data, existing=existing, now_ms=now_ms)
+        if existing_idx is not None:
+            todos[existing_idx] = entity
+        else:
+            todos.insert(0, entity)
+        write_json(todos_file, todos)
+    return jsonify({"success": True, "todo": entity})
+
+
+@app.route('/api/todos/<todo_id>', methods=['DELETE'])
+def delete_todo(todo_id):
+    with file_lock:
+        todos_file = data_path('todos.json')
+        todos = read_json(todos_file, [])
+        write_json(todos_file, [t for t in todos if str(t.get('id')) != str(todo_id)])
+    return jsonify({"success": True, "deletedId": todo_id})
 
 
 # =========================================================================
@@ -763,20 +1203,22 @@ def import_rates():
 @app.route('/api/backup', methods=['GET'])
 def get_backup():
     settings = normalize_settings(read_json(data_path('settings.json'), dict(DEFAULT_SETTINGS)))
-    extras = read_json(data_path('extras.json'), {})
+    bills = [_sanitize_bill_response(b) for b in read_json(data_path('bills.json'), [])]
+    payments = read_json(data_path('payments.json'), [])
+    notes = read_json(data_path('notes.json'), [])
+    todos = read_json(data_path('todos.json'), [])
     payload = {
         "version": 7,
         "appName": "Cashmemo_Web",
         "exportDate": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "settings": settings,
-        "bills": read_json(data_path('bills.json'), []),
+        "bills": bills,
         "customers": read_json(data_path('customers.json'), []),
         "rates": read_json(data_path('rates.json'), []),
+        "payments": payments,
+        "notes": notes,
+        "todos": todos,
     }
-    if isinstance(extras, dict):
-        for key in ('payments', 'notes', 'todos'):
-            if key in extras:
-                payload[key] = extras[key]
     return jsonify(payload)
 
 
@@ -784,7 +1226,7 @@ def _merge_by_id(existing_list, incoming_list, ts_field='updatedAt'):
     by_id = {}
     order = []
     for item in existing_list:
-        item_id = str(item.get('id') or '').strip()
+        item_id = str(item.get('id') or '').strip() if isinstance(item, dict) else ''
         if item_id:
             by_id[item_id] = item
             order.append(item_id)
@@ -812,73 +1254,121 @@ def _merge_by_id(existing_list, incoming_list, ts_field='updatedAt'):
 @app.route('/api/backup', methods=['POST'])
 def restore_backup():
     """
-    Restore/merge backup payload.
-    Default mode merges by ID (newer updatedAt/lastTransactionAt wins, nothing deleted).
-    Full replacement requires ?mode=replace and creates a snapshot of data/ first.
+    Restore/merge backup payload (v1-v7). Validates payload first before modifying disk.
+    Default mode merges by ID; full replacement requires ?mode=replace and creates a snapshot first.
+    Recomputes customer ledger balances after any restore.
     """
-    data = request.get_json(silent=True) or {}
+    raw_body = request.get_data(as_text=True) or ''
+    if not raw_body.strip():
+        return jsonify({"success": False, "error": "Empty backup payload"}), 400
+    try:
+        data = json.loads(raw_body)
+    except Exception as e:
+        return jsonify({"success": False, "error": f"Malformed backup JSON: {e}"}), 400
+    if not isinstance(data, dict):
+        return jsonify({"success": False, "error": "Backup JSON root must be an object"}), 400
+
+    for arr_key in ('bills', 'memos', 'customers', 'rates', 'payments', 'notes', 'todos'):
+        if arr_key in data and data[arr_key] is not None and not isinstance(data[arr_key], list):
+            return jsonify({"success": False, "error": f"Invalid backup field '{arr_key}': expected list"}), 400
+
     mode = request.args.get('mode', 'merge').strip().lower()
+    now_ms = int(time.time() * 1000)
 
     incoming_settings = data.get('settings') or data.get('businessProfile')
-    incoming_bills = data.get('bills') if isinstance(data.get('bills'), list) else (
+    if incoming_settings is not None and not isinstance(incoming_settings, dict):
+        return jsonify({"success": False, "error": "Invalid backup field 'settings': expected object"}), 400
+
+    raw_bills = data.get('bills') if isinstance(data.get('bills'), list) else (
         data.get('memos') if isinstance(data.get('memos'), list) else None
     )
-    incoming_customers = data.get('customers') if isinstance(data.get('customers'), list) else None
-    incoming_rates = data.get('rates') if isinstance(data.get('rates'), list) else None
+    incoming_bills = [normalize_bill_payload(b, now_ms=now_ms) for b in raw_bills if isinstance(b, dict)] if raw_bills is not None else None
+    incoming_customers = [c for c in data['customers'] if isinstance(c, dict)] if isinstance(data.get('customers'), list) else None
+    incoming_rates = [r for r in data['rates'] if isinstance(r, dict)] if isinstance(data.get('rates'), list) else None
+    incoming_payments = [_normalize_payment_payload(p, now_ms=now_ms) for p in data['payments'] if isinstance(p, dict)] if isinstance(data.get('payments'), list) else None
+    incoming_notes = [_normalize_note_payload(n, now_ms=now_ms) for n in data['notes'] if isinstance(n, dict)] if isinstance(data.get('notes'), list) else None
+    incoming_todos = [_normalize_todo_payload(t, now_ms=now_ms) for t in data['todos'] if isinstance(t, dict)] if isinstance(data.get('todos'), list) else None
 
     with file_lock:
         if mode == 'replace':
             create_data_snapshot(max_keep=10)
             if isinstance(incoming_settings, dict):
                 write_json(data_path('settings.json'), normalize_settings(incoming_settings))
-            if incoming_bills is not None:
-                write_json(data_path('bills.json'), incoming_bills)
-            if incoming_customers is not None:
-                write_json(data_path('customers.json'), incoming_customers)
-            if incoming_rates is not None:
-                write_json(data_path('rates.json'), incoming_rates)
-            extras = {}
-            for key in ('payments', 'notes', 'todos'):
-                if isinstance(data.get(key), list):
-                    extras[key] = data[key]
-            if extras:
-                write_json(data_path('extras.json'), extras)
+            bills_final = incoming_bills if incoming_bills is not None else []
+            customers_final = list(incoming_customers) if incoming_customers is not None else []
+            rates_final = incoming_rates if incoming_rates is not None else []
+            payments_final = incoming_payments if incoming_payments is not None else []
+            notes_final = incoming_notes if incoming_notes is not None else []
+            todos_final = incoming_todos if incoming_todos is not None else []
+
+            reconcile_all_customers(customers_final, bills_final, now_ms=now_ms, payments=payments_final)
+            write_json(data_path('bills.json'), bills_final)
+            write_json(data_path('customers.json'), customers_final)
+            write_json(data_path('rates.json'), rates_final)
+            write_json(data_path('payments.json'), payments_final)
+            write_json(data_path('notes.json'), notes_final)
+            write_json(data_path('todos.json'), todos_final)
             return jsonify({"success": True, "mode": "replace", "message": "Backup replaced successfully"})
 
         # Default: safe merge by ID
-        counts = {"billsAdded": 0, "billsUpdated": 0, "customersAdded": 0, "customersUpdated": 0, "ratesAdded": 0, "ratesUpdated": 0}
+        counts = {
+            "billsAdded": 0, "billsUpdated": 0,
+            "customersAdded": 0, "customersUpdated": 0,
+            "ratesAdded": 0, "ratesUpdated": 0,
+            "paymentsAdded": 0, "paymentsUpdated": 0,
+            "notesAdded": 0, "notesUpdated": 0,
+            "todosAdded": 0, "todosUpdated": 0,
+        }
         if isinstance(incoming_settings, dict):
-            current_settings = read_json(data_path('settings.json'), dict(DEFAULT_SETTINGS))
+            current_settings = normalize_settings(read_json(data_path('settings.json'), dict(DEFAULT_SETTINGS)))
             merged = normalize_settings({**current_settings, **incoming_settings})
+            merged['nextMemoNumber'] = max(
+                int(current_settings.get('nextMemoNumber') or 1001),
+                int(merged.get('nextMemoNumber') or 1001),
+            )
+            merged['nextOrderNumber'] = max(
+                int(current_settings.get('nextOrderNumber') or 101),
+                int(merged.get('nextOrderNumber') or 101),
+            )
             write_json(data_path('settings.json'), merged)
+
+        bills_final = read_json(data_path('bills.json'), [])
         if incoming_bills is not None:
-            existing_bills = read_json(data_path('bills.json'), [])
-            merged_bills, ba, bu = _merge_by_id(existing_bills, incoming_bills, ts_field='updatedAt')
+            bills_final, ba, bu = _merge_by_id(bills_final, incoming_bills, ts_field='updatedAt')
             counts['billsAdded'], counts['billsUpdated'] = ba, bu
-            write_json(data_path('bills.json'), merged_bills)
+            write_json(data_path('bills.json'), bills_final)
+
+        customers_final = read_json(data_path('customers.json'), [])
         if incoming_customers is not None:
-            existing_cust = read_json(data_path('customers.json'), [])
-            merged_cust, ca, cu = _merge_by_id(existing_cust, incoming_customers, ts_field='lastTransactionAt')
+            customers_final, ca, cu = _merge_by_id(customers_final, incoming_customers, ts_field='lastTransactionAt')
             counts['customersAdded'], counts['customersUpdated'] = ca, cu
-            write_json(data_path('customers.json'), merged_cust)
+
         if incoming_rates is not None:
             existing_rates = read_json(data_path('rates.json'), [])
             merged_rates, ra, ru = _merge_by_id(existing_rates, incoming_rates, ts_field='updatedAt')
             counts['ratesAdded'], counts['ratesUpdated'] = ra, ru
             write_json(data_path('rates.json'), merged_rates)
 
-        # Preserve optional v7 backup extras if included
-        extras = read_json(data_path('extras.json'), {})
-        if not isinstance(extras, dict):
-            extras = {}
-        extras_changed = False
-        for key, ts in (('payments', 'createdAt'), ('notes', 'updatedAt'), ('todos', 'updatedAt')):
-            if isinstance(data.get(key), list):
-                merged_ex, _, _ = _merge_by_id(extras.get(key, []), data[key], ts_field=ts)
-                extras[key] = merged_ex
-                extras_changed = True
-        if extras_changed:
-            write_json(data_path('extras.json'), extras)
+        payments_final = read_json(data_path('payments.json'), [])
+        if incoming_payments is not None:
+            payments_final, pa, pu = _merge_by_id(payments_final, incoming_payments, ts_field='createdAt')
+            counts['paymentsAdded'], counts['paymentsUpdated'] = pa, pu
+            write_json(data_path('payments.json'), payments_final)
+
+        if incoming_notes is not None:
+            existing_notes = read_json(data_path('notes.json'), [])
+            merged_notes, na, nu = _merge_by_id(existing_notes, incoming_notes, ts_field='updatedAt')
+            counts['notesAdded'], counts['notesUpdated'] = na, nu
+            write_json(data_path('notes.json'), merged_notes)
+
+        if incoming_todos is not None:
+            existing_todos = read_json(data_path('todos.json'), [])
+            merged_todos, ta, tu = _merge_by_id(existing_todos, incoming_todos, ts_field='updatedAt')
+            counts['todosAdded'], counts['todosUpdated'] = ta, tu
+            write_json(data_path('todos.json'), merged_todos)
+
+        reconcile_all_customers(customers_final, bills_final, now_ms=now_ms, payments=payments_final)
+        write_json(data_path('customers.json'), customers_final)
 
         return jsonify({"success": True, "mode": "merge", "counts": counts, "message": "Backup merged successfully"})
 
