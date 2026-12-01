@@ -3,14 +3,219 @@
  * Mirrors Kotlin domain models/utilities in Vishal_Nurshri_Cashmemo.
  */
 
-(function (window) {
+(function (root) {
   'use strict';
+
+  const MemoType = Object.freeze({
+    CASH: Object.freeze({ wireValue: 'CASH', label: 'Cash Memo' }),
+    ORDER: Object.freeze({ wireValue: 'ORDER', label: 'Order Memo' })
+  });
+
+  const OrderStatus = Object.freeze({
+    PENDING: Object.freeze({ wireValue: 'PENDING', label: 'Pending' }),
+    DELIVERED: Object.freeze({ wireValue: 'DELIVERED', label: 'Delivered' }),
+    CANCELLED: Object.freeze({ wireValue: 'CANCELLED', label: 'Cancelled' })
+  });
+
+  const TodoPriority = Object.freeze({
+    LOW: Object.freeze({ wireValue: 'LOW', label: 'Low' }),
+    MEDIUM: Object.freeze({ wireValue: 'MEDIUM', label: 'Medium' }),
+    HIGH: Object.freeze({ wireValue: 'HIGH', label: 'High' })
+  });
+
+  const MILLIS_PER_DAY = 86400000;
 
   function round2(value) {
     const num = Number(value);
     if (!Number.isFinite(num)) return 0;
-    return Math.round((num + Number.EPSILON) * 100) / 100;
+    if (num >= 0) {
+      return Math.floor(num * 100.0 + 0.5 + 1e-9) / 100.0;
+    }
+    return -Math.floor(-num * 100.0 + 0.5 + 1e-9) / 100.0;
   }
+
+  function parseMemoType(value) {
+    return String(value || '').trim().toUpperCase() === 'ORDER' ? 'ORDER' : 'CASH';
+  }
+
+  function memoTypeLabel(value) {
+    return parseMemoType(value) === 'ORDER' ? 'Order Memo' : 'Cash Memo';
+  }
+
+  function parseOrderStatus(value) {
+    const s = String(value || '').trim().toUpperCase();
+    if (s === 'DELIVERED' || s === 'CANCELLED' || s === 'PENDING') return s;
+    return 'PENDING';
+  }
+
+  function orderStatusLabel(value) {
+    const s = parseOrderStatus(value);
+    if (s === 'DELIVERED') return 'Delivered';
+    if (s === 'CANCELLED') return 'Cancelled';
+    return 'Pending';
+  }
+
+  function parseTodoPriority(value) {
+    const s = String(value || '').trim().toUpperCase();
+    if (s === 'LOW' || s === 'MEDIUM' || s === 'HIGH') return s;
+    return 'MEDIUM';
+  }
+
+  function effectivePaid(bill, laterPaidOverride) {
+    const lp = laterPaidOverride !== undefined
+      ? (Number(laterPaidOverride) || 0)
+      : (Number(bill?.laterPaid) || 0);
+    return round2((Number(bill?.paidAmount) || 0) + lp);
+  }
+
+  function effectiveDue(bill, laterPaidOverride) {
+    const lp = laterPaidOverride !== undefined
+      ? (Number(laterPaidOverride) || 0)
+      : (Number(bill?.laterPaid) || 0);
+    return round2(Math.max(0, (Number(bill?.balanceDue) || 0) - lp));
+  }
+
+  function hasEffectivePendingDue(bill, laterPaidOverride) {
+    return effectiveDue(bill, laterPaidOverride) > 0.009;
+  }
+
+  function withEffectiveAmounts(bill, laterPaidOverride) {
+    const copy = { ...(bill || {}) };
+    const ep = effectivePaid(copy, laterPaidOverride);
+    const ed = effectiveDue(copy, laterPaidOverride);
+    const pending = ed > 0.009;
+    copy.paidAmount = ep;
+    copy.balanceDue = ed;
+    if (parseMemoType(copy.memoType) !== 'ORDER') {
+      const note = String(copy.paymentStatusNote || '').trim();
+      copy.paymentStatusNote = pending ? (note || 'Carry Forward') : 'Fully Paid';
+    }
+    delete copy.laterPaid;
+    return copy;
+  }
+
+  function stripDerivedBillFields(bill) {
+    const copy = { ...(bill || {}) };
+    delete copy.laterPaid;
+    const type = parseMemoType(copy.memoType);
+    copy.memoType = type;
+    if (type === 'ORDER') {
+      copy.orderStatus = parseOrderStatus(copy.orderStatus);
+      copy.previousDues = 0;
+      copy.dueDate = String(copy.dueDate || '').trim();
+      copy.linkedMemoId = String(copy.linkedMemoId || '').trim();
+    } else {
+      copy.orderStatus = '';
+      copy.dueDate = '';
+      copy.linkedMemoId = String(copy.linkedMemoId || '').trim();
+    }
+    return copy;
+  }
+
+  function hasPriceForTier(rate, isWholesale) {
+    if (!rate) return false;
+    const val = isWholesale ? (Number(rate.wholesalePrice) || 0) : (Number(rate.retailPrice) || 0);
+    return val > 0;
+  }
+
+  function priceForTier(rate, isWholesale) {
+    if (!rate) return 0;
+    const wholesale = Number(rate.wholesalePrice) || 0;
+    const retail = Number(rate.retailPrice) || 0;
+    if (isWholesale) {
+      return wholesale > 0 ? wholesale : retail;
+    }
+    return retail > 0 ? retail : wholesale;
+  }
+
+  function incrementNextIfNeeded(currentNext, usedNumber, defaultNext = 1001) {
+    const cur = Math.max(1, parseInt(currentNext, 10) || defaultNext);
+    const digits = String(usedNumber || '').replace(/\D/g, '');
+    if (!digits) return cur;
+    const used = parseInt(digits, 10);
+    return Number.isFinite(used) && used >= cur ? used + 1 : cur;
+  }
+
+  function defaultNewMemoNumber(settings, memoType = 'CASH') {
+    const s = settings || {};
+    if (parseMemoType(memoType) === 'ORDER') {
+      return Math.max(1, parseInt(s.nextOrderNumber, 10) || 101);
+    }
+    return Math.max(1, parseInt(s.nextMemoNumber, 10) || 1001);
+  }
+
+  // --- Strict dd/MM/yyyy DateUtils ---
+  const DateUtils = {
+    todayDdMmYyyy() {
+      const now = new Date();
+      const d = String(now.getDate()).padStart(2, '0');
+      const m = String(now.getMonth() + 1).padStart(2, '0');
+      const y = String(now.getFullYear()).padStart(4, '0');
+      return `${d}/${m}/${y}`;
+    },
+
+    todayEpochDay() {
+      const now = new Date();
+      const utcMs = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate());
+      return Math.trunc(utcMs / MILLIS_PER_DAY);
+    },
+
+    parseDdMmYyyyUtcMillis(text) {
+      const clean = String(text || '').trim();
+      const match = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(clean);
+      if (!match) return null;
+      const day = parseInt(match[1], 10);
+      const month = parseInt(match[2], 10);
+      const year = parseInt(match[3], 10);
+      if (year < 1970 || year > 2100 || month < 1 || month > 12 || day < 1) return null;
+      const utcMs = Date.UTC(year, month - 1, day);
+      const dt = new Date(utcMs);
+      if (dt.getUTCFullYear() !== year || dt.getUTCMonth() !== month - 1 || dt.getUTCDate() !== day) {
+        return null;
+      }
+      return utcMs;
+    },
+
+    formatUtcMillisDdMmYyyy(millis) {
+      const dt = new Date(Number(millis) || 0);
+      const d = String(dt.getUTCDate()).padStart(2, '0');
+      const m = String(dt.getUTCMonth() + 1).padStart(2, '0');
+      const y = String(dt.getUTCFullYear()).padStart(4, '0');
+      return `${d}/${m}/${y}`;
+    },
+
+    parseDdMmYyyyEpochDay(text) {
+      const millis = this.parseDdMmYyyyUtcMillis(text);
+      if (millis === null) return null;
+      return Math.trunc(millis / MILLIS_PER_DAY);
+    },
+
+    dateSortKey(ddMmYyyy) {
+      const day = this.parseDdMmYyyyEpochDay(ddMmYyyy);
+      return day !== null ? day : Number.POSITIVE_INFINITY;
+    },
+
+    isOverdue(ddMmYyyy, referenceEpochDay) {
+      const day = this.parseDdMmYyyyEpochDay(ddMmYyyy);
+      if (day === null) return false;
+      const ref = referenceEpochDay !== undefined ? referenceEpochDay : this.todayEpochDay();
+      return day < ref;
+    },
+
+    isToday(ddMmYyyy, referenceEpochDay) {
+      const day = this.parseDdMmYyyyEpochDay(ddMmYyyy);
+      if (day === null) return false;
+      const ref = referenceEpochDay !== undefined ? referenceEpochDay : this.todayEpochDay();
+      return day === ref;
+    },
+
+    isTomorrow(ddMmYyyy, referenceEpochDay) {
+      const day = this.parseDdMmYyyyEpochDay(ddMmYyyy);
+      if (day === null) return false;
+      const ref = referenceEpochDay !== undefined ? referenceEpochDay : this.todayEpochDay();
+      return day === ref + 1;
+    }
+  };
 
   function cleanGstin(val) {
     const s = String(val || '').trim().toUpperCase();
@@ -92,9 +297,9 @@
     const totalPayable = round2(grandTotal + cleanPrevDues);
 
     const cleanPaidInput = Math.max(0, Number.isFinite(Number(paidAmount)) ? Number(paidAmount) : 0);
-    const effectivePaid = hasCustomPayment ? round2(cleanPaidInput) : totalPayable;
-    const balanceDue = hasCustomPayment ? round2(Math.max(0, totalPayable - effectivePaid)) : 0;
-    const changeToReturn = hasCustomPayment ? round2(Math.max(0, effectivePaid - totalPayable)) : 0;
+    const effectivePaidAmt = hasCustomPayment ? round2(cleanPaidInput) : totalPayable;
+    const balanceDue = hasCustomPayment ? round2(Math.max(0, totalPayable - effectivePaidAmt)) : 0;
+    const changeToReturn = hasCustomPayment ? round2(Math.max(0, effectivePaidAmt - totalPayable)) : 0;
 
     return {
       subtotal,
@@ -105,7 +310,7 @@
       grandTotal,
       previousDues: cleanPrevDues,
       totalPayable,
-      effectivePaid,
+      effectivePaid: effectivePaidAmt,
       balanceDue,
       changeToReturn
     };
@@ -134,101 +339,192 @@
     }
   };
 
-  function syncCustomerFromBillLocally(customers, bill, nowMs = Date.now()) {
-    const name = String(bill.customerName || '').trim();
-    const phone = String(bill.customerMobile || '').trim();
-    const addr = String(bill.customerAddress || '').trim();
-    if (!name && !phone) return null;
+  function matchesCustomerRecord(rawName, rawPhone, customer) {
+    const name = String(rawName || '').trim();
+    const phone = String(rawPhone || '').trim();
+    const cName = String(customer?.name || '').trim();
+    const cPhone = String(customer?.phoneNumber || '').trim();
+    return (
+      CustomerMatcher.matches(name, phone, cName, cPhone) ||
+      (phone !== '' && phone === cPhone) ||
+      (name !== '' && name.toLowerCase() === cName.toLowerCase())
+    );
+  }
 
-    const matched = CustomerMatcher.findMatch(customers, name, phone);
-    if (!matched) return null;
+  function compareMemoSort(a, b) {
+    const tDiff = (Number(a?.createdAt) || 0) - (Number(b?.createdAt) || 0);
+    if (tDiff !== 0) return tDiff;
+    const ma = String(a?.memoNumber || '');
+    const mb = String(b?.memoNumber || '');
+    return ma < mb ? -1 : ma > mb ? 1 : 0;
+  }
 
-    const oldBal = Number(matched.outstandingBalance) || 0;
-    const billGt = Number(bill.grandTotal) || 0;
-    const paidNow = Number(bill.paidAmount) || 0;
-    const balDue = Number(bill.balanceDue) || 0;
-    const prevDues = Number(bill.previousDues) || 0;
+  // --- PaymentAllocator ---
+  const PaymentAllocator = {
+    findOpenBills(customerMemos) {
+      const sorted = (customerMemos || [])
+        .filter(m => parseMemoType(m?.memoType) !== 'ORDER')
+        .slice()
+        .sort(compareMemoSort);
+      const open = [];
+      for (let i = 0; i < sorted.length; i++) {
+        const current = sorted[i];
+        if (effectiveDue(current) <= 0.009) continue;
+        let rolledForward = false;
+        for (let j = i + 1; j < sorted.length; j++) {
+          if ((Number(sorted[j].previousDues) || 0) > 0.009) {
+            rolledForward = true;
+            break;
+          }
+        }
+        if (!rolledForward) open.push(current);
+      }
+      return open;
+    },
 
-    const newBal = (prevDues >= oldBal && oldBal > 0)
-      ? round2(Math.max(0, balDue))
-      : round2(Math.max(0, oldBal + (billGt - paidNow)));
+    allocate(openBills, amount) {
+      const sorted = (openBills || []).slice().sort(compareMemoSort);
+      const cleanAmount = round2(Math.max(0, Number(amount) || 0));
+      let remaining = cleanAmount;
+      const allocations = [];
+      const shareByMemoId = {};
+
+      for (const bill of sorted) {
+        const due = round2(Math.max(0, effectiveDue(bill)));
+        const share = (remaining > 0.009 && due > 0.009)
+          ? round2(Math.min(remaining, due))
+          : 0;
+        const memoId = String(bill.id || '');
+        shareByMemoId[memoId] = share;
+        if (share > 0.009) {
+          allocations.push({ memoId, amount: share });
+          remaining = round2(Math.max(0, remaining - share));
+        }
+      }
+
+      const totalAllocated = round2(allocations.reduce((sum, a) => sum + a.amount, 0));
+      return {
+        allocations,
+        shareByMemoId,
+        totalAllocated,
+        remainingUnallocated: remaining
+      };
+    }
+  };
+
+  // --- CustomerLedgerCalculator ---
+  const CustomerLedgerCalculator = {
+    calculate(memos, payments = []) {
+      const cashMemos = (memos || []).filter(m => parseMemoType(m?.memoType) !== 'ORDER');
+      const cleanPayments = Array.isArray(payments) ? payments : [];
+      if (cashMemos.length === 0 && cleanPayments.length === 0) {
+        return {
+          outstanding: 0,
+          totalPurchased: 0,
+          totalPaid: 0,
+          lastStatusNote: 'Fully Paid',
+          lastTransactionAt: 0
+        };
+      }
+
+      const events = [];
+      for (const m of cashMemos) {
+        events.push({ ts: Number(m.createdAt) || 0, sortOrder: 0, kind: 'memo', obj: m });
+      }
+      for (const p of cleanPayments) {
+        events.push({ ts: Number(p.createdAt) || 0, sortOrder: 1, kind: 'payment', obj: p });
+      }
+      events.sort((a, b) => (a.ts - b.ts) || (a.sortOrder - b.sortOrder));
+
+      let balance = 0;
+      let totalPurchased = 0;
+      let totalPaid = 0;
+      let lastNote = 'Fully Paid';
+      let lastTxAt = 0;
+
+      for (const ev of events) {
+        if (ev.kind === 'memo') {
+          const m = ev.obj;
+          const gt = Number(m.grandTotal) || 0;
+          const paid = Number(m.paidAmount) || 0;
+          const prev = Number(m.previousDues) || 0;
+          const due = Number(m.balanceDue) || 0;
+          totalPurchased += gt;
+          totalPaid += paid;
+          balance = prev > 0.009
+            ? round2(Math.max(0, due))
+            : round2(Math.max(0, balance + gt - paid));
+          lastTxAt = Math.max(lastTxAt, Number(m.createdAt) || 0, Number(m.updatedAt) || 0);
+          const note = String(m.paymentStatusNote || '').trim();
+          lastNote = balance > 0.009 ? (note || 'Carry Forward') : 'Fully Paid';
+        } else {
+          const p = ev.obj;
+          const amt = Number(p.amount) || 0;
+          totalPaid += amt;
+          balance = round2(Math.max(0, balance - amt));
+          lastTxAt = Math.max(lastTxAt, Number(p.createdAt) || 0);
+          const pNote = String(p.note || '').trim();
+          lastNote = balance <= 0.009 ? 'Fully Paid' : (pNote || 'Carry Forward');
+        }
+      }
+
+      const cleanBalance = round2(Math.max(0, balance));
+      return {
+        outstanding: cleanBalance,
+        totalPurchased: round2(totalPurchased),
+        totalPaid: round2(totalPaid),
+        lastStatusNote: cleanBalance <= 0.009 ? 'Fully Paid' : lastNote,
+        lastTransactionAt: lastTxAt
+      };
+    }
+  };
+
+  function reconcileMatchedCustomer(matched, bills, rawName = '', rawPhone = '', rawAddress = '', nowMs = Date.now(), payments = []) {
+    const name = String(rawName || '').trim();
+    const phone = String(rawPhone || '').trim();
+    const addr = String(rawAddress || '').trim();
+    const custId = String(matched?.id || '');
+
+    const customerMemos = (bills || []).filter(m =>
+      parseMemoType(m?.memoType) !== 'ORDER' &&
+      matchesCustomerRecord(m.customerName, m.customerMobile, matched)
+    );
+    const customerPayments = (payments || []).filter(p =>
+      (custId && String(p?.customerId || '') === custId) ||
+      matchesCustomerRecord(p.customerName, p.customerMobile, matched)
+    );
 
     matched.name = name || matched.name || '';
     matched.phoneNumber = phone || matched.phoneNumber || '';
     matched.address = addr || matched.address || '';
-    matched.outstandingBalance = newBal;
-    matched.totalPurchased = round2((Number(matched.totalPurchased) || 0) + billGt);
-    matched.totalPaid = round2((Number(matched.totalPaid) || 0) + paidNow);
-    matched.lastPromiseNote = newBal > 0.009 ? 'Carry Forward' : 'Fully Paid';
-    matched.lastTransactionAt = Number(bill.updatedAt) || nowMs;
-    return matched;
-  }
 
-  function reconcileMatchedCustomer(matched, bills, rawName = '', rawPhone = '', rawAddress = '', nowMs = Date.now()) {
-    const name = String(rawName || '').trim();
-    const phone = String(rawPhone || '').trim();
-    const addr = String(rawAddress || '').trim();
-    const cName = String(matched.name || '');
-    const cPhone = String(matched.phoneNumber || '');
-
-    const customerMemos = (bills || [])
-      .filter(m => String(m.memoType || 'CASH').toUpperCase() !== 'ORDER')
-      .filter(m => CustomerMatcher.matches(m.customerName, m.customerMobile, cName, cPhone))
-      .sort((a, b) => (Number(a.createdAt) || 0) - (Number(b.createdAt) || 0));
-
-    if (customerMemos.length === 0) {
-      matched.name = name || cName;
-      matched.phoneNumber = phone || cPhone;
-      matched.address = addr || matched.address || '';
+    if (customerMemos.length === 0 && customerPayments.length === 0) {
       matched.outstandingBalance = 0;
       matched.totalPurchased = 0;
       matched.totalPaid = 0;
       matched.lastPromiseNote = 'Fully Paid';
-      matched.lastTransactionAt = Number(matched.lastTransactionAt) || nowMs;
+      matched.lastTransactionAt = Number(matched.lastTransactionAt) || 0;
       return matched;
     }
 
-    let runningBal = 0;
-    let sumPurchased = 0;
-    let sumPaid = 0;
-    customerMemos.forEach((m, idx) => {
-      const gt = Number(m.grandTotal) || 0;
-      const paid = Number(m.paidAmount) || 0;
-      const due = Number(m.balanceDue) || 0;
-      const prev = Number(m.previousDues) || 0;
-      sumPurchased += gt;
-      sumPaid += paid;
-      if (idx === 0) {
-        runningBal = due;
-      } else if (prev > 0.009 || (prev >= runningBal && runningBal > 0.009)) {
-        runningBal = due;
-      } else {
-        runningBal = round2(Math.max(0, runningBal + (gt - paid)));
-      }
-    });
-
-    const cleanBal = round2(Math.max(0, runningBal));
-    const latest = customerMemos[customerMemos.length - 1];
-    const latestNote = String(latest.paymentStatusNote || '').trim() || 'Carry Forward';
-
-    matched.name = name || cName;
-    matched.phoneNumber = phone || cPhone;
-    matched.address = addr || matched.address || '';
-    matched.outstandingBalance = cleanBal;
-    matched.totalPurchased = round2(sumPurchased);
-    matched.totalPaid = round2(sumPaid);
-    matched.lastPromiseNote = cleanBal > 0.009 ? latestNote : 'Fully Paid';
-    matched.lastTransactionAt = Number(latest.updatedAt) || Number(latest.createdAt) || nowMs;
+    const summary = CustomerLedgerCalculator.calculate(customerMemos, customerPayments);
+    matched.outstandingBalance = summary.outstanding;
+    matched.totalPurchased = summary.totalPurchased;
+    matched.totalPaid = summary.totalPaid;
+    matched.lastPromiseNote = summary.lastStatusNote;
+    matched.lastTransactionAt = summary.lastTransactionAt > 0
+      ? summary.lastTransactionAt
+      : (Number(matched.lastTransactionAt) || 0);
     return matched;
   }
 
-  function reconcileCustomerFromMemos(customers, bills, rawName, rawPhone, rawAddress = '', nowMs = Date.now()) {
+  function reconcileCustomerFromMemos(customers, bills, rawName, rawPhone, rawAddress = '', nowMs = Date.now(), payments = []) {
     const name = String(rawName || '').trim();
     const phone = String(rawPhone || '').trim();
     if (!name && !phone) return null;
     const matched = CustomerMatcher.findMatch(customers, name, phone);
     if (!matched) return null;
-    return reconcileMatchedCustomer(matched, bills, name, phone, rawAddress, nowMs);
+    return reconcileMatchedCustomer(matched, bills, name, phone, rawAddress, nowMs, payments);
   }
 
   // --- PlantNameMatcher ---
@@ -278,8 +574,26 @@
     }
   };
 
-  window.CashmemoDomain = {
+  const exported = {
+    MemoType,
+    OrderStatus,
+    TodoPriority,
+    parseMemoType,
+    memoTypeLabel,
+    parseOrderStatus,
+    orderStatusLabel,
+    parseTodoPriority,
     round2,
+    effectivePaid,
+    effectiveDue,
+    hasEffectivePendingDue,
+    withEffectiveAmounts,
+    stripDerivedBillFields,
+    hasPriceForTier,
+    priceForTier,
+    incrementNextIfNeeded,
+    defaultNewMemoNumber,
+    DateUtils,
     cleanGstin,
     isValidGstin,
     isValidUpiVpa,
@@ -289,10 +603,17 @@
     buildUpiUri,
     computeMemoCalculation,
     CustomerMatcher,
-    syncCustomerFromBillLocally,
+    matchesCustomerRecord,
+    PaymentAllocator,
+    CustomerLedgerCalculator,
     reconcileMatchedCustomer,
     reconcileCustomerFromMemos,
     PlantNameMatcher
   };
 
-})(window);
+  root.CashmemoDomain = exported;
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = exported;
+  }
+
+})(typeof window !== 'undefined' ? window : globalThis);

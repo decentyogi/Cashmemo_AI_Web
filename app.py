@@ -17,7 +17,6 @@ from cashmemo_domain import (
     normalize_settings,
     round2,
     customer_matches,
-    sync_customer_from_bill_locally,
     reconcile_customer_from_memos,
     reconcile_matched_customer,
     reconcile_all_customers,
@@ -369,34 +368,30 @@ def _upsert_bill_internal(bill_data):
         if str(clean_bill.get('memoType', 'CASH')).upper() != 'ORDER':
             customers = read_json(customers_file, [])
             changed = False
-            if previous_version is None:
-                if sync_customer_from_bill_locally(customers, clean_bill, now_ms=now_ms) is not None:
-                    changed = True
-            else:
+            if reconcile_customer_from_memos(
+                customers,
+                bills,
+                clean_bill.get('customerName', ''),
+                clean_bill.get('customerMobile', ''),
+                clean_bill.get('customerAddress', ''),
+                now_ms=now_ms,
+            ) is not None:
+                changed = True
+            if previous_version is not None and not customer_matches(
+                previous_version.get('customerName', ''),
+                previous_version.get('customerMobile', ''),
+                clean_bill.get('customerName', ''),
+                clean_bill.get('customerMobile', ''),
+            ):
                 if reconcile_customer_from_memos(
                     customers,
                     bills,
-                    clean_bill.get('customerName', ''),
-                    clean_bill.get('customerMobile', ''),
-                    clean_bill.get('customerAddress', ''),
+                    previous_version.get('customerName', ''),
+                    previous_version.get('customerMobile', ''),
+                    previous_version.get('customerAddress', ''),
                     now_ms=now_ms,
                 ) is not None:
                     changed = True
-                if not customer_matches(
-                    previous_version.get('customerName', ''),
-                    previous_version.get('customerMobile', ''),
-                    clean_bill.get('customerName', ''),
-                    clean_bill.get('customerMobile', ''),
-                ):
-                    if reconcile_customer_from_memos(
-                        customers,
-                        bills,
-                        previous_version.get('customerName', ''),
-                        previous_version.get('customerMobile', ''),
-                        previous_version.get('customerAddress', ''),
-                        now_ms=now_ms,
-                    ) is not None:
-                        changed = True
             if changed:
                 write_json(customers_file, customers)
 

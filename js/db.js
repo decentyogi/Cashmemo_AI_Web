@@ -254,22 +254,18 @@
 
     // Offline-first local customer reconcile (NEVER creates a customer)
     if (!isBackendOnline) {
-      if (!previousVersion) {
-        Domain.syncCustomerFromBillLocally(cachedCustomers, memoEntity, now);
-      } else {
+      Domain.reconcileCustomerFromMemos(
+        cachedCustomers, cachedBills,
+        memoEntity.customerName, memoEntity.customerMobile, memoEntity.customerAddress, now
+      );
+      if (previousVersion && !Domain.CustomerMatcher.matches(
+        previousVersion.customerName, previousVersion.customerMobile,
+        memoEntity.customerName, memoEntity.customerMobile
+      )) {
         Domain.reconcileCustomerFromMemos(
           cachedCustomers, cachedBills,
-          memoEntity.customerName, memoEntity.customerMobile, memoEntity.customerAddress, now
+          previousVersion.customerName, previousVersion.customerMobile, previousVersion.customerAddress, now
         );
-        if (!Domain.CustomerMatcher.matches(
-          previousVersion.customerName, previousVersion.customerMobile,
-          memoEntity.customerName, memoEntity.customerMobile
-        )) {
-          Domain.reconcileCustomerFromMemos(
-            cachedCustomers, cachedBills,
-            previousVersion.customerName, previousVersion.customerMobile, previousVersion.customerAddress, now
-          );
-        }
       }
       setLocal(STORAGE_KEYS.CUSTOMERS, cachedCustomers);
       return memoEntity;
@@ -304,12 +300,17 @@
       return saved;
     } catch (e) {
       // Fallback to local reconcile if request failed
-      if (!previousVersion) {
-        Domain.syncCustomerFromBillLocally(cachedCustomers, memoEntity, now);
-      } else {
+      Domain.reconcileCustomerFromMemos(
+        cachedCustomers, cachedBills,
+        memoEntity.customerName, memoEntity.customerMobile, memoEntity.customerAddress, now
+      );
+      if (previousVersion && !Domain.CustomerMatcher.matches(
+        previousVersion.customerName, previousVersion.customerMobile,
+        memoEntity.customerName, memoEntity.customerMobile
+      )) {
         Domain.reconcileCustomerFromMemos(
           cachedCustomers, cachedBills,
-          memoEntity.customerName, memoEntity.customerMobile, memoEntity.customerAddress, now
+          previousVersion.customerName, previousVersion.customerMobile, previousVersion.customerAddress, now
         );
       }
       setLocal(STORAGE_KEYS.CUSTOMERS, cachedCustomers);
