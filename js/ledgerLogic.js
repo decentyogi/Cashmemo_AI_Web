@@ -162,6 +162,138 @@
     };
   }
 
+  /**
+   * Build initial editable rows for Rate Import Review dialog matching CatalogLedgerScreen.kt.
+   */
+  function buildRateReviewRows(parsedEntries, existingRates) {
+    const entries = Array.isArray(parsedEntries) ? parsedEntries : [];
+    const seenNorms = {};
+    const normList = entries.map(e => Domain.PlantNameMatcher.normalize(e?.name || ''));
+    normList.forEach(n => {
+      if (n) seenNorms[n] = (seenNorms[n] || 0) + 1;
+    });
+
+    return entries.map((e, idx) => {
+      const rawName = String(e?.name || '').trim();
+      const cleanName = rawName === '?' ? '' : rawName;
+      const category = String(e?.category || '').trim();
+      const retailPrice = Domain.round2(Math.max(0, Number(e?.retailPrice) || 0));
+      const wholesalePrice = Domain.round2(Math.max(0, Number(e?.wholesalePrice) || 0));
+      const hasPrice = retailPrice > 0 || wholesalePrice > 0;
+      const hasName = cleanName.length > 0;
+      const norm = Domain.PlantNameMatcher.normalize(cleanName);
+      const isDup = norm ? (seenNorms[norm] || 0) > 1 : false;
+      const isValidFlag = e?.isValid !== false;
+      return {
+        id: String(e?.id || ('rr_' + idx)),
+        name: cleanName,
+        category,
+        retailPrice,
+        wholesalePrice,
+        selected: Boolean(hasPrice && hasName && isValidFlag && !isDup)
+      };
+    });
+  }
+
+  /**
+   * Classify each rate review row and compute Kotlin-matching summary counters:
+   * newCount, updateCount, needCheckCount, selectedCount.
+   */
+  function classifyRateReviewRows(rows, existingRates) {
+    const list = Array.isArray(rows) ? rows : [];
+    const existing = Array.isArray(existingRates) ? existingRates : [];
+    const normCounts = {};
+    list.forEach(r => {
+      const norm = Domain.PlantNameMatcher.normalize(r?.name || '');
+      if (norm) normCounts[norm] = (normCounts[norm] || 0) + 1;
+    });
+
+    let newCount = 0;
+    let updateCount = 0;
+    let needCheckCount = 0;
+    let selectedCount = 0;
+
+    const classified = list.map(row => {
+      const name = String(row?.name || '').trim();
+      const w = Domain.round2(Math.max(0, Number(row?.wholesalePrice) || 0));
+      const r = Domain.round2(Math.max(0, Number(row?.retailPrice) || 0));
+      const hasPrice = w > 0 || r > 0;
+      const isNameMissing = !name;
+      const norm = Domain.PlantNameMatcher.normalize(name);
+      const isDuplicateInList = Boolean(norm && (normCounts[norm] || 0) > 1);
+      const isWarningWholesaleHigher = w > r && r > 0;
+      const match = name ? existing.find(ex => Domain.PlantNameMatcher.matches(ex.name, name)) : null;
+
+      let statusLabel = 'Unchanged';
+      let tone = 'muted'; // 'red' | 'amber' | 'green' | 'maroon' | 'muted'
+      if (isNameMissing) {
+        statusLabel = 'Name missing';
+        tone = 'red';
+      } else if (!hasPrice) {
+        statusLabel = 'Missing price';
+        tone = 'red';
+      } else if (isDuplicateInList) {
+        statusLabel = 'Duplicate in list';
+        tone = 'amber';
+      } else if (isWarningWholesaleHigher) {
+        statusLabel = 'Check: wholesale higher than retail';
+        tone = 'amber';
+      } else if (!match) {
+        statusLabel = 'New';
+        tone = 'green';
+      } else if (Math.abs((Number(match.retailPrice) || 0) - r) > 0.009 ||
+                 Math.abs((Number(match.wholesalePrice) || 0) - w) > 0.009) {
+        statusLabel = `Will update (R ${Math.round(Number(match.retailPrice) || 0)} -> ${Math.round(r)})`;
+        tone = 'maroon';
+      }
+
+      if (isNameMissing || !hasPrice || isWarningWholesaleHigher) {
+        needCheckCount++;
+      } else if (!match) {
+        newCount++;
+      } else if (Math.abs((Number(match.retailPrice) || 0) - r) > 0.009 ||
+                 Math.abs((Number(match.wholesalePrice) || 0) - w) > 0.009) {
+        updateCount++;
+      }
+
+      const canSelect = Boolean(!isNameMissing && hasPrice);
+      const selected = Boolean(row?.selected && canSelect);
+      if (selected) selectedCount++;
+
+      return {
+        row,
+        name,
+        wholesalePrice: w,
+        retailPrice: r,
+        canSelect,
+        selected,
+        isDuplicateInList,
+        isWarningWholesaleHigher,
+        statusLabel,
+        tone
+      };
+    });
+
+    return {
+      rows: classified,
+      newCount,
+      updateCount,
+      needCheckCount,
+      selectedCount
+    };
+  }
+
+  /**
+   * Swap wholesalePrice and retailPrice across review rows.
+   */
+  function swapWholesaleRetailRows(rows) {
+    return (Array.isArray(rows) ? rows : []).map(r => ({
+      ...r,
+      retailPrice: Domain.round2(Math.max(0, Number(r?.wholesalePrice) || 0)),
+      wholesalePrice: Domain.round2(Math.max(0, Number(r?.retailPrice) || 0))
+    }));
+  }
+
   const exported = {
     computeCustomersSummary,
     filterCustomers,
@@ -169,7 +301,10 @@
     filterPaymentsForCustomer,
     mapPaymentCoveredMemos,
     createReceivePaymentState,
-    computeReceivePaymentPreview
+    computeReceivePaymentPreview,
+    buildRateReviewRows,
+    classifyRateReviewRows,
+    swapWholesaleRetailRows
   };
 
   root.CashmemoLedgerLogic = exported;

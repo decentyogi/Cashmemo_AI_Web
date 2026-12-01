@@ -67,6 +67,9 @@
     ratesSelectedCategory: 'ALL',
     rateReviewItems: [],
     rateReviewPolicy: 'ADD_NEW_AND_UPDATE_EXISTING',
+    rateReviewSource: 'file',    // 'file' | 'scan' | 'paste'
+    rateReviewImageUrl: '',
+    rateReviewShowPhoto: false,
     historyFilter: 'ALL',
     orderFilter: 'ALL',
     historySelectedDate: '',
@@ -2639,85 +2642,199 @@
     setTimeout(() => $('#ratePasteTextarea')?.focus(), 40);
   }
 
-  function openRateImportReviewModal(parsedEntries) {
+  function getRateReviewStatusBadgeHtml(classifiedRow) {
+    const toneMap = {
+      red: 'bg-[#C62828] text-white',
+      amber: 'bg-amber-100 text-amber-900',
+      green: 'bg-[#E6F4EA] text-[#1B6B3A]',
+      maroon: 'bg-[#FDF2F4] text-[#8B1527]',
+      muted: 'bg-[#F8F5F0] text-[#6B5F63]'
+    };
+    const cls = toneMap[classifiedRow.tone] || toneMap.muted;
+    return `<span class="inline-block px-2 py-0.5 rounded-md text-[11px] font-bold ${cls}">${escapeHtml(classifiedRow.statusLabel)}</span>`;
+  }
+
+  function renderRateReviewPhotoStrip() {
+    const wrap = $('#rateReviewPhotoWrap');
+    const thumb = $('#rateReviewPhotoThumb');
+    const full = $('#rateReviewPhotoFull');
+    const label = $('#rateReviewPhotoToggleLabel');
+    const chev = $('#rateReviewPhotoChevron');
+    if (!wrap) return;
+    if (!state.rateReviewImageUrl) {
+      wrap.classList.add('hidden');
+      return;
+    }
+    wrap.classList.remove('hidden');
+    if (thumb) thumb.src = state.rateReviewImageUrl;
+    if (full) {
+      full.src = state.rateReviewImageUrl;
+      full.classList.toggle('hidden', !state.rateReviewShowPhoto);
+    }
+    if (label) {
+      label.textContent = state.rateReviewShowPhoto ? 'Hide photo preview' : 'Tap photo to compare digits';
+    }
+    if (chev) {
+      chev.textContent = state.rateReviewShowPhoto ? '▴' : '▾';
+    }
+  }
+
+  function syncRateReviewPolicyUi() {
+    const moreWrap = $('#rateReviewMoreOptionsWrap');
+    if (moreWrap) {
+      moreWrap.classList.toggle('hidden', state.rateReviewSource !== 'file');
+    }
+    document.querySelectorAll('input[name="rateImportPolicy"]').forEach(r => {
+      r.checked = r.value === state.rateReviewPolicy;
+    });
+  }
+
+  function openRateImportReviewModal(parsedEntries, options = {}) {
     if (!parsedEntries || parsedEntries.length === 0) {
       showToast('No valid plant rates found to review', 'error');
       return;
     }
-    state.rateReviewItems = parsedEntries.map(e => ({
-      selected: true,
-      name: String(e.name || '').trim(),
-      category: String(e.category || '').trim(),
-      retailPrice: Domain.round2(Math.max(0, Number(e.retailPrice) || 0)),
-      wholesalePrice: Domain.round2(Math.max(0, Number(e.wholesalePrice) || 0))
-    }));
+    const LedgerLogic = window.CashmemoLedgerLogic;
+    state.rateReviewItems = LedgerLogic
+      ? LedgerLogic.buildRateReviewRows(parsedEntries, DB.getAllRates())
+      : parsedEntries.map((e, idx) => ({
+        id: 'rr_' + idx,
+        selected: true,
+        name: String(e.name || '').trim(),
+        category: String(e.category || '').trim(),
+        retailPrice: Domain.round2(Math.max(0, Number(e.retailPrice) || 0)),
+        wholesalePrice: Domain.round2(Math.max(0, Number(e.wholesalePrice) || 0))
+      }));
     state.rateReviewPolicy = 'ADD_NEW_AND_UPDATE_EXISTING';
-    document.querySelectorAll('input[name="rateImportPolicy"]').forEach(r => {
-      r.checked = r.value === state.rateReviewPolicy;
-    });
+    state.rateReviewSource = options.source || 'file';
+    state.rateReviewImageUrl = options.imageUrl || '';
+    state.rateReviewShowPhoto = false;
+    const moreDetails = $('#rateReviewMoreOptionsWrap');
+    if (moreDetails && 'open' in moreDetails) moreDetails.open = false;
+    syncRateReviewPolicyUi();
+    renderRateReviewPhotoStrip();
     renderRateImportReviewList();
     openModal('rateImportReviewModal');
   }
 
   function updateRateImportReviewSummary() {
-    const selected = state.rateReviewItems.filter(it => it.selected && it.name && (it.retailPrice > 0 || it.wholesalePrice > 0));
-    const sim = DB.simulateImportRates(selected, state.rateReviewPolicy);
-    $('#rateImportSummaryText').textContent = `${sim.added} added, ${sim.updated} updated, ${sim.unchanged} unchanged`;
-    $('#rateImportSelectedCount').textContent = `${selected.length} of ${state.rateReviewItems.length} selected`;
-    $('#btnConfirmRateImport').disabled = selected.length === 0;
+    const LedgerLogic = window.CashmemoLedgerLogic;
+    const existing = DB.getAllRates();
+    const res = LedgerLogic
+      ? LedgerLogic.classifyRateReviewRows(state.rateReviewItems, existing)
+      : { rows: [], newCount: 0, updateCount: 0, needCheckCount: 0, selectedCount: 0 };
+
+    const parts = [`${res.newCount} new`, `${res.updateCount} update`];
+    if (res.needCheckCount > 0) parts.push(`${res.needCheckCount} need checking`);
+    const summaryEl = $('#rateImportSummaryText');
+    if (summaryEl) summaryEl.textContent = parts.join(' • ');
+
+    const countEl = $('#rateImportSelectedCount');
+    if (countEl) countEl.textContent = `${res.selectedCount} of ${state.rateReviewItems.length} selected`;
+
+    const btn = $('#btnConfirmRateImport');
+    if (btn) {
+      btn.disabled = res.selectedCount === 0;
+      btn.textContent = `Save ${res.selectedCount} plants`;
+    }
+
+    const rowCards = document.querySelectorAll('#rateImportPreviewList .rate-review-row-card');
+    res.rows.forEach((cr, idx) => {
+      const card = rowCards[idx];
+      if (!card) return;
+      const badgeHost = card.querySelector('.rev-rate-status');
+      if (badgeHost) badgeHost.innerHTML = getRateReviewStatusBadgeHtml(cr);
+      const chk = card.querySelector('.rev-rate-chk');
+      if (chk) {
+        chk.disabled = !cr.canSelect;
+        if (!cr.canSelect) chk.checked = false;
+      }
+      card.classList.toggle('border-red-300', !cr.canSelect);
+      card.classList.toggle('border-[#E2D9D0]', cr.canSelect);
+    });
+    return res;
   }
 
   function renderRateImportReviewList() {
     const container = $('#rateImportPreviewList');
     if (!container) return;
     container.innerHTML = '';
+    const LedgerLogic = window.CashmemoLedgerLogic;
+    const classified = LedgerLogic
+      ? LedgerLogic.classifyRateReviewRows(state.rateReviewItems, DB.getAllRates())
+      : { rows: [] };
 
     state.rateReviewItems.forEach((item, idx) => {
+      const cr = classified.rows[idx] || { canSelect: true, statusLabel: 'New', tone: 'green' };
       const row = document.createElement('div');
-      row.className = 'bg-white border border-[#E2D9D0] rounded-xl p-2.5 flex flex-wrap items-center gap-2 text-xs';
+      row.className = `rate-review-row-card bg-white border ${cr.canSelect ? 'border-[#E2D9D0]' : 'border-red-300'} rounded-xl p-2.5 space-y-2 text-xs`;
       row.innerHTML = `
-        <input type="checkbox" data-idx="${idx}" class="rev-rate-chk rounded text-[#8B1527]" ${item.selected ? 'checked' : ''} />
-        <input type="text" data-idx="${idx}" class="rev-rate-name flex-1 min-w-[140px] border border-gray-300 rounded-lg px-2 py-1 font-bold" value="${escapeHtml(item.name)}" placeholder="Name" />
-        <input type="text" data-idx="${idx}" class="rev-rate-cat w-28 border border-gray-300 rounded-lg px-2 py-1" value="${escapeHtml(item.category)}" placeholder="Category" />
-        <div class="flex items-center gap-1 font-mono">
-          <span class="text-[10px] font-bold text-[#8B1527]">R:</span>
-          <input type="number" step="any" min="0" data-idx="${idx}" class="rev-rate-ret w-20 border border-gray-300 rounded-lg px-2 py-1 text-right font-bold" value="${escapeHtml(item.retailPrice)}" />
+        <div class="flex flex-wrap items-center gap-2">
+          <input type="checkbox" data-idx="${idx}" class="rev-rate-chk rounded text-[#8B1527]" ${item.selected && cr.canSelect ? 'checked' : ''} ${cr.canSelect ? '' : 'disabled'} />
+          <input type="text" data-idx="${idx}" class="rev-rate-name flex-1 min-w-[140px] border border-gray-300 rounded-lg px-2 py-1 font-bold" value="${escapeHtml(item.name)}" placeholder="Plant Name" />
+          <input type="text" data-idx="${idx}" class="rev-rate-cat w-28 border border-gray-300 rounded-lg px-2 py-1" value="${escapeHtml(item.category)}" placeholder="Category" />
+          <div class="flex items-center gap-1 font-mono">
+            <span class="text-[10px] font-bold text-[#1B6B3A]">W:</span>
+            <input type="number" step="any" min="0" data-idx="${idx}" class="rev-rate-wh w-20 border border-gray-300 rounded-lg px-2 py-1 text-right font-bold" value="${item.wholesalePrice > 0 ? escapeHtml(item.wholesalePrice) : ''}" placeholder="0" />
+          </div>
+          <div class="flex items-center gap-1 font-mono">
+            <span class="text-[10px] font-bold text-[#8B1527]">R:</span>
+            <input type="number" step="any" min="0" data-idx="${idx}" class="rev-rate-ret w-20 border border-gray-300 rounded-lg px-2 py-1 text-right font-bold" value="${item.retailPrice > 0 ? escapeHtml(item.retailPrice) : ''}" placeholder="0" />
+          </div>
         </div>
-        <div class="flex items-center gap-1 font-mono">
-          <span class="text-[10px] font-bold text-[#1B6B3A]">W:</span>
-          <input type="number" step="any" min="0" data-idx="${idx}" class="rev-rate-wh w-20 border border-gray-300 rounded-lg px-2 py-1 text-right font-bold" value="${escapeHtml(item.wholesalePrice)}" />
-        </div>
+        <div class="rev-rate-status pl-6">${getRateReviewStatusBadgeHtml(cr)}</div>
       `;
       container.appendChild(row);
     });
 
     container.querySelectorAll('.rev-rate-chk').forEach(chk => {
       chk.addEventListener('change', (e) => {
-        state.rateReviewItems[Number(e.target.dataset.idx)].selected = e.target.checked;
+        const idx = Number(e.target.dataset.idx);
+        state.rateReviewItems[idx].selected = e.target.checked;
         updateRateImportReviewSummary();
       });
     });
     container.querySelectorAll('.rev-rate-name').forEach(inp => {
       inp.addEventListener('input', (e) => {
-        state.rateReviewItems[Number(e.target.dataset.idx)].name = e.target.value.trim();
+        const idx = Number(e.target.dataset.idx);
+        const it = state.rateReviewItems[idx];
+        it.name = e.target.value.trim();
+        if (it.name && (it.retailPrice > 0 || it.wholesalePrice > 0)) {
+          it.selected = true;
+          const chk = inp.closest('.rate-review-row-card')?.querySelector('.rev-rate-chk');
+          if (chk) chk.checked = true;
+        }
         updateRateImportReviewSummary();
       });
     });
     container.querySelectorAll('.rev-rate-cat').forEach(inp => {
       inp.addEventListener('input', (e) => {
         state.rateReviewItems[Number(e.target.dataset.idx)].category = e.target.value.trim();
-        updateRateImportReviewSummary();
       });
     });
     container.querySelectorAll('.rev-rate-ret').forEach(inp => {
       inp.addEventListener('input', (e) => {
-        state.rateReviewItems[Number(e.target.dataset.idx)].retailPrice = Math.max(0, Number(e.target.value) || 0);
+        const idx = Number(e.target.dataset.idx);
+        const it = state.rateReviewItems[idx];
+        it.retailPrice = Math.max(0, Number(e.target.value) || 0);
+        if (it.name && (it.retailPrice > 0 || it.wholesalePrice > 0)) {
+          it.selected = true;
+          const chk = inp.closest('.rate-review-row-card')?.querySelector('.rev-rate-chk');
+          if (chk) chk.checked = true;
+        }
         updateRateImportReviewSummary();
       });
     });
     container.querySelectorAll('.rev-rate-wh').forEach(inp => {
       inp.addEventListener('input', (e) => {
-        state.rateReviewItems[Number(e.target.dataset.idx)].wholesalePrice = Math.max(0, Number(e.target.value) || 0);
+        const idx = Number(e.target.dataset.idx);
+        const it = state.rateReviewItems[idx];
+        it.wholesalePrice = Math.max(0, Number(e.target.value) || 0);
+        if (it.name && (it.retailPrice > 0 || it.wholesalePrice > 0)) {
+          it.selected = true;
+          const chk = inp.closest('.rate-review-row-card')?.querySelector('.rev-rate-chk');
+          if (chk) chk.checked = true;
+        }
         updateRateImportReviewSummary();
       });
     });
@@ -2726,7 +2843,14 @@
   }
 
   async function confirmRateImportReview() {
-    const selected = state.rateReviewItems.filter(it => it.selected && it.name && (it.retailPrice > 0 || it.wholesalePrice > 0));
+    const selected = state.rateReviewItems
+      .filter(it => it.selected && String(it.name || '').trim() && (it.retailPrice > 0 || it.wholesalePrice > 0))
+      .map(it => ({
+        name: String(it.name).trim(),
+        category: String(it.category || '').trim(),
+        retailPrice: Domain.round2(it.retailPrice),
+        wholesalePrice: Domain.round2(it.wholesalePrice > 0 ? it.wholesalePrice : it.retailPrice)
+      }));
     if (selected.length === 0) return;
     const res = await DB.importPlantRates(selected, state.rateReviewPolicy);
     closeModal('rateImportReviewModal');
@@ -3578,6 +3702,7 @@
       addressLine1: String(profile.addressLine1 || ''),
       addressLine2: String(profile.addressLine2 || ''),
       upiVpa: String(profile.upiVpa || ''),
+      upiDefaultNote: String(profile.upiDefaultNote || ''),
       authorizedSignatory: String(profile.authorizedSignatory || ''),
       nextMemoNumber: parseInt(profile.nextMemoNumber, 10) || 1001,
       enableTax: Boolean(profile.enableTax),
@@ -3607,6 +3732,7 @@
     $('#cfgEnableTax').checked = Boolean(d.enableTax);
     $('#cfgTaxRate').value = d.taxPercentage > 0 ? formatEditable(d.taxPercentage) : '';
     $('#cfgUpiVpa').value = d.upiVpa;
+    if ($('#cfgUpiDefaultNote')) $('#cfgUpiDefaultNote').value = d.upiDefaultNote || '';
     $('#cfgGeminiApiKey').value = d.geminiApiKey;
     $('#cfgGeminiModel').value = d.geminiModel;
 
@@ -3630,11 +3756,42 @@
       enableTax: Boolean($('#cfgEnableTax')?.checked),
       taxPercentage: parseFloat($('#cfgTaxRate')?.value) || 0,
       upiVpa: String($('#cfgUpiVpa')?.value || '').trim(),
+      upiDefaultNote: $('#cfgUpiDefaultNote') ? String($('#cfgUpiDefaultNote').value || '').trim() : (state.settingsDraft.upiDefaultNote || ''),
       geminiApiKey: String($('#cfgGeminiApiKey')?.value || '').trim(),
       geminiModel: String($('#cfgGeminiModel')?.value || '').trim() || 'gemini-3.5-flash'
     };
     renderSettingsChipsAndValidation();
     updateSettingsSaveBar();
+  }
+
+  function renderSettingsFlashQuickChips(detected = null) {
+    const box = $('#cfgDetectedModelsList');
+    if (!box || !state.settingsDraft) return;
+    const base = ['gemini-3.5-flash', 'gemini-2.5-flash', 'gemini-2.0-flash'];
+    const combined = Array.isArray(detected) && detected.length > 0
+      ? [...detected, ...base]
+      : [state.settingsDraft.geminiModel, ...base];
+    const unique = [];
+    combined.forEach(m => {
+      const clean = String(m || '').trim();
+      if (clean && !unique.includes(clean)) unique.push(clean);
+    });
+    const list = unique.slice(0, 4);
+    box.innerHTML = '';
+    list.forEach(m => {
+      const active = m === state.settingsDraft.geminiModel;
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.textContent = m;
+      chip.className = active
+        ? 'px-2.5 py-1 rounded-full bg-[#8B1527] text-white border border-[#8B1527] font-mono text-[11px] font-bold'
+        : 'px-2.5 py-1 rounded-full bg-[#FDF2F4] text-[#8B1527] border border-[#8B1527]/30 font-mono text-[11px] font-bold hover:bg-[#8B1527] hover:text-white';
+      chip.addEventListener('click', () => {
+        if ($('#cfgGeminiModel')) $('#cfgGeminiModel').value = m;
+        readSettingsDomIntoDraft();
+      });
+      box.appendChild(chip);
+    });
   }
 
   function renderSettingsChipsAndValidation() {
@@ -3671,6 +3828,7 @@
         ? 'cfg-style-chip px-3 py-1.5 rounded-full font-bold border border-[#8B1527] bg-[#8B1527] text-white'
         : 'cfg-style-chip px-3 py-1.5 rounded-full font-semibold border border-gray-300 bg-white text-gray-700';
     });
+    renderSettingsFlashQuickChips(state.availableFlashModels);
   }
 
   function isSettingsDirty() {
@@ -3914,7 +4072,10 @@
     const profile = DB.getBusinessProfile();
     const rawAmt = String($('#upiQrAmountInput')?.value || '').trim();
     const amt = rawAmt === '' ? 0 : Math.max(0, Number(rawAmt) || 0);
-    const note = state.upiQrNote || 'Nursery Bill';
+    const noteEl = $('#upiQrNoteInput');
+    const note = noteEl
+      ? (String(noteEl.value || '').trim() || state.upiQrNote || profile.upiDefaultNote || 'Nursery Bill')
+      : (state.upiQrNote || profile.upiDefaultNote || 'Nursery Bill');
     const uri = Domain.buildUpiUri(
       profile.upiVpa,
       profile.shopNameEnglish || profile.shopNameHindi || 'Nursery',
@@ -3940,13 +4101,15 @@
     }
   }
 
-  function openUpiQrModal(defaultAmount, note = 'Plant Purchase') {
+  function openUpiQrModal(defaultAmount, note = '') {
     const profile = DB.getBusinessProfile();
     if (!Domain.isValidUpiVpa(profile.upiVpa)) {
       showToast('Set a valid UPI ID in Settings first', 'error');
       return;
     }
-    state.upiQrNote = note;
+    const resolvedNote = String(note || '').trim() || String(profile.upiDefaultNote || '').trim() || 'Nursery Payment';
+    state.upiQrNote = resolvedNote;
+    if ($('#upiQrNoteInput')) $('#upiQrNoteInput').value = resolvedNote;
     $('#upiQrAmountInput').value = defaultAmount > 0.009 ? formatEditable(defaultAmount) : '';
     updateUpiQrModalView();
     openModal('upiQrModal');
@@ -3990,10 +4153,18 @@
     });
 
     const hasKey = Boolean(DB.getGeminiApiKey().trim());
+    const model = profile.geminiModel || 'gemini-3.5-flash';
+    const keyBtn = $('#btnScanKeyConfig');
+    if (keyBtn) {
+      keyBtn.textContent = hasKey ? `✨ Gemini AI • ${model}` : '🔑 Set Free Gemini API Key';
+      keyBtn.className = hasKey
+        ? 'px-3 py-1.5 rounded-full border border-[#1B6B3A]/40 bg-[#E6F4EA] text-[#1B6B3A] text-xs font-bold'
+        : 'px-3 py-1.5 rounded-full border border-[#8B1527]/30 bg-[#FDF2F4] text-[#8B1527] text-xs font-bold';
+    }
     const keyHint = $('#scanKeyStatusHint');
     if (keyHint) {
       keyHint.textContent = hasKey
-        ? `Gemini key saved in this browser (${profile.geminiModel || 'gemini-3.5-flash'})`
+        ? `Gemini key saved in this browser (${model})`
         : 'No Gemini key saved yet (stored in localStorage only)';
     }
 
@@ -4017,8 +4188,47 @@
     el.classList.remove('hidden');
   }
 
+  function renderGeminiKeyModalChips(detected = null) {
+    const listEl = $('#geminiKeyModalModelsList');
+    const modelInp = $('#geminiKeyModalModel');
+    if (!listEl || !modelInp) return;
+    const current = String(modelInp.value || '').trim() || 'gemini-3.5-flash';
+    const base = ['gemini-3.5-flash', 'gemini-2.5-flash', 'gemini-2.5-flash-lite'];
+    const combined = Array.isArray(detected) && detected.length > 0 ? [...detected, ...base] : [current, ...base];
+    const unique = [];
+    combined.forEach(m => {
+      const clean = String(m || '').trim();
+      if (clean && !unique.includes(clean)) unique.push(clean);
+    });
+    listEl.innerHTML = '';
+    unique.slice(0, 5).forEach(m => {
+      const active = m === current;
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.textContent = m;
+      chip.className = active
+        ? 'px-2.5 py-1 rounded-full bg-[#8B1527] text-white border border-[#8B1527] font-mono text-[11px] font-bold'
+        : 'px-2.5 py-1 rounded-full bg-[#FDF2F4] text-[#8B1527] border border-[#8B1527]/30 font-mono text-[11px] font-bold';
+      chip.addEventListener('click', () => {
+        modelInp.value = m;
+        renderGeminiKeyModalChips(detected);
+      });
+      listEl.appendChild(chip);
+    });
+  }
+
   function openGeminiKeyModal() {
-    $('#geminiKeyModalInput').value = DB.getGeminiApiKey();
+    const profile = DB.getBusinessProfile();
+    const inp = $('#geminiKeyModalInput');
+    if (inp) {
+      inp.value = DB.getGeminiApiKey();
+      inp.type = 'password';
+    }
+    if ($('#btnToggleGeminiKeyVis')) $('#btnToggleGeminiKeyVis').textContent = 'Show';
+    if ($('#geminiKeyModalModel')) {
+      $('#geminiKeyModalModel').value = profile.geminiModel || 'gemini-3.5-flash';
+      renderGeminiKeyModalChips(state.availableFlashModels);
+    }
     openModal('geminiKeyModal');
     setTimeout(() => $('#geminiKeyModalInput')?.focus(), 40);
   }
@@ -4142,6 +4352,10 @@
 
     state.currentMemoId = null;
     state.createdAt = null;
+    state.memoType = 'CASH';
+    state.orderStatus = 'PENDING';
+    state.dueDate = '';
+    state.linkedOrderId = '';
     state.memoNumber = String($('#aiRevMemoNum').value || '').trim() || String(profile.nextMemoNumber || 1001);
     state.date = String($('#aiRevDate').value || '').trim() || getTodayFormatted();
     state.customerName = String($('#aiRevCustName').value || '').trim();
@@ -4152,14 +4366,16 @@
     state.previousDues = Math.max(0, Number($('#aiRevPrevDues').value) || 0);
     state.userOverrodeTier = false;
     state.lastAutoAppliedTierKey = '';
-    state.activeItemIndex = 0;
+    state.isReorderMode = false;
 
     const extracted = (state.aiReviewDraft.items || []).map(it => {
       const desc = String(it.description || '').trim();
       const q = Number(it.quantity) || 1;
       const r = Number(it.rate) || 0;
       const match = rates.find(rt => Domain.PlantNameMatcher.matches(rt.name, desc));
+      const base = createEmptyItem();
       return {
+        ...base,
         description: desc,
         quantity: q,
         rate: r,
@@ -4170,6 +4386,7 @@
     }).filter(it => it.description);
 
     state.items = extracted.length > 0 ? extracted : [createEmptyItem()];
+    state.activeItemId = state.items[0] ? state.items[0].id : null;
 
     if (state.aiReviewDraft.paidAmount != null && Number.isFinite(Number(state.aiReviewDraft.paidAmount))) {
       state.hasCustomPayment = true;
@@ -4261,7 +4478,7 @@
 
     try {
       showToast('Scanning plant rate list with Gemini...', 'info');
-      const { base64, mimeType } = await window.CashmemoGeminiService.compressImageFileToBase64(file);
+      const { base64, mimeType, previewDataUrl } = await window.CashmemoGeminiService.compressImageFileToBase64(file);
       const prompt = window.CashmemoAiParser.AiPrompts.getRateListPrompt(profile.rateNameStyle || 'roman_with_hindi');
       const res = await window.CashmemoGeminiService.scanImageWithFallback({
         apiKey,
@@ -4281,7 +4498,7 @@
         showToast('Review raw text from Gemini', 'info');
         return;
       }
-      openRateImportReviewModal(parsed);
+      openRateImportReviewModal(parsed, { source: 'scan', imageUrl: previewDataUrl });
     } catch (err) {
       showToast(err.message || 'Rate scan failed', 'error');
     }
@@ -4488,6 +4705,9 @@
       const qrAmt = Domain.resolveBillQrAmount(calc.effectivePaid, calc.totalPayable, calc.balanceDue);
       const docPrefix = state.memoType === 'ORDER' ? 'Order' : 'Memo';
       $('#shareSheetTitle').textContent = `Share & Print ${docPrefix} #${state.memoNumber || ''}`;
+      if ($('#sharePrintMemoLabel')) {
+        $('#sharePrintMemoLabel').textContent = state.memoType === 'ORDER' ? '🖨️ Print Order' : '🖨️ Print Memo';
+      }
       $('#shareUpiAmountHint').textContent = qrAmt > 0 ? formatInr(qrAmt, false) : '';
       const classicBtn = $('#shareLayoutClassic');
       const modernBtn = $('#shareLayoutModern');
@@ -4531,12 +4751,15 @@
       const calc = getCalculation();
       const qrAmt = Domain.resolveBillQrAmount(calc.effectivePaid, calc.totalPayable, calc.balanceDue);
       const docPrefix = state.memoType === 'ORDER' ? 'Order' : 'Memo';
+      const profile = DB.getBusinessProfile();
+      const note = String(profile.upiDefaultNote || '').trim() || `${docPrefix} #${state.memoNumber || ''}`;
       closeModal('shareSheetModal');
-      openUpiQrModal(qrAmt, `${docPrefix} #${state.memoNumber || ''}`);
+      openUpiQrModal(qrAmt, note);
     });
 
     // UPI QR Modal controls
     $('#upiQrAmountInput')?.addEventListener('input', updateUpiQrModalView);
+    $('#upiQrNoteInput')?.addEventListener('input', updateUpiQrModalView);
     $('#btnUpiQrClearAmt')?.addEventListener('click', () => {
       $('#upiQrAmountInput').value = '';
       updateUpiQrModalView();
@@ -4560,11 +4783,51 @@
 
     // Scan & AI Paste listeners
     $('#btnScanKeyConfig')?.addEventListener('click', openGeminiKeyModal);
-    $('#btnSaveGeminiKeyModal')?.addEventListener('click', () => {
-      DB.setGeminiApiKey($('#geminiKeyModalInput').value || '');
+    $('#btnScanBlankMemo')?.addEventListener('click', () => {
+      resetBlankMemo({ memoType: 'CASH' });
+      switchView('review');
+    });
+    $('#btnToggleGeminiKeyVis')?.addEventListener('click', () => {
+      const inp = $('#geminiKeyModalInput');
+      const btn = $('#btnToggleGeminiKeyVis');
+      if (!inp || !btn) return;
+      const show = inp.type === 'password';
+      inp.type = show ? 'text' : 'password';
+      btn.textContent = show ? 'Hide' : 'Show';
+    });
+    $('#btnCheckGeminiKeyModal')?.addEventListener('click', async () => {
+      const key = String($('#geminiKeyModalInput')?.value || '').trim();
+      if (!key) {
+        showToast('Enter your Gemini API key first', 'error');
+        return;
+      }
+      try {
+        showToast('Checking Flash models...', 'info');
+        const models = await window.CashmemoGeminiService.listFlashModels(key);
+        state.availableFlashModels = models;
+        if (models.length > 0 && $('#geminiKeyModalModel') && !models.includes($('#geminiKeyModalModel').value.trim())) {
+          $('#geminiKeyModalModel').value = models[0];
+        }
+        renderGeminiKeyModalChips(models);
+        showToast(`Verified: ${models.length} Flash model(s) ready`, 'success');
+      } catch (err) {
+        showToast(err.message || 'Check failed', 'error');
+      }
+    });
+    $('#btnSaveGeminiKeyModal')?.addEventListener('click', async () => {
+      const key = String($('#geminiKeyModalInput')?.value || '').trim();
+      const model = String($('#geminiKeyModalModel')?.value || '').trim() || 'gemini-3.5-flash';
+      DB.setGeminiApiKey(key);
+      await DB.saveBusinessProfile({ ...DB.getBusinessProfile(), geminiModel: model });
       closeModal('geminiKeyModal');
       renderScanView();
-      showToast('Gemini API key saved in this browser only', 'success');
+      if (state.currentView === 'settings' && state.settingsDraft) {
+        state.settingsDraft.geminiApiKey = key;
+        state.settingsDraft.geminiModel = model;
+        state.settingsBaseline = captureSettingsSnapshot();
+        applySettingsDraftToDom(state.settingsDraft);
+      }
+      showToast('Gemini configuration saved', 'success');
     });
     $('#btnScanEngineGemini')?.addEventListener('click', async () => {
       await DB.saveBusinessProfile({ ...DB.getBusinessProfile(), scanEngine: 'gemini' });
@@ -4951,7 +5214,7 @@
       try {
         const text = await file.text();
         const parsed = window.CashmemoAiParser.parseRateList(text);
-        openRateImportReviewModal(parsed);
+        openRateImportReviewModal(parsed, { source: 'file' });
       } catch (err) {
         showToast(`Failed reading rate file: ${err.message}`, 'error');
       }
@@ -4998,17 +5261,41 @@
         return;
       }
       closeModal('ratePasteAiModal');
-      openRateImportReviewModal(parsed);
+      openRateImportReviewModal(parsed, { source: 'paste' });
     });
 
+    $('#btnToggleRateReviewPhoto')?.addEventListener('click', () => {
+      state.rateReviewShowPhoto = !state.rateReviewShowPhoto;
+      renderRateReviewPhotoStrip();
+    });
     document.querySelectorAll('input[name="rateImportPolicy"]').forEach(radio => {
       radio.addEventListener('change', (e) => {
-        state.rateReviewPolicy = e.target.value;
+        const chosen = e.target.value;
+        if (chosen === 'REPLACE_ALL') {
+          syncRateReviewPolicyUi();
+          const count = DB.getAllRates().length;
+          showConfirmDialog({
+            title: 'Replace All Plant Rates?',
+            message: `This will permanently delete all ${count} existing plant rates and replace them with the imported list. Are you sure?`,
+            okLabel: 'Confirm Replace All',
+            onConfirm: () => {
+              state.rateReviewPolicy = 'REPLACE_ALL';
+              syncRateReviewPolicyUi();
+              updateRateImportReviewSummary();
+            }
+          });
+          return;
+        }
+        state.rateReviewPolicy = chosen;
         updateRateImportReviewSummary();
       });
     });
     $('#btnRateReviewSelectAll')?.addEventListener('click', () => {
-      state.rateReviewItems.forEach(it => { it.selected = true; });
+      state.rateReviewItems.forEach(it => {
+        const hasName = String(it.name || '').trim().length > 0;
+        const hasPrice = (Number(it.retailPrice) || 0) > 0 || (Number(it.wholesalePrice) || 0) > 0;
+        if (hasName && hasPrice) it.selected = true;
+      });
       renderRateImportReviewList();
     });
     $('#btnRateReviewSelectNone')?.addEventListener('click', () => {
@@ -5016,11 +5303,10 @@
       renderRateImportReviewList();
     });
     $('#btnRateReviewSwapWR')?.addEventListener('click', () => {
-      state.rateReviewItems.forEach(it => {
-        const tmp = it.retailPrice;
-        it.retailPrice = it.wholesalePrice;
-        it.wholesalePrice = tmp;
-      });
+      const LedgerLogic = window.CashmemoLedgerLogic;
+      state.rateReviewItems = LedgerLogic
+        ? LedgerLogic.swapWholesaleRetailRows(state.rateReviewItems)
+        : state.rateReviewItems.map(it => ({ ...it, retailPrice: it.wholesalePrice, wholesalePrice: it.retailPrice }));
       renderRateImportReviewList();
     });
     $('#btnConfirmRateImport')?.addEventListener('click', confirmRateImportReview);
@@ -5170,12 +5456,12 @@
         showToast('Enter a valid UPI ID (e.g. name@bank) first', 'error');
         return;
       }
-      openUpiQrModal(0, 'Nursery Payment');
+      const note = String($('#cfgUpiDefaultNote')?.value || '').trim();
+      openUpiQrModal(0, note || 'Nursery Payment');
     });
 
     $('#btnSettingsDetectModels')?.addEventListener('click', async () => {
       const key = String($('#cfgGeminiApiKey')?.value || DB.getGeminiApiKey() || '').trim();
-      const box = $('#cfgDetectedModelsList');
       if (!key) {
         showToast('Enter your Gemini API key above first', 'error');
         return;
@@ -5183,20 +5469,8 @@
       try {
         showToast('Detecting Flash models from Gemini...', 'info');
         const models = await window.CashmemoGeminiService.listFlashModels(key);
-        if (box) {
-          box.innerHTML = '';
-          models.forEach(m => {
-            const chip = document.createElement('button');
-            chip.type = 'button';
-            chip.textContent = m;
-            chip.className = 'px-2.5 py-1 rounded-full bg-[#FDF2F4] text-[#8B1527] border border-[#8B1527]/30 font-mono text-[11px] font-bold hover:bg-[#8B1527] hover:text-white';
-            chip.addEventListener('click', () => {
-              $('#cfgGeminiModel').value = m;
-              readSettingsDomIntoDraft();
-            });
-            box.appendChild(chip);
-          });
-        }
+        state.availableFlashModels = models;
+        renderSettingsFlashQuickChips(models);
         showToast(`Detected ${models.length} Flash model(s)`, 'success');
       } catch (err) {
         showToast(err.message || 'Model detection failed', 'error');

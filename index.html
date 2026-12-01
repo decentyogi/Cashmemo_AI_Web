@@ -637,9 +637,14 @@
           <h2 class="text-base font-black text-[#1F1A1C]">Scan Handwritten Cash Memo</h2>
           <div class="text-xs text-[#6B5F63]">Extract customer, quantities &amp; items directly using Gemini or paste text from another AI</div>
         </div>
-        <button type="button" id="btnScanKeyConfig" class="px-3 py-1.5 rounded-full border border-[#8B1527]/30 bg-[#FDF2F4] text-[#8B1527] text-xs font-bold">
-          🔑 Gemini Key (Browser Only)
-        </button>
+        <div class="flex flex-wrap items-center gap-2">
+          <button type="button" id="btnScanKeyConfig" class="px-3 py-1.5 rounded-full border border-[#8B1527]/30 bg-[#FDF2F4] text-[#8B1527] text-xs font-bold">
+            🔑 Set Free Gemini API Key
+          </button>
+          <button type="button" id="btnScanBlankMemo" class="px-3 py-1.5 rounded-full border border-gray-300 bg-white hover:bg-gray-50 text-gray-800 text-xs font-bold">
+            + Blank Memo
+          </button>
+        </div>
       </div>
 
       <!-- Gemini | Other AI Engine Pill + Translation Mode -->
@@ -797,6 +802,10 @@
         <div>
           <label class="block font-bold text-gray-700 mb-1">UPI ID (VPA)</label>
           <input type="text" id="cfgUpiVpa" class="cfg-draft-input w-full border border-gray-300 rounded-xl px-3 py-2 font-mono" placeholder="name@bank (blank = no QR printed)" />
+        </div>
+        <div>
+          <label class="block font-bold text-gray-700 mb-1">Default UPI note (optional)</label>
+          <input type="text" id="cfgUpiDefaultNote" class="cfg-draft-input w-full border border-gray-300 rounded-xl px-3 py-2" placeholder="e.g. Nursery Bill (blank = Memo #)" />
         </div>
         <button type="button" id="btnSettingsOpenQr" class="px-4 py-2 bg-[#E6F4EA] text-[#1B6B3A] border border-[#1B6B3A]/30 rounded-full font-bold hover:bg-[#d2ebd9]">
           📱 Open UPI QR Manager
@@ -1421,36 +1430,56 @@
     <div class="bg-[#F8F5F0] rounded-2xl shadow-2xl max-w-3xl w-full max-h-[90vh] flex flex-col overflow-hidden border border-[#E2D9D0]">
       <div class="p-4 bg-[#8B1527] text-white flex justify-between items-center">
         <div>
-          <h2 class="text-base font-black">Review Imported Plant Rates</h2>
-          <div id="rateImportSummaryText" class="text-xs text-white/90 font-semibold mt-0.5">0 added, 0 updated, 0 unchanged</div>
+          <h2 class="text-base font-black">Review Plant Rates</h2>
+          <div id="rateImportSummaryText" class="text-xs text-white/90 font-semibold mt-0.5">0 new • 0 update</div>
         </div>
         <button class="btn-close-modal p-1.5 hover:bg-white/20 rounded-md text-white">✕</button>
       </div>
 
       <div class="p-3 bg-white border-b border-gray-200 space-y-2.5 text-xs">
-        <div class="flex flex-wrap gap-2">
-          <label class="flex items-center space-x-1.5 px-3 py-1.5 rounded-full border border-gray-300 cursor-pointer font-semibold">
-            <input type="radio" name="rateImportPolicy" value="ADD_NEW_AND_UPDATE_EXISTING" checked class="text-[#8B1527]" />
-            <span>Add new + update existing</span>
-          </label>
-          <label class="flex items-center space-x-1.5 px-3 py-1.5 rounded-full border border-gray-300 cursor-pointer font-semibold">
-            <input type="radio" name="rateImportPolicy" value="ADD_NEW_ONLY" class="text-[#8B1527]" />
-            <span>Add new only</span>
-          </label>
-          <label class="flex items-center space-x-1.5 px-3 py-1.5 rounded-full border border-gray-300 cursor-pointer font-semibold text-[#C62828]">
-            <input type="radio" name="rateImportPolicy" value="REPLACE_ALL" class="text-[#C62828]" />
-            <span>Replace all</span>
-          </label>
+        <!-- Collapsible Photo Compare Strip (when scanned from image) -->
+        <div id="rateReviewPhotoWrap" class="hidden border border-[#E2D9D0] rounded-xl bg-[#FFFDF9] p-2">
+          <button type="button" id="btnToggleRateReviewPhoto" class="w-full flex items-center gap-2.5 text-left">
+            <img id="rateReviewPhotoThumb" alt="Original scan photo" class="w-12 h-12 object-cover rounded-lg border border-gray-200 shrink-0" />
+            <div class="flex-1 min-w-0">
+              <div id="rateReviewPhotoToggleLabel" class="font-bold text-[#8B1527]">Tap photo to compare digits</div>
+              <div class="text-[11px] text-[#6B5F63]">Compare against handwritten values while checking</div>
+            </div>
+            <span id="rateReviewPhotoChevron" class="text-xs font-black text-[#6B5F63]">▾</span>
+          </button>
+          <img id="rateReviewPhotoFull" alt="Full photo preview" class="hidden w-full max-h-56 object-contain rounded-lg mt-2 border border-gray-200 bg-white" />
         </div>
 
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="flex items-center gap-1.5">
-            <button type="button" id="btnRateReviewSelectAll" class="px-2.5 py-1 bg-gray-100 hover:bg-gray-200 rounded-md font-bold">Select All</button>
-            <button type="button" id="btnRateReviewSelectNone" class="px-2.5 py-1 bg-gray-100 hover:bg-gray-200 rounded-md font-bold">Select None</button>
+            <button type="button" id="btnRateReviewSelectAll" class="px-2.5 py-1 bg-gray-100 hover:bg-gray-200 rounded-md font-bold">Select all</button>
+            <button type="button" id="btnRateReviewSelectNone" class="px-2.5 py-1 bg-gray-100 hover:bg-gray-200 rounded-md font-bold">Select none</button>
           </div>
           <button type="button" id="btnRateReviewSwapWR" class="px-3 py-1 bg-[#FDF2F4] text-[#8B1527] border border-[#8B1527]/30 rounded-md font-bold hover:bg-[#8B1527] hover:text-white">
-            ⇄ Swap W ↔ R
+            ⇄ Swap W &lt;-&gt; R
           </button>
+        </div>
+
+        <div class="space-y-1.5 pt-1 border-t border-gray-100">
+          <div class="flex flex-wrap gap-2">
+            <label class="flex items-center space-x-1.5 px-3 py-1.5 rounded-full border border-gray-300 cursor-pointer font-semibold">
+              <input type="radio" name="rateImportPolicy" value="ADD_NEW_AND_UPDATE_EXISTING" checked class="text-[#8B1527]" />
+              <span>Add new + update existing</span>
+            </label>
+            <label class="flex items-center space-x-1.5 px-3 py-1.5 rounded-full border border-gray-300 cursor-pointer font-semibold">
+              <input type="radio" name="rateImportPolicy" value="ADD_NEW_ONLY" class="text-[#8B1527]" />
+              <span>Add new only</span>
+            </label>
+          </div>
+          <details id="rateReviewMoreOptionsWrap" class="text-xs">
+            <summary class="cursor-pointer font-semibold text-[#6B5F63] select-none py-0.5">More options</summary>
+            <div class="pt-1.5">
+              <label id="lblReplaceAllRatesPolicy" class="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-full border border-red-200 bg-red-50/70 cursor-pointer font-semibold text-[#C62828]">
+                <input type="radio" name="rateImportPolicy" value="REPLACE_ALL" class="text-[#C62828]" />
+                <span>Replace all plant rates (destructive)</span>
+              </label>
+            </div>
+          </details>
         </div>
       </div>
 
@@ -1460,7 +1489,7 @@
         <span id="rateImportSelectedCount" class="text-xs font-bold text-[#6B5F63]">0 selected</span>
         <div class="flex space-x-2">
           <button class="btn-close-modal px-4 py-2 bg-gray-200 text-gray-700 rounded-lg text-xs font-semibold">Cancel</button>
-          <button id="btnConfirmRateImport" class="px-5 py-2 bg-[#1B6B3A] hover:bg-[#14522C] text-white rounded-lg text-xs font-bold">Import Selected</button>
+          <button id="btnConfirmRateImport" class="px-5 py-2 bg-[#8B1527] hover:bg-[#5E0B19] text-white rounded-lg text-xs font-bold disabled:opacity-40">Save 0 plants</button>
         </div>
       </div>
     </div>
@@ -1489,7 +1518,7 @@
             <span>📄 Send As PDF</span><span class="text-[11px] text-[#6B5F63]">A4 Multi-page</span>
           </button>
           <button type="button" id="btnSharePrintMemo" class="w-full py-2.5 px-4 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 font-bold text-left flex items-center justify-between">
-            <span>🖨️ Print Memo</span><span class="text-[11px] text-amber-900">Print dialog</span>
+            <span id="sharePrintMemoLabel">🖨️ Print Memo</span><span class="text-[11px] text-amber-900">Print dialog</span>
           </button>
           <button type="button" id="btnShareTextSummary" class="w-full py-2.5 px-4 rounded-xl bg-white border border-[#E2D9D0] hover:border-[#8B1527] font-bold text-left flex items-center justify-between">
             <span>💬 Share Text Summary</span><span class="text-[11px] text-[#6B5F63]">Copy</span>
@@ -1507,7 +1536,7 @@
     <div id="upiQrCard" class="bg-[#FFFDF9] rounded-2xl shadow-2xl max-w-sm w-full overflow-hidden border border-[#E2D9D0]">
       <div class="p-4 bg-[#1B6B3A] text-white flex justify-between items-center">
         <div>
-          <h2 class="text-base font-black">UPI Payment QR</h2>
+          <h2 class="text-base font-black">UPI QR Manager</h2>
           <div id="upiQrVpaLabel" class="text-[11px] font-mono text-white/90"></div>
         </div>
         <button class="btn-close-modal p-1.5 hover:bg-white/20 rounded-md text-white">✕</button>
@@ -1515,11 +1544,17 @@
       <div class="p-5 space-y-3 text-xs text-center">
         <div id="upiQrBox" class="inline-block p-3 bg-white border-2 border-[#1B6B3A]/25 rounded-2xl shadow-sm"></div>
         <div id="upiQrStatusText" class="text-[11px] font-semibold text-[#6B5F63]">Scan with any UPI app</div>
-        <div class="text-left space-y-1">
-          <label class="block font-bold text-gray-700">Amount (₹) — leave blank for permanent QR</label>
-          <div class="flex gap-1.5">
-            <input type="number" id="upiQrAmountInput" min="0" step="any" class="flex-1 border border-gray-300 rounded-xl px-3 py-1.5 font-mono font-bold text-sm" placeholder="Any amount (Permanent)" />
-            <button type="button" id="btnUpiQrClearAmt" class="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 rounded-xl font-bold text-gray-700">Clear</button>
+        <div class="text-left space-y-2">
+          <div>
+            <label class="block font-bold text-gray-700 mb-1">Amount (₹) — leave blank for permanent QR</label>
+            <div class="flex gap-1.5">
+              <input type="number" id="upiQrAmountInput" min="0" step="any" class="flex-1 border border-gray-300 rounded-xl px-3 py-1.5 font-mono font-bold text-sm" placeholder="Any amount (Permanent)" />
+              <button type="button" id="btnUpiQrClearAmt" class="px-3 py-1.5 bg-gray-100 hover:bg-gray-200 rounded-xl font-bold text-gray-700">Clear</button>
+            </div>
+          </div>
+          <div>
+            <label class="block font-bold text-gray-700 mb-1">Payment Note (optional)</label>
+            <input type="text" id="upiQrNoteInput" class="w-full border border-gray-300 rounded-xl px-3 py-1.5 font-semibold text-xs" placeholder="Nursery Payment" />
           </div>
         </div>
         <div class="flex gap-2 pt-2">
@@ -1631,19 +1666,30 @@
   <div id="geminiKeyModal" class="modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-4 hidden">
     <div class="bg-[#FFFDF9] rounded-2xl shadow-2xl max-w-md w-full overflow-hidden border border-[#E2D9D0]">
       <div class="p-4 bg-[#8B1527] text-white flex justify-between items-center">
-        <h2 class="text-base font-black">Gemini API Key (Browser Only)</h2>
+        <h2 class="text-base font-black">Gemini Free-Tier AI Scan</h2>
         <button class="btn-close-modal p-1.5 hover:bg-white/20 rounded-md text-white">✕</button>
       </div>
       <div class="p-5 space-y-3 text-xs">
-        <p class="text-gray-600">Your Gemini key stays strictly in this browser's <code>localStorage</code> and is never sent to the server, backups, or phone sync.</p>
+        <p class="text-gray-600">Paste your free Google AI Studio API key to read handwritten Hindi/English nursery slips. Stored only in this browser's <code>localStorage</code>.</p>
         <div>
-          <label class="block font-bold text-gray-700 mb-1">Google Gemini API Key</label>
-          <input type="password" id="geminiKeyModalInput" class="w-full border border-gray-300 rounded-xl px-3 py-2 font-mono text-sm" placeholder="AIza..." />
+          <label class="block font-bold text-gray-700 mb-1">Gemini API Key (AIza...)</label>
+          <div class="flex gap-1.5">
+            <input type="password" id="geminiKeyModalInput" class="flex-1 border border-gray-300 rounded-xl px-3 py-2 font-mono text-sm" placeholder="AIza..." />
+            <button type="button" id="btnToggleGeminiKeyVis" class="px-3 py-2 border border-gray-300 rounded-xl font-bold text-gray-700 hover:bg-gray-100">Show</button>
+          </div>
+        </div>
+        <div>
+          <div class="flex items-center justify-between mb-1">
+            <label class="font-bold text-gray-700">Gemini Flash Model</label>
+            <button type="button" id="btnCheckGeminiKeyModal" class="text-[11px] font-bold text-[#8B1527] hover:underline">↻ Check Key</button>
+          </div>
+          <input type="text" id="geminiKeyModalModel" class="w-full border border-gray-300 rounded-xl px-3 py-2 font-mono text-xs" placeholder="gemini-3.5-flash" />
+          <div id="geminiKeyModalModelsList" class="flex flex-wrap gap-1.5 mt-2"></div>
         </div>
       </div>
       <div class="p-4 bg-gray-50 border-t border-gray-200 flex justify-end space-x-2">
         <button class="btn-close-modal px-4 py-2 bg-gray-200 text-gray-700 rounded-lg text-xs font-semibold">Cancel</button>
-        <button id="btnSaveGeminiKeyModal" class="px-5 py-2 bg-[#8B1527] hover:bg-[#5E0B19] text-white rounded-lg text-xs font-bold">Save Key</button>
+        <button id="btnSaveGeminiKeyModal" class="px-5 py-2 bg-[#1B6B3A] hover:bg-[#14522C] text-white rounded-lg text-xs font-bold">Save Config</button>
       </div>
     </div>
   </div>

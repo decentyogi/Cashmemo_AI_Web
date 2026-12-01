@@ -77,13 +77,14 @@
 
   function normalizeParsedRateObject(obj) {
     if (!obj || typeof obj !== 'object') return null;
-    const name = String(obj.name || obj.plantName || obj.plant || obj.item || obj.description || '').trim();
-    if (!name) return null;
+    const rawName = String(obj.name || obj.plantName || obj.plant || obj.item || obj.description || '').trim();
+    const name = rawName === '?' ? '' : rawName;
     const category = String(obj.category || obj.cat || obj.group || '').trim();
     const retail = Math.max(0, cleanNumber(obj.retailPrice ?? obj.retail ?? obj.r ?? obj.price ?? 0));
     const wholesale = Math.max(0, cleanNumber(obj.wholesalePrice ?? obj.wholesale ?? obj.w ?? 0));
-    if (retail <= 0 && wholesale <= 0) return null;
-    return { name, category, retailPrice: retail, wholesalePrice: wholesale };
+    const hasPrice = retail > 0 || wholesale > 0;
+    if (!name && !hasPrice) return null;
+    return { name, category, retailPrice: retail, wholesalePrice: wholesale, isValid: Boolean(name && hasPrice) };
   }
 
   function parseRateList(rawText) {
@@ -148,12 +149,14 @@
       }
 
       if (parts && parts.length >= 2) {
-        const name = parts[0].trim();
-        if (!name || isHeaderOrDivider(name)) continue;
+        const rawFirst = parts[0].trim();
+        if (isHeaderOrDivider(rawFirst) && rawFirst !== '?') continue;
+        const name = rawFirst === '?' ? '' : rawFirst;
 
         let category = '';
         let retail = 0;
         let wholesale = 0;
+        let sawNumericCol = false;
 
         // Inspect labelled price segments first (e.g. "W: 120" / "R: 150")
         const unlabelledNums = [];
@@ -165,10 +168,13 @@
           const rLabel = seg.match(/^(?:r|ret|retail)\s*[:=\-]?\s*(.+)$/i);
           if (wLabel) {
             wholesale = cleanNumber(wLabel[1]);
+            sawNumericCol = true;
           } else if (rLabel) {
             retail = cleanNumber(rLabel[1]);
-          } else if (/^₹?\s*[\d०-९.,]+(?:\s*\/-)?$/i.test(seg) || /^rs\.?\s*[\d०-९.,]+$/i.test(seg)) {
+            sawNumericCol = true;
+          } else if (/^[?]?\s*₹?\s*[\d०-९.,]+(?:\s*\/-)?$/i.test(seg) || /^rs\.?\s*[\d०-९.,]+$/i.test(seg) || seg === '?') {
             unlabelledNums.push(cleanNumber(seg));
+            sawNumericCol = true;
           } else {
             textCols.push(seg);
           }
@@ -191,8 +197,9 @@
           }
         }
 
-        if (name && (retail > 0 || wholesale > 0)) {
-          results.push({ name, category, retailPrice: retail, wholesalePrice: wholesale });
+        const hasPrice = retail > 0 || wholesale > 0;
+        if ((name && hasPrice) || ((rawFirst === '?' || sawNumericCol) && (name || hasPrice || parts.length >= 3))) {
+          results.push({ name, category, retailPrice: retail, wholesalePrice: wholesale, isValid: Boolean(name && hasPrice) });
         }
         continue;
       }

@@ -103,12 +103,14 @@
       ? Domain.resolveBillQrAmount(calc.paidAmount, calc.totalPayable, calc.balanceDue)
       : 0;
     const docLabel = isOrder ? 'Order' : 'Memo';
+    const customUpiNote = String(profile?.upiDefaultNote || '').trim();
+    const upiNote = customUpiNote || `${docLabel} #${memo.memoNumber || ''}`;
     const upiUri = validUpi
       ? Domain.buildUpiUri(
         profile.upiVpa,
         profile.shopNameEnglish || profile.shopNameHindi || 'Nursery',
         qrAmount,
-        `${docLabel} #${memo.memoNumber || ''}`
+        upiNote
       )
       : '';
 
