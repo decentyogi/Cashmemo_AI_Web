@@ -8,19 +8,26 @@
 
   const Domain = window.CashmemoDomain;
   const DB = window.CashmemoDB;
+  const EditorLogic = window.CashmemoEditorLogic;
 
   // =========================================================================
   // Application State
   // =========================================================================
   const state = {
-    currentView: 'review',       // 'review' | 'ledger'
+    currentView: 'review',       // 'review' | 'ledger' | 'scan' | 'history' | 'settings'
     ledgerTab: 'customers',      // 'customers' | 'rates'
+    historyTab: 'sales',         // 'sales' | 'orders'
     currentMemoId: null,
     createdAt: null,
+    memoType: 'CASH',            // 'CASH' | 'ORDER'
+    orderStatus: 'PENDING',      // 'PENDING' | 'DELIVERED' | 'CANCELLED'
+    linkedMemoId: '',
+    deliveringOrderId: null,
     isWholesale: false,
     userOverrodeTier: false,
     memoNumber: '1001',
     date: getTodayFormatted(),
+    dueDate: '',
     customerName: '',
     customerMobile: '',
     customerAddress: '',
@@ -33,6 +40,7 @@
     hasCustomPayment: false,
     paidAmount: 0,
     dueNote: 'Carry Forward',
+    notes: '',
     slipTheme: 'traditional',    // 'traditional' | 'modern'
     editingCustomerId: null,
     activeProfileCustomerId: null,
@@ -84,7 +92,9 @@
   }
 
   function createEmptyItem() {
+    if (EditorLogic) return EditorLogic.createEmptyItem(1);
     return {
+      id: 'itm_' + Date.now() + '_' + Math.random().toString(36).substring(2, 8),
       description: '',
       quantity: 1,
       rate: '',
@@ -339,14 +349,18 @@
   // Calculation & Ledger Tracking Pill
   // =========================================================================
   function getCalculation() {
+    if (EditorLogic) {
+      return EditorLogic.computeEditorCalculation(state);
+    }
+    const isOrder = state.memoType === 'ORDER';
     return Domain.computeMemoCalculation({
       items: state.items,
       discount: state.discount,
       discountType: state.discountType,
       taxPercentage: state.taxPercentage,
-      previousDues: state.previousDues,
+      previousDues: isOrder ? 0 : state.previousDues,
       paidAmount: state.paidAmount,
-      hasCustomPayment: state.hasCustomPayment
+      hasCustomPayment: state.hasCustomPayment || isOrder
     });
   }
 
@@ -359,7 +373,7 @@
   }
 
   function findLastTierForCustomer(name, phone) {
-    const bills = DB.getAllMemos();
+    const bills = DB.getAllCashMemos ? DB.getAllCashMemos() : DB.getAllMemos().filter(b => Domain.parseMemoType(b.memoType) !== 'ORDER');
     const matchedBill = bills.find(b =>
       Domain.CustomerMatcher.matches(b.customerName, b.customerMobile, name, phone)
     );
@@ -376,6 +390,7 @@
     const hasIdentity = Boolean(cleanName || cleanMobile);
     const matched = hasIdentity ? findMatchedLedgerCustomer() : null;
     const computed = calc || getCalculation();
+    const isOrder = state.memoType === 'ORDER';
 
     if (!hasIdentity) {
       pill.textContent = '+ Add';
@@ -394,7 +409,7 @@
     }
 
     if (warn) {
-      if (!matched && computed.balanceDue > 0.009) {
+      if (!isOrder && !matched && computed.balanceDue > 0.009) {
         warn.classList.remove('hidden');
       } else {
         warn.classList.add('hidden');
@@ -433,18 +448,19 @@
     const wBtn = $('#btnTierWholesale');
     if (rBtn && wBtn) {
       rBtn.className = !state.isWholesale
-        ? 'px-3 py-1 rounded-full font-bold bg-[#8B1527] text-white transition-colors'
-        : 'px-3 py-1 rounded-full font-semibold text-gray-700 hover:text-[#8B1527] transition-colors';
+        ? 'px-2.5 sm:px-3 py-1 rounded-full font-bold bg-[#8B1527] text-white transition-colors'
+        : 'px-2.5 sm:px-3 py-1 rounded-full font-semibold text-gray-700 hover:text-[#8B1527] transition-colors';
       wBtn.className = state.isWholesale
-        ? 'px-3 py-1 rounded-full font-bold bg-[#1B6B3A] text-white transition-colors'
-        : 'px-3 py-1 rounded-full font-semibold text-gray-700 hover:text-[#1B6B3A] transition-colors';
+        ? 'px-2.5 sm:px-3 py-1 rounded-full font-bold bg-[#1B6B3A] text-white transition-colors'
+        : 'px-2.5 sm:px-3 py-1 rounded-full font-semibold text-gray-700 hover:text-[#1B6B3A] transition-colors';
     }
 
     const banner = $('#customerLastTierBanner');
     const bannerText = $('#customerLastTierText');
     if (banner && bannerText) {
+      const isOrder = state.memoType === 'ORDER';
       const hasCust = Boolean(String(state.customerName || '').trim() || String(state.customerMobile || '').trim());
-      const lastTier = (!state.currentMemoId && hasCust)
+      const lastTier = (!isOrder && !state.currentMemoId && !state.deliveringOrderId && hasCust)
         ? findLastTierForCustomer(state.customerName, state.customerMobile)
         : null;
       if (lastTier !== null && lastTier !== state.isWholesale) {
@@ -458,7 +474,7 @@
   }
 
   function maybeAutoApplyRememberedTier(customerLabel = '') {
-    if (state.currentMemoId || state.userOverrodeTier) {
+    if (state.memoType === 'ORDER' || state.currentMemoId || state.deliveringOrderId || state.userOverrodeTier) {
       updateTierUi();
       return;
     }
@@ -487,18 +503,112 @@
     updateTierUi();
   }
 
+  function ddMmYyyyToIsoDate(dateStr) {
+    const m = String(dateStr || '').trim().match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+    if (!m) return '';
+    return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+  }
+
+  function updateOrderStatusChipsUi() {
+    const cur = Domain.parseOrderStatus(state.orderStatus);
+    document.querySelectorAll('.order-status-chip').forEach(btn => {
+      const st = Domain.parseOrderStatus(btn.dataset.status);
+      const active = st === cur;
+      btn.className = active
+        ? 'order-status-chip py-1.5 rounded-full text-xs font-bold border border-[#8B1527] bg-[#8B1527] text-white'
+        : 'order-status-chip py-1.5 rounded-full text-xs font-semibold border border-gray-300 bg-white text-gray-700 hover:bg-gray-50';
+    });
+  }
+
   function updateEditorHeader() {
+    const isOrder = state.memoType === 'ORDER';
+    const canSwitchDocType = !state.currentMemoId && !state.deliveringOrderId;
+
+    const btnCash = $('#btnDocTypeCash');
+    const btnOrder = $('#btnDocTypeOrder');
+    const group = $('#docTypePillGroup');
+    if (btnCash && btnOrder) {
+      btnCash.disabled = !canSwitchDocType;
+      btnOrder.disabled = !canSwitchDocType;
+      btnCash.className = !isOrder
+        ? 'px-2.5 sm:px-3 py-1 rounded-full font-bold bg-[#8B1527] text-white transition-colors'
+        : 'px-2.5 sm:px-3 py-1 rounded-full font-medium text-[#8B1527] hover:bg-[#8B1527]/5 transition-colors';
+      btnOrder.className = isOrder
+        ? 'px-2.5 sm:px-3 py-1 rounded-full font-bold bg-[#8B1527] text-white transition-colors'
+        : 'px-2.5 sm:px-3 py-1 rounded-full font-medium text-[#8B1527] hover:bg-[#8B1527]/5 transition-colors';
+    }
+    if (group) {
+      group.classList.toggle('opacity-60', !canSwitchDocType);
+    }
+
     const titleEl = $('#editorHeaderTitle');
     if (titleEl) {
-      const prefix = state.currentMemoId ? 'EDIT CASH MEMO' : 'NEW CASH MEMO';
-      titleEl.textContent = `${prefix} - #${state.memoNumber || ''}`;
+      const label = isOrder ? 'ORDER' : 'MEMO';
+      titleEl.textContent = `${label} #${state.memoNumber || ''}`;
     }
+
+    const captionEl = $('#editorModeCaption');
+    if (captionEl) {
+      if (state.deliveringOrderId) {
+        captionEl.textContent = 'Delivering Order -> Cash Memo';
+        captionEl.classList.remove('hidden');
+      } else if (state.currentMemoId) {
+        captionEl.textContent = `Editing ${isOrder ? 'Order' : 'Memo'} #${state.memoNumber || ''}`;
+        captionEl.classList.remove('hidden');
+      } else {
+        captionEl.classList.add('hidden');
+      }
+    }
+
+    if ($('#editorMemoNumLabel')) $('#editorMemoNumLabel').textContent = isOrder ? 'Order #' : 'Memo #';
+    if ($('#editorDateLabel')) $('#editorDateLabel').textContent = isOrder ? 'Order Date' : 'Date (DD/MM/YYYY)';
+
+    const orderDeliveryRow = $('#editorOrderDeliveryRow');
+    if (orderDeliveryRow) {
+      orderDeliveryRow.classList.toggle('hidden', !isOrder);
+    }
+    const deliveryDisp = $('#editorDeliveryDateDisplay');
+    const clearDueBtn = $('#btnClearDueDate');
+    const duePicker = $('#editorDueDatePicker');
+    if (deliveryDisp) {
+      const cleanDue = String(state.dueDate || '').trim();
+      if (cleanDue) {
+        deliveryDisp.textContent = cleanDue;
+        deliveryDisp.className = 'text-xs font-semibold text-[#1F1A1C]';
+      } else {
+        deliveryDisp.textContent = 'Tap to select delivery date';
+        deliveryDisp.className = 'text-xs text-[#6B5F63]';
+      }
+      if (clearDueBtn) clearDueBtn.classList.toggle('hidden', !cleanDue);
+      if (duePicker) duePicker.value = ddMmYyyyToIsoDate(cleanDue);
+    }
+
+    const statusRow = $('#editorOrderStatusRow');
+    if (statusRow) {
+      statusRow.classList.toggle('hidden', !(isOrder && state.currentMemoId));
+    }
+    if (isOrder) updateOrderStatusChipsUi();
+
+    if ($('#editorPrevDuesWrap')) $('#editorPrevDuesWrap').classList.toggle('hidden', isOrder);
+    if ($('#calcPrevDuesRow')) $('#calcPrevDuesRow').classList.toggle('hidden', isOrder);
+    if ($('#editorPaidLabel')) $('#editorPaidLabel').textContent = isOrder ? 'Advance Paid (optional)' : 'Paid (blank = full)';
+    if ($('#editorPaidAmount')) $('#editorPaidAmount').placeholder = isOrder ? '0' : 'Full';
+    if ($('#editorDueNoteLabel')) {
+      $('#editorDueNoteLabel').textContent = isOrder ? 'Order Note (optional)' : 'Settlement Note (e.g. Carry Forward, Paid Online)';
+    }
+    if ($('#editorDueNote')) $('#editorDueNote').placeholder = isOrder ? '' : 'Carry Forward';
+    if ($('#calcTotalLabel')) $('#calcTotalLabel').textContent = isOrder ? 'Order Total:' : 'Total Payable (कुल देय):';
+    if ($('#calcPaidLabel')) $('#calcPaidLabel').textContent = isOrder ? 'Advance Paid:' : 'Paid Amount:';
+    if ($('#calcBalanceLabel')) $('#calcBalanceLabel').textContent = isOrder ? 'Balance:' : 'Balance Due:';
+
+    updatePaymentMethodUi();
     updateTierUi();
   }
 
   function recalculateTotalsAndRender() {
+    const isOrder = state.memoType === 'ORDER';
     const calc = getCalculation();
-    if (!state.hasCustomPayment) {
+    if (!isOrder && !state.hasCustomPayment) {
       state.paidAmount = calc.totalPayable;
     }
 
@@ -528,16 +638,35 @@
       : 'Zero Rupees Only';
 
     // Update Pinned Bottom Bar
+    const barTitle = $('#bottomBarTitle');
     const barTotal = $('#bottomBarTotal');
     const barBadge = $('#bottomBarStatusBadge');
-    if (barTotal) barTotal.textContent = formatInr(calc.totalPayable);
+    if (barTitle) barTitle.textContent = isOrder ? 'Order Total' : 'Total Payable';
+    if (barTotal) {
+      barTotal.textContent = isOrder
+        ? `Total: ${formatInr(calc.totalPayable)} • Adv: ${formatInr(calc.effectivePaid)}`
+        : formatInr(calc.totalPayable);
+    }
     if (barBadge) {
-      if (calc.balanceDue > 0.009) {
-        barBadge.textContent = `Due: ${formatInr(calc.balanceDue, false)}`;
-        barBadge.className = 'px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#FFF1F2] text-[#C62828] border border-[#C62828]/30';
+      if (isOrder) {
+        if (calc.totalPayable > 0.009) {
+          barBadge.textContent = `Bal: ${formatInr(calc.balanceDue, false)}`;
+          barBadge.className = calc.balanceDue > 0.009
+            ? 'px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#FFF1F2] text-[#C62828] border border-[#C62828]/30'
+            : 'px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#E6F4EA] text-[#1B6B3A] border border-[#1B6B3A]/30';
+          barBadge.classList.remove('hidden');
+        } else {
+          barBadge.classList.add('hidden');
+        }
       } else {
-        barBadge.textContent = 'Fully Paid';
-        barBadge.className = 'px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#E6F4EA] text-[#1B6B3A] border border-[#1B6B3A]/30';
+        barBadge.classList.remove('hidden');
+        if (calc.balanceDue > 0.009) {
+          barBadge.textContent = `Due: ${formatInr(calc.balanceDue, false)}`;
+          barBadge.className = 'px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#FFF1F2] text-[#C62828] border border-[#C62828]/30';
+        } else {
+          barBadge.textContent = 'Fully Paid';
+          barBadge.className = 'px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#E6F4EA] text-[#1B6B3A] border border-[#1B6B3A]/30';
+        }
       }
     }
 
@@ -981,7 +1110,7 @@
     state.customerName = cust.name || '';
     state.customerMobile = cust.phoneNumber || '';
     state.customerAddress = cust.address || '';
-    const due = Number(cust.outstandingBalance) || 0;
+    const due = state.memoType === 'ORDER' ? 0 : (Number(cust.outstandingBalance) || 0);
     state.previousDues = due > 0.009 ? Domain.round2(due) : 0;
 
     $('#editorCustomerName').value = state.customerName;
@@ -991,7 +1120,7 @@
 
     hideCustomerSuggestions();
 
-    // Remember retail/wholesale tier for new bills unless user already overrode
+    // Remember retail/wholesale tier for new cash memos unless user already overrode
     maybeAutoApplyRememberedTier(cust.name);
 
     recalculateTotalsAndRender();
@@ -1129,12 +1258,48 @@
   }
 
   function updatePaymentMethodUi() {
+    const isOrder = state.memoType === 'ORDER';
     document.querySelectorAll('.pay-method-chip').forEach(btn => {
-      const active = btn.dataset.method === (state.paymentMethod || 'Cash');
-      btn.className = active
+      const method = btn.dataset.method || 'Cash';
+      if (method === 'Credit') {
+        btn.classList.toggle('hidden', isOrder);
+      }
+      const active = method === (state.paymentMethod || 'Cash');
+      const hiddenClass = (method === 'Credit' && isOrder) ? ' hidden' : '';
+      btn.className = (active
         ? 'pay-method-chip flex-1 py-1.5 rounded-full text-xs font-bold border border-[#8B1527] bg-[#8B1527] text-white'
-        : 'pay-method-chip flex-1 py-1.5 rounded-full text-xs font-semibold border border-gray-300 bg-white text-gray-700';
+        : 'pay-method-chip flex-1 py-1.5 rounded-full text-xs font-semibold border border-gray-300 bg-white text-gray-700') + hiddenClass;
     });
+  }
+
+  function applyDraftObjectToState(draft) {
+    if (!draft) return;
+    state.currentMemoId = draft.currentMemoId || null;
+    state.createdAt = draft.createdAt || null;
+    state.memoType = Domain.parseMemoType(draft.memoType);
+    state.orderStatus = Domain.parseOrderStatus(draft.orderStatus);
+    state.linkedMemoId = String(draft.linkedMemoId || '');
+    state.deliveringOrderId = draft.deliveringOrderId || null;
+    state.memoNumber = String(draft.memoNumber || '');
+    state.date = String(draft.date || getTodayFormatted());
+    state.dueDate = String(draft.dueDate || '');
+    state.isWholesale = Boolean(draft.isWholesale);
+    state.userOverrodeTier = Boolean(draft.userOverrodeTier);
+    state.lastAutoAppliedTierKey = String(draft.lastAutoAppliedTierKey || '');
+    state.activeItemIndex = Number(draft.activeItemIndex) || 0;
+    state.customerName = String(draft.customerName || '');
+    state.customerMobile = String(draft.customerMobile || '');
+    state.customerAddress = String(draft.customerAddress || '');
+    state.items = Array.isArray(draft.items) && draft.items.length > 0 ? draft.items : [createEmptyItem()];
+    state.discount = Number(draft.discount) || 0;
+    state.discountType = draft.discountType === '%' ? '%' : 'amount';
+    state.taxPercentage = Number(draft.taxPercentage) || 0;
+    state.previousDues = state.memoType === 'ORDER' ? 0 : (Number(draft.previousDues) || 0);
+    state.paymentMethod = String(draft.paymentMethod || 'Cash') || 'Cash';
+    state.hasCustomPayment = Boolean(draft.hasCustomPayment);
+    state.paidAmount = Number(draft.paidAmount) || 0;
+    state.dueNote = draft.dueNote !== undefined && draft.dueNote !== null ? String(draft.dueNote) : (state.memoType === 'ORDER' ? '' : 'Carry Forward');
+    state.notes = String(draft.notes || '');
   }
 
   function syncInputsFromState() {
@@ -1150,35 +1315,48 @@
     $('#editorTax').value = state.taxPercentage > 0
       ? formatEditable(state.taxPercentage)
       : (profile.enableTax && profile.taxPercentage > 0 ? formatEditable(profile.taxPercentage) : '');
-    $('#editorPreviousDues').value = state.previousDues > 0 ? formatEditable(state.previousDues) : '';
+    $('#editorPreviousDues').value = (state.memoType !== 'ORDER' && state.previousDues > 0) ? formatEditable(state.previousDues) : '';
     updatePaymentMethodUi();
     $('#editorPaidAmount').value = state.hasCustomPayment ? formatEditable(state.paidAmount) : '';
-    $('#editorDueNote').value = state.dueNote || 'Carry Forward';
+    $('#editorDueNote').value = state.dueNote !== undefined && state.dueNote !== null
+      ? String(state.dueNote)
+      : (state.memoType === 'ORDER' ? '' : 'Carry Forward');
   }
 
   function resetBlankMemo(prefillCustomer = null) {
     const profile = DB.getBusinessProfile();
-    state.currentMemoId = null;
-    state.createdAt = null;
-    state.memoNumber = String(profile.nextMemoNumber || 1001);
-    state.date = getTodayFormatted();
-    state.isWholesale = false;
-    state.userOverrodeTier = false;
-    state.lastAutoAppliedTierKey = '';
-    state.activeItemIndex = 0;
-    state.customerName = prefillCustomer ? String(prefillCustomer.name || '') : '';
-    state.customerMobile = prefillCustomer ? String(prefillCustomer.phoneNumber || '') : '';
-    state.customerAddress = prefillCustomer ? String(prefillCustomer.address || '') : '';
-    state.items = [createEmptyItem()];
-    state.discount = 0;
-    state.discountType = 'amount';
-    state.taxPercentage = profile.enableTax ? (Number(profile.taxPercentage) || 0) : 0;
-    const due = prefillCustomer ? (Number(prefillCustomer.outstandingBalance) || 0) : 0;
-    state.previousDues = due > 0.009 ? Domain.round2(due) : 0;
-    state.paymentMethod = 'Cash';
-    state.hasCustomPayment = false;
-    state.paidAmount = 0;
-    state.dueNote = 'Carry Forward';
+    if (EditorLogic) {
+      const blank = EditorLogic.createBlankDraft(profile, prefillCustomer, getTodayFormatted());
+      applyDraftObjectToState(blank);
+    } else {
+      state.currentMemoId = null;
+      state.createdAt = null;
+      state.memoType = 'CASH';
+      state.orderStatus = 'PENDING';
+      state.linkedMemoId = '';
+      state.deliveringOrderId = null;
+      state.memoNumber = String(profile.nextMemoNumber || 1001);
+      state.date = getTodayFormatted();
+      state.dueDate = '';
+      state.isWholesale = false;
+      state.userOverrodeTier = false;
+      state.lastAutoAppliedTierKey = '';
+      state.activeItemIndex = 0;
+      state.customerName = prefillCustomer ? String(prefillCustomer.name || '') : '';
+      state.customerMobile = prefillCustomer ? String(prefillCustomer.phoneNumber || '') : '';
+      state.customerAddress = prefillCustomer ? String(prefillCustomer.address || '') : '';
+      state.items = [createEmptyItem()];
+      state.discount = 0;
+      state.discountType = 'amount';
+      state.taxPercentage = profile.enableTax ? (Number(profile.taxPercentage) || 0) : 0;
+      const due = prefillCustomer ? (Number(prefillCustomer.outstandingBalance) || 0) : 0;
+      state.previousDues = due > 0.009 ? Domain.round2(due) : 0;
+      state.paymentMethod = 'Cash';
+      state.hasCustomPayment = false;
+      state.paidAmount = 0;
+      state.dueNote = 'Carry Forward';
+      state.notes = '';
+    }
 
     let rememberedTierApplied = null;
     if (prefillCustomer) {
@@ -1197,6 +1375,20 @@
       const tierLabel = rememberedTierApplied ? 'Wholesale' : 'Retail';
       showToast(`${prefillCustomer.name}: ${tierLabel} (from last bill)`, 'info');
     }
+  }
+
+  function handleToggleMemoType(nextType) {
+    if (state.currentMemoId || state.deliveringOrderId) return;
+    const targetType = Domain.parseMemoType(nextType);
+    if (state.memoType === targetType) return;
+    if (EditorLogic) {
+      const nextDraft = EditorLogic.toggleMemoTypeDraft(state, targetType, DB.getBusinessProfile());
+      applyDraftObjectToState(nextDraft);
+    } else {
+      state.memoType = targetType;
+    }
+    syncInputsFromState();
+    recalculateTotalsAndRender();
   }
 
   function handleNewMemoClick() {
@@ -1230,44 +1422,70 @@
     closeModal('customerProfileModal');
     switchView('review');
 
-    state.currentMemoId = null;
-    state.createdAt = null;
-    state.memoNumber = String(profile.nextMemoNumber || 1001);
-    state.date = getTodayFormatted();
-    state.isWholesale = Boolean(memo.isWholesale);
-    state.userOverrodeTier = false;
-    state.lastAutoAppliedTierKey = '';
-    state.activeItemIndex = 0;
-    state.customerName = memo.customerName || '';
-    state.customerMobile = memo.customerMobile || '';
-    state.customerAddress = memo.customerAddress || '';
-    state.items = (Array.isArray(memo.items) && memo.items.length > 0)
-      ? memo.items.map(it => {
-        const q = Number(it.quantity !== undefined ? it.quantity : it.qty) || 0;
-        const r = Number(it.rate) || 0;
-        return {
-          description: String(it.description || ''),
-          quantity: q,
-          rate: r,
-          amount: Domain.round2(q * r),
-          linkedRateId: it.linkedRateId || null,
-          isCustomPrice: Boolean(it.isCustomPrice)
-        };
-      })
-      : [createEmptyItem()];
-    state.discount = Number(memo.discount) || 0;
-    state.discountType = memo.discountType === '%' ? '%' : 'amount';
-    state.taxPercentage = Number(memo.taxPercentage) || 0;
-    state.previousDues = 0;
-    state.paymentMethod = memo.paymentMethod || 'Cash';
-    state.hasCustomPayment = false;
-    state.paidAmount = 0;
-    state.dueNote = 'Carry Forward';
+    if (EditorLogic) {
+      applyDraftObjectToState(EditorLogic.duplicateMemoDraft(memo, profile, getTodayFormatted()));
+    } else {
+      state.currentMemoId = null;
+      state.createdAt = null;
+      state.memoType = Domain.parseMemoType(memo.memoType);
+      state.orderStatus = 'PENDING';
+      state.linkedMemoId = '';
+      state.deliveringOrderId = null;
+      state.memoNumber = String(Domain.defaultNewMemoNumber(profile, state.memoType));
+      state.date = getTodayFormatted();
+      state.dueDate = state.memoType === 'ORDER' ? String(memo.dueDate || '') : '';
+      state.isWholesale = Boolean(memo.isWholesale);
+      state.userOverrodeTier = false;
+      state.lastAutoAppliedTierKey = '';
+      state.activeItemIndex = 0;
+      state.customerName = memo.customerName || '';
+      state.customerMobile = memo.customerMobile || '';
+      state.customerAddress = memo.customerAddress || '';
+      state.items = (Array.isArray(memo.items) && memo.items.length > 0)
+        ? memo.items.map(it => {
+          const q = Number(it.quantity !== undefined ? it.quantity : it.qty) || 0;
+          const r = Number(it.rate) || 0;
+          return {
+            id: EditorLogic ? EditorLogic.createEmptyItem().id : undefined,
+            description: String(it.description || ''),
+            quantity: q,
+            rate: r,
+            amount: Domain.round2(q * r),
+            linkedRateId: it.linkedRateId || null,
+            isCustomPrice: Boolean(it.isCustomPrice)
+          };
+        })
+        : [createEmptyItem()];
+      state.discount = Number(memo.discount) || 0;
+      state.discountType = memo.discountType === '%' ? '%' : 'amount';
+      state.taxPercentage = Number(memo.taxPercentage) || 0;
+      state.previousDues = 0;
+      state.paymentMethod = memo.paymentMethod || 'Cash';
+      state.hasCustomPayment = false;
+      state.paidAmount = 0;
+      state.dueNote = state.memoType === 'ORDER' ? String(memo.paymentStatusNote || '') : 'Carry Forward';
+      state.notes = String(memo.notes || '');
+    }
 
     syncInputsFromState();
     renderItemsTable();
     recalculateTotalsAndRender();
-    showToast(`Duplicated Memo #${memo.memoNumber} as #${state.memoNumber}`, 'info');
+    const docLabel = state.memoType === 'ORDER' ? 'Order' : 'Memo';
+    showToast(`Duplicated ${docLabel} #${memo.memoNumber} as #${state.memoNumber}`, 'info');
+  }
+
+  function startDeliverOrder(order) {
+    if (!order) return;
+    const profile = DB.getBusinessProfile();
+    closeModal('customerProfileModal');
+    switchView('review');
+    if (EditorLogic) {
+      applyDraftObjectToState(EditorLogic.createDeliverOrderDraft(order, profile, getTodayFormatted()));
+    }
+    syncInputsFromState();
+    renderItemsTable();
+    recalculateTotalsAndRender();
+    showToast(`Delivering Order #${order.memoNumber || ''} as Cash Memo #${state.memoNumber}`, 'info');
   }
 
   function loadMemoIntoEditor(memo) {
@@ -1275,10 +1493,18 @@
     closeModal('customerProfileModal');
     switchView('review');
 
+    const mType = Domain.parseMemoType(memo.memoType);
+    const isOrder = mType === 'ORDER';
+
     state.currentMemoId = memo.id;
     state.createdAt = memo.createdAt || null;
+    state.memoType = mType;
+    state.orderStatus = isOrder ? Domain.parseOrderStatus(memo.orderStatus) : 'PENDING';
+    state.linkedMemoId = isOrder ? String(memo.linkedMemoId || '') : '';
+    state.deliveringOrderId = null;
     state.memoNumber = String(memo.memoNumber || '');
     state.date = memo.date || getTodayFormatted();
+    state.dueDate = isOrder ? String(memo.dueDate || '') : '';
     state.isWholesale = Boolean(memo.isWholesale);
     state.userOverrodeTier = false;
     state.lastAutoAppliedTierKey = '';
@@ -1286,11 +1512,13 @@
     state.customerName = memo.customerName || '';
     state.customerMobile = memo.customerMobile || '';
     state.customerAddress = memo.customerAddress || '';
+    state.notes = String(memo.notes || '');
     state.items = (Array.isArray(memo.items) && memo.items.length > 0)
-      ? memo.items.map(it => {
+      ? memo.items.map((it, idx) => {
         const q = Number(it.quantity !== undefined ? it.quantity : it.qty) || 0;
         const r = Number(it.rate) || 0;
         return {
+          id: it.id || ('itm_' + Date.now() + '_' + idx + '_' + Math.random().toString(36).substring(2, 7)),
           description: String(it.description || ''),
           quantity: q,
           rate: r,
@@ -1303,31 +1531,40 @@
     state.discount = Number(memo.discount) || 0;
     state.discountType = memo.discountType === '%' ? '%' : 'amount';
     state.taxPercentage = Number(memo.taxPercentage) || 0;
-    state.previousDues = Number(memo.previousDues) || 0;
     state.paymentMethod = memo.paymentMethod || 'Cash';
 
-    const calcFull = Domain.computeMemoCalculation({
-      items: state.items,
-      discount: state.discount,
-      discountType: state.discountType,
-      taxPercentage: state.taxPercentage,
-      previousDues: state.previousDues,
-      paidAmount: memo.paidAmount,
-      hasCustomPayment: true
-    });
-    const paidNum = Number(memo.paidAmount) || 0;
-    const isCustomPaid = calcFull.balanceDue > 0.009 || (paidNum > 0 && Math.abs(paidNum - calcFull.totalPayable) > 0.01);
-    state.hasCustomPayment = isCustomPaid;
-    state.paidAmount = isCustomPaid ? paidNum : calcFull.totalPayable;
-    state.dueNote = memo.paymentStatusNote || 'Carry Forward';
+    if (isOrder) {
+      const paidNum = Number(memo.paidAmount) || 0;
+      state.previousDues = 0;
+      state.hasCustomPayment = paidNum > 0.009;
+      state.paidAmount = paidNum;
+      state.dueNote = String(memo.paymentStatusNote || '');
+    } else {
+      state.previousDues = Number(memo.previousDues) || 0;
+      const calcFull = Domain.computeMemoCalculation({
+        items: state.items,
+        discount: state.discount,
+        discountType: state.discountType,
+        taxPercentage: state.taxPercentage,
+        previousDues: state.previousDues,
+        paidAmount: memo.paidAmount,
+        hasCustomPayment: true
+      });
+      const paidNum = Number(memo.paidAmount) || 0;
+      const isCustomPaid = calcFull.balanceDue > 0.009 || (paidNum > 0 && Math.abs(paidNum - calcFull.totalPayable) > 0.01);
+      state.hasCustomPayment = isCustomPaid;
+      state.paidAmount = isCustomPaid ? paidNum : calcFull.totalPayable;
+      state.dueNote = memo.paymentStatusNote || 'Carry Forward';
+    }
 
     syncInputsFromState();
     renderItemsTable();
     recalculateTotalsAndRender();
-    showToast(`Loaded Memo #${memo.memoNumber}`, 'info');
+    showToast(`Loaded ${isOrder ? 'Order' : 'Memo'} #${memo.memoNumber}`, 'info');
   }
 
   async function handleSaveMemo(andPrint = false) {
+    const isOrder = state.memoType === 'ORDER';
     const calc = getCalculation();
     const validItems = state.items
       .filter(it => String(it.description || '').trim() !== '' || (Number(it.rate) || 0) > 0)
@@ -1350,10 +1587,21 @@
     }
 
     const now = Date.now();
+    const cleanMethod = (isOrder && String(state.paymentMethod || '').toLowerCase() === 'credit')
+      ? 'Cash'
+      : (state.paymentMethod || 'Cash');
+    const cleanDueNote = isOrder
+      ? String(state.dueNote || '').trim()
+      : (calc.balanceDue > 0.009 ? (String(state.dueNote || '').trim() || 'Carry Forward') : 'Fully Paid');
+
     const payload = {
       id: state.currentMemoId || undefined,
+      memoType: isOrder ? 'ORDER' : 'CASH',
+      orderStatus: isOrder ? Domain.parseOrderStatus(state.orderStatus) : '',
+      linkedMemoId: isOrder ? String(state.linkedMemoId || '') : '',
       memoNumber: String($('#editorMemoNumber').value || state.memoNumber || '').trim(),
       date: String($('#editorDate').value || state.date || getTodayFormatted()).trim(),
+      dueDate: isOrder ? String(state.dueDate || '').trim() : '',
       customerName: String($('#editorCustomerName').value || '').trim(),
       customerMobile: String($('#editorCustomerMobile').value || '').trim(),
       customerAddress: String($('#editorCustomerAddress').value || '').trim(),
@@ -1363,24 +1611,26 @@
       discountType: state.discountType,
       taxPercentage: Number(state.taxPercentage) || 0,
       taxAmount: calc.taxAmount,
-      previousDues: Number(state.previousDues) || 0,
+      previousDues: isOrder ? 0 : (Number(state.previousDues) || 0),
       grandTotal: calc.grandTotal,
       paidAmount: calc.effectivePaid,
       balanceDue: calc.balanceDue,
-      paymentMethod: state.paymentMethod || 'Cash',
-      paymentStatusNote: calc.balanceDue > 0.009 ? (String(state.dueNote || '').trim() || 'Carry Forward') : 'Fully Paid',
+      paymentMethod: cleanMethod,
+      paymentStatusNote: cleanDueNote,
+      notes: String(state.notes || '').trim(),
       isWholesale: Boolean(state.isWholesale),
       createdAt: state.createdAt || now,
       updatedAt: now
     };
 
     try {
-      const saved = await DB.saveMemo(payload);
+      const deliveringId = !isOrder ? state.deliveringOrderId : null;
+      const saved = await DB.saveMemo(payload, deliveringId);
       updateLedgerTabCounts();
       if (state.currentView === 'ledger' && state.ledgerTab === 'customers') {
         renderCustomerList();
       }
-      showToast(`Memo #${saved.memoNumber} saved successfully`, 'success');
+      showToast(`${isOrder ? 'Order' : 'Memo'} #${saved.memoNumber} saved successfully`, 'success');
       if (andPrint) {
         renderSlipPreview(calc);
         setTimeout(() => {
@@ -1388,12 +1638,13 @@
           resetBlankMemo();
         }, 80);
       } else {
+        state.historyTab = isOrder ? 'orders' : 'sales';
         resetBlankMemo();
         switchView('history');
       }
       return saved;
     } catch (e) {
-      showToast(`Failed to save memo: ${e.message}`, 'error');
+      showToast(`Failed to save ${isOrder ? 'order' : 'memo'}: ${e.message}`, 'error');
       return null;
     }
   }
@@ -1403,7 +1654,8 @@
   // =========================================================================
   function getBillsForCustomer(cust) {
     if (!cust) return [];
-    return DB.getAllMemos().filter(bill =>
+    const cashMemos = DB.getAllCashMemos ? DB.getAllCashMemos() : DB.getAllMemos().filter(b => Domain.parseMemoType(b.memoType) !== 'ORDER');
+    return cashMemos.filter(bill =>
       Domain.CustomerMatcher.matches(bill.customerName, bill.customerMobile, cust.name, cust.phoneNumber)
     );
   }
@@ -2052,6 +2304,9 @@
   }
 
   function buildBillShareSummaryText(memo) {
+    if (EditorLogic) {
+      return EditorLogic.buildShareSummaryText(memo, DB.getBusinessProfile());
+    }
     const due = Number(memo.balanceDue) || 0;
     const lines = [
       `Memo #${memo.memoNumber || ''} (${memo.date || ''})`,
@@ -2073,9 +2328,10 @@
 
   async function shareBillTextSummary(memo) {
     const text = buildBillShareSummaryText(memo);
+    const prefix = Domain.parseMemoType(memo?.memoType) === 'ORDER' ? 'Order' : 'Memo';
     if (navigator.share) {
       try {
-        await navigator.share({ title: `Memo #${memo.memoNumber}`, text });
+        await navigator.share({ title: `${prefix} #${memo.memoNumber}`, text });
         return;
       } catch (_e) {}
     }
@@ -2107,13 +2363,13 @@
     }
     renderHistoryFilterChipsUi();
 
-    const allMemos = DB.getAllMemos();
+    const cashMemos = DB.getAllCashMemos ? DB.getAllCashMemos() : DB.getAllMemos().filter(m => Domain.parseMemoType(m.memoType) !== 'ORDER');
     const filtered = DB.searchMemos(q, filter, ddMmYyyy);
 
     let totalSales = 0;
     let totalCollected = 0;
     let carryForward = 0;
-    allMemos.forEach(m => {
+    cashMemos.forEach(m => {
       totalSales += (Number(m.grandTotal) || 0) + (Number(m.previousDues) || 0);
       totalCollected += Number(m.paidAmount) || 0;
       carryForward += Number(m.balanceDue) || 0;
@@ -2485,7 +2741,9 @@
     syncSlipThemeFromProfile();
     updateNavbarShopInfo();
     if (!state.currentMemoId) {
-      state.memoNumber = String(updated.nextMemoNumber || state.memoNumber);
+      state.memoNumber = state.memoType === 'ORDER'
+        ? String(updated.nextOrderNumber || state.memoNumber)
+        : String(updated.nextMemoNumber || state.memoNumber);
       syncInputsFromState();
     }
     recalculateTotalsAndRender();
@@ -2506,6 +2764,7 @@
   // Slip Preview (Classic & Modern - NO hardcoded dummy fallbacks)
   // =========================================================================
   function buildCurrentMemoSnapshot(calcInput = null) {
+    const isOrder = state.memoType === 'ORDER';
     const calc = calcInput || getCalculation();
     const validItems = state.items
       .filter(it => String(it.description || '').trim() !== '' || (Number(it.rate) || 0) > 0)
@@ -2521,8 +2780,12 @@
       });
 
     return {
+      memoType: isOrder ? 'ORDER' : 'CASH',
+      orderStatus: isOrder ? Domain.parseOrderStatus(state.orderStatus) : '',
+      linkedMemoId: isOrder ? String(state.linkedMemoId || '') : '',
       memoNumber: $('#editorMemoNumber')?.value || state.memoNumber || '',
       date: $('#editorDate')?.value || state.date || getTodayFormatted(),
+      dueDate: isOrder ? String(state.dueDate || '').trim() : '',
       customerName: $('#editorCustomerName')?.value || state.customerName || '',
       customerMobile: $('#editorCustomerMobile')?.value || state.customerMobile || '',
       customerAddress: $('#editorCustomerAddress')?.value || state.customerAddress || '',
@@ -2532,12 +2795,15 @@
       discountType: state.discountType,
       taxPercentage: Number(state.taxPercentage) || 0,
       taxAmount: calc.taxAmount,
-      previousDues: Number(state.previousDues) || 0,
+      previousDues: isOrder ? 0 : (Number(state.previousDues) || 0),
       grandTotal: calc.grandTotal,
       paidAmount: calc.effectivePaid,
       balanceDue: calc.balanceDue,
-      paymentMethod: state.paymentMethod || 'Cash',
-      paymentStatusNote: calc.balanceDue > 0.009 ? (String(state.dueNote || '').trim() || 'Carry Forward') : 'Fully Paid',
+      paymentMethod: (isOrder && String(state.paymentMethod || '').toLowerCase() === 'credit') ? 'Cash' : (state.paymentMethod || 'Cash'),
+      paymentStatusNote: isOrder
+        ? String(state.dueNote || '').trim()
+        : (calc.balanceDue > 0.009 ? (String(state.dueNote || '').trim() || 'Carry Forward') : 'Fully Paid'),
+      notes: String(state.notes || '').trim(),
       isWholesale: Boolean(state.isWholesale)
     };
   }
@@ -3012,6 +3278,28 @@
     });
 
     // Review editor header & customer inputs
+    $('#btnDocTypeCash')?.addEventListener('click', () => handleToggleMemoType('CASH'));
+    $('#btnDocTypeOrder')?.addEventListener('click', () => handleToggleMemoType('ORDER'));
+
+    $('#editorDueDatePicker')?.addEventListener('change', (e) => {
+      state.dueDate = isoDateToDdMmYyyy(e.target.value || '');
+      updateEditorHeader();
+      renderSlipPreview();
+    });
+    $('#btnClearDueDate')?.addEventListener('click', () => {
+      state.dueDate = '';
+      if ($('#editorDueDatePicker')) $('#editorDueDatePicker').value = '';
+      updateEditorHeader();
+      renderSlipPreview();
+    });
+    document.querySelectorAll('.order-status-chip').forEach(btn => {
+      btn.addEventListener('click', () => {
+        if (state.memoType !== 'ORDER') return;
+        state.orderStatus = Domain.parseOrderStatus(btn.dataset.status);
+        updateOrderStatusChipsUi();
+      });
+    });
+
     $('#editorMemoNumber')?.addEventListener('input', (e) => {
       state.memoNumber = e.target.value;
       updateEditorHeader();
@@ -3143,7 +3431,8 @@
     $('#btnBottomShare')?.addEventListener('click', () => {
       const calc = getCalculation();
       const qrAmt = Domain.resolveBillQrAmount(calc.effectivePaid, calc.totalPayable, calc.balanceDue);
-      $('#shareSheetTitle').textContent = `Share Memo #${state.memoNumber || ''}`;
+      const docPrefix = state.memoType === 'ORDER' ? 'Order' : 'Memo';
+      $('#shareSheetTitle').textContent = `Share & Print ${docPrefix} #${state.memoNumber || ''}`;
       $('#shareUpiAmountHint').textContent = qrAmt > 0 ? formatInr(qrAmt, false) : '';
       const classicBtn = $('#shareLayoutClassic');
       const modernBtn = $('#shareLayoutModern');
@@ -3186,8 +3475,9 @@
     $('#btnShareUpiQr')?.addEventListener('click', () => {
       const calc = getCalculation();
       const qrAmt = Domain.resolveBillQrAmount(calc.effectivePaid, calc.totalPayable, calc.balanceDue);
+      const docPrefix = state.memoType === 'ORDER' ? 'Order' : 'Memo';
       closeModal('shareSheetModal');
-      openUpiQrModal(qrAmt, `Memo #${state.memoNumber || ''}`);
+      openUpiQrModal(qrAmt, `${docPrefix} #${state.memoNumber || ''}`);
     });
 
     // UPI QR Modal controls
@@ -3520,7 +3810,8 @@
       });
     });
     $('#btnExportHistoryCsv')?.addEventListener('click', () => {
-      const csv = window.CashmemoAiParser.exportMemosCsv(DB.getAllMemos());
+      const cashOnly = DB.getAllCashMemos ? DB.getAllCashMemos() : DB.getAllMemos().filter(m => Domain.parseMemoType(m.memoType) !== 'ORDER');
+      const csv = window.CashmemoAiParser.exportMemosCsv(cashOnly);
       const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');

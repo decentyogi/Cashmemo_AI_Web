@@ -5,10 +5,10 @@
  * - "Modern Receipt" ('modern_receipt', 16 items/page, CASH MEMO, optional GSTIN, Page X/Y, Paid/Due badge top of totals, QR final page only)
  * Zero hardcoded fallbacks ("NaN" GSTIN, dummy UPI VPA, dummy phone/address).
  */
-(function (window) {
+(function (root) {
   'use strict';
 
-  const Domain = window.CashmemoDomain;
+  const Domain = root.CashmemoDomain || (typeof require === 'function' ? require('./domain.js') : null);
   const CLASSIC_PER_PAGE = 15;
   const MODERN_PER_PAGE = 16;
 
@@ -59,6 +59,7 @@
   }
 
   function computeBillData(memo, profile) {
+    const isOrder = Domain.parseMemoType(memo?.memoType) === 'ORDER';
     const items = (Array.isArray(memo.items) ? memo.items : []).map(it => {
       const q = Number(it.quantity !== undefined ? it.quantity : it.qty) || 0;
       const r = Number(it.rate) || 0;
@@ -76,7 +77,7 @@
       discountType: memo.discountType === '%' ? '%' : 'amount',
       taxPercentage: Domain.round2(Number(memo.taxPercentage) || 0),
       taxAmount: Domain.round2(Number(memo.taxAmount) || 0),
-      previousDues: Domain.round2(Number(memo.previousDues) || 0),
+      previousDues: isOrder ? 0 : Domain.round2(Number(memo.previousDues) || 0),
       grandTotal: Domain.round2(Number(memo.grandTotal) || 0),
       paidAmount: Domain.round2(Number(memo.paidAmount) || 0),
       balanceDue: Domain.round2(Number(memo.balanceDue) || 0)
@@ -89,8 +90,11 @@
     }
 
     const wordsTarget = calc.totalPayable > 0 ? calc.totalPayable : calc.grandTotal;
-    const wordsText = window.NumberToWordsConverter
-      ? window.NumberToWordsConverter.convertToIndianRupees(wordsTarget)
+    const n2w = root.NumberToWordsConverter || (typeof require === 'function' ? (() => {
+      try { return require('./numberToWords.js'); } catch (_e) { return null; }
+    })() : null);
+    const wordsText = (n2w && typeof n2w.convertToIndianRupees === 'function')
+      ? n2w.convertToIndianRupees(wordsTarget)
       : 'Zero Rupees Only';
 
     const cleanGstin = Domain.cleanGstin(profile?.gstin || '');
@@ -98,20 +102,24 @@
     const qrAmount = validUpi
       ? Domain.resolveBillQrAmount(calc.paidAmount, calc.totalPayable, calc.balanceDue)
       : 0;
+    const docLabel = isOrder ? 'Order' : 'Memo';
     const upiUri = validUpi
       ? Domain.buildUpiUri(
         profile.upiVpa,
         profile.shopNameEnglish || profile.shopNameHindi || 'Nursery',
         qrAmount,
-        `Memo #${memo.memoNumber || ''}`
+        `${docLabel} #${memo.memoNumber || ''}`
       )
       : '';
 
     const rawNote = String(memo.paymentStatusNote || '').trim();
-    const settlementNote = rawNote && rawNote.toLowerCase() !== 'next day (कल देगा)' ? rawNote : 'Carry Forward';
+    const settlementNote = isOrder
+      ? rawNote
+      : (rawNote && rawNote.toLowerCase() !== 'next day (कल देगा)' ? rawNote : 'Carry Forward');
 
     return {
       memo,
+      isOrder,
       profile: profile || {},
       items,
       calc,
@@ -128,7 +136,7 @@
   // HTML Preview / Print Multi-Page Renderer
   // =========================================================================
   function renderClassicPageHtml(ctx, pageItems, pageIdx, totalPages, startSr) {
-    const { memo, profile, calc, wordsText, cleanGstin, upiUri, settlementNote } = ctx;
+    const { memo, isOrder, profile, calc, wordsText, cleanGstin, upiUri, settlementNote } = ctx;
     const isFinal = pageIdx === totalPages - 1;
     const addressJoined = [profile.addressLine1, profile.addressLine2].filter(Boolean).join(', ');
     const qrElId = `slipQrBox_${pageIdx}`;
@@ -159,16 +167,20 @@
     }
 
     const dueAmt = calc.balanceDue;
+    const badgeLabel = isOrder ? 'Balance' : 'Balance Due';
     const badgeHtml = dueAmt > 0.009
-      ? `<span class="inline-block px-3 py-1 text-[11px] font-bold rounded-full border border-[#C62828]/40 bg-[#FFF1F2] text-[#C62828]">Balance Due: ₹ ${escapeHtml(formatIndianNumber(dueAmt, true))}</span>`
+      ? `<span class="inline-block px-3 py-1 text-[11px] font-bold rounded-full border border-[#C62828]/40 bg-[#FFF1F2] text-[#C62828]">${badgeLabel}: ₹ ${escapeHtml(formatIndianNumber(dueAmt, true))}</span>`
       : `<span class="inline-block px-3 py-1 text-[11px] font-bold rounded-full border border-[#1B6B3A]/40 bg-[#E6F4EA] text-[#1B6B3A]">PAID</span>`;
 
     const summaryTotals = [];
     if (calc.discountAmount > 0) summaryTotals.push(`Discount: -₹ ${formatIndianNumber(calc.discountAmount)}`);
     if (calc.taxAmount > 0) summaryTotals.push(`Tax: +₹ ${formatIndianNumber(calc.taxAmount)}`);
-    if (calc.previousDues > 0) summaryTotals.push(`Prev Dues: ₹ ${formatIndianNumber(calc.previousDues)}`);
+    if (!isOrder && calc.previousDues > 0) summaryTotals.push(`Prev Dues: ₹ ${formatIndianNumber(calc.previousDues)}`);
 
     const footerRightSignatory = profile.authorizedSignatory || profile.shopNameEnglish || profile.shopNameHindi || 'Authorized Signatory';
+    const topRightPhone = profile.phoneNumber
+      ? (isOrder ? `ORDER MEMO | Mob. ${profile.phoneNumber}` : `Mo.: ${profile.phoneNumber}`)
+      : (isOrder ? 'ORDER MEMO' : '');
 
     return `
       <div class="slip-page-break mb-4 last:mb-0">
@@ -187,10 +199,10 @@
               <!-- Repeating Header -->
               <div class="relative text-center border-b border-[#8B1527]/35 pb-2">
                 <div class="flex justify-between items-center text-[10px] font-bold mb-1">
-                  <span>कैश मेमो / CASH MEMO</span>
+                  <span>${isOrder ? 'ऑर्डर मेमो / ORDER MEMO' : 'कैश मेमो / CASH MEMO'}</span>
                   <div class="flex items-center gap-2">
                     ${totalPages > 1 ? `<span class="px-1.5 py-0.5 rounded bg-[#8B1527]/10">Page ${pageIdx + 1}/${totalPages}</span>` : ''}
-                    ${profile.phoneNumber ? `<span>Mo.: ${escapeHtml(profile.phoneNumber)}</span>` : ''}
+                    ${topRightPhone ? `<span class="${isOrder ? 'text-[#8B1527] font-black' : ''}">${escapeHtml(topRightPhone)}</span>` : ''}
                   </div>
                 </div>
                 ${profile.shopNameHindi ? `<div class="slip-title-hindi text-xl leading-tight">${escapeHtml(profile.shopNameHindi)}</div>` : ''}
@@ -208,8 +220,9 @@
                   ${memo.customerAddress ? `<div><span class="font-bold">पता / Address:</span> ${escapeHtml(memo.customerAddress)}</div>` : ''}
                 </div>
                 <div class="text-right shrink-0 space-y-0.5 font-mono">
-                  <div><span class="font-bold">क्रमांक / No.:</span> ${escapeHtml(memo.memoNumber || '')}</div>
+                  <div><span class="font-bold">${isOrder ? 'ऑर्डर:' : 'नं०:'}</span> ${escapeHtml(memo.memoNumber || '')}</div>
                   <div><span class="font-bold">दिनांक / Date:</span> ${escapeHtml(memo.date || '')}</div>
+                  ${isOrder && memo.dueDate ? `<div><span class="font-bold">डिलीवरी:</span> <span class="underline font-bold">${escapeHtml(memo.dueDate)}</span></div>` : ''}
                 </div>
               </div>
 
@@ -229,7 +242,7 @@
                   ${rowsHtml.join('')}
                   ${isFinal ? `
                     <tr class="total-row">
-                      <td colspan="4" class="text-right pr-2 font-black">${calc.previousDues > 0 ? 'कुल देय (Total Payable):' : 'कुल योग (Grand Total):'}</td>
+                      <td colspan="4" class="text-right pr-2 font-black">${isOrder ? 'कुल ऑर्डर राशि (Order Total):-' : (calc.previousDues > 0 ? 'कुल देय (Total Payable):' : 'कुल योग (Grand Total):')}</td>
                       <td class="text-right font-mono">${escapeHtml(splitRsPs(calc.previousDues > 0 ? calc.totalPayable : calc.grandTotal).rsStr)}</td>
                       <td class="text-center font-mono">${escapeHtml(splitRsPs(calc.previousDues > 0 ? calc.totalPayable : calc.grandTotal).psStr)}</td>
                     </tr>
@@ -251,10 +264,17 @@
                   <div class="flex flex-wrap items-center justify-between gap-2 bg-[#FBF8F4] px-3 py-2 rounded border border-[#8B1527]/35">
                     <div class="text-xs font-bold text-[#1F1A1C] space-y-0.5">
                       <div>
-                        जमा राशि (Paid) <span class="font-mono font-black text-[#1B6B3A]">₹ ${escapeHtml(formatIndianNumber(calc.paidAmount))}</span>
-                        <span class="mx-1.5 text-gray-400">|</span>
-                        शेष बकाया (Balance Due) <span class="font-mono font-black ${dueAmt > 0.009 ? 'text-[#C62828]' : 'text-[#1B6B3A]'}">₹ ${escapeHtml(formatIndianNumber(dueAmt))}</span>
-                        ${dueAmt > 0.009 ? `<span class="text-[11px] font-semibold text-[#C62828] ml-1">[${escapeHtml(settlementNote)}]</span>` : ''}
+                        ${isOrder ? `
+                          अग्रिम जमा (Advance Paid) <span class="font-mono font-black text-[#1B6B3A]">₹ ${escapeHtml(formatIndianNumber(calc.paidAmount))}</span>
+                          <span class="mx-1.5 text-gray-400">|</span>
+                          शेष (Balance) <span class="font-mono font-black ${dueAmt > 0.009 ? 'text-[#C62828]' : 'text-[#1B6B3A]'}">₹ ${escapeHtml(formatIndianNumber(dueAmt))}</span>
+                          ${settlementNote ? `<span class="text-[11px] font-semibold text-[#6B5F63] ml-1">[${escapeHtml(settlementNote)}]</span>` : ''}
+                        ` : `
+                          जमा राशि (Paid) <span class="font-mono font-black text-[#1B6B3A]">₹ ${escapeHtml(formatIndianNumber(calc.paidAmount))}</span>
+                          <span class="mx-1.5 text-gray-400">|</span>
+                          शेष बकाया (Balance Due) <span class="font-mono font-black ${dueAmt > 0.009 ? 'text-[#C62828]' : 'text-[#1B6B3A]'}">₹ ${escapeHtml(formatIndianNumber(dueAmt))}</span>
+                          ${dueAmt > 0.009 ? `<span class="text-[11px] font-semibold text-[#C62828] ml-1">[${escapeHtml(settlementNote)}]</span>` : ''}
+                        `}
                       </div>
                     </div>
                   </div>
@@ -277,7 +297,7 @@
 
               <!-- Repeating Footer -->
               <div class="relative flex justify-between items-end pt-2 border-t border-[#8B1527]/25 text-[10px]">
-                <div class="italic max-w-[60%]">${escapeHtml(profile.termsAndFooter || '')}</div>
+                <div class="italic max-w-[60%]">${escapeHtml(profile.termsAndFooter || profile.termsNote || '')}</div>
                 <div class="digital-signature-badge font-bold">
                   ${escapeHtml(footerRightSignatory)}
                 </div>
@@ -290,7 +310,7 @@
   }
 
   function renderModernPageHtml(ctx, pageItems, pageIdx, totalPages, startSr) {
-    const { memo, profile, calc, wordsText, cleanGstin, upiUri } = ctx;
+    const { memo, isOrder, profile, calc, wordsText, cleanGstin, upiUri } = ctx;
     const isFinal = pageIdx === totalPages - 1;
     const addressJoined = [profile.addressLine1, profile.addressLine2].filter(Boolean).join(', ');
     const qrElId = `slipQrBox_${pageIdx}`;
@@ -319,8 +339,9 @@
     }
 
     const dueAmt = calc.balanceDue;
+    const badgeLabel = isOrder ? 'Balance' : 'Balance Due';
     const badgeHtml = dueAmt > 0.009
-      ? `<span class="inline-block px-3 py-1 text-[11px] font-bold rounded-full border border-[#C62828]/40 bg-[#FFF1F2] text-[#C62828]">Balance Due: ₹ ${escapeHtml(formatIndianNumber(dueAmt, true))}</span>`
+      ? `<span class="inline-block px-3 py-1 text-[11px] font-bold rounded-full border border-[#C62828]/40 bg-[#FFF1F2] text-[#C62828]">${badgeLabel}: ₹ ${escapeHtml(formatIndianNumber(dueAmt, true))}</span>`
       : `<span class="inline-block px-3 py-1 text-[11px] font-bold rounded-full border border-[#1B6B3A]/40 bg-[#E6F4EA] text-[#1B6B3A]">PAID</span>`;
 
     const footerRightSignatory = profile.authorizedSignatory || profile.shopNameEnglish || profile.shopNameHindi || 'Authorized Signatory';
@@ -340,9 +361,9 @@
                 ${cleanGstin ? `<div class="text-[10px] font-mono font-semibold text-gray-800">GSTIN: ${escapeHtml(cleanGstin)}</div>` : ''}
               </div>
               <div class="text-right shrink-0">
-                <div class="text-sm font-black tracking-widest text-[#8B1527]">CASH MEMO</div>
-                <div class="text-[11px] font-mono mt-1"><span class="font-bold">No.:</span> ${escapeHtml(memo.memoNumber || '')}</div>
-                <div class="text-[11px] font-mono"><span class="font-bold">Date:</span> ${escapeHtml(memo.date || '')}</div>
+                <div class="text-sm font-black tracking-widest text-[#8B1527]">${isOrder ? 'ORDER MEMO' : 'CASH MEMO'}</div>
+                <div class="text-[11px] font-mono mt-1"><span class="font-bold">${isOrder ? 'Order #:' : 'Memo #:'}</span> ${escapeHtml(memo.memoNumber || '')}</div>
+                <div class="text-[11px] font-mono"><span class="font-bold">Date:</span> ${escapeHtml(memo.date || '')}${isOrder && memo.dueDate ? ` | Delivery: ${escapeHtml(memo.dueDate)}` : ''}</div>
                 ${totalPages > 1 ? `<div class="text-[10px] font-bold text-[#8B1527] mt-0.5">Page ${pageIdx + 1}/${totalPages}</div>` : ''}
               </div>
             </div>
@@ -373,7 +394,7 @@
             ${isFinal ? `
               <div class="grid grid-cols-12 gap-3 pt-1 items-start">
                 <div class="col-span-6 space-y-2.5">
-                  <div class="bg-[#F8F5F0] p-2.5 rounded border border-[#E2D9D0] text-xs leading-snug">
+                  <div class="bg-[#F8F5F0] p-2.5 rounded border border-[#E2D9D0] text-sm leading-snug">
                     <span class="font-bold text-[#8B1527]">In Words:</span>
                     <div class="italic font-semibold mt-0.5 text-[#1F1A1C]">${escapeHtml(wordsText)}</div>
                   </div>
@@ -390,13 +411,14 @@
                     <div class="flex justify-between"><span>Subtotal:</span><span class="font-mono">₹ ${escapeHtml(formatIndianNumber(calc.subtotal))}</span></div>
                     ${calc.discountAmount > 0 ? `<div class="flex justify-between"><span>Discount:</span><span class="font-mono">- ₹ ${escapeHtml(formatIndianNumber(calc.discountAmount))}</span></div>` : ''}
                     ${calc.taxAmount > 0 ? `<div class="flex justify-between"><span>Tax:</span><span class="font-mono">+ ₹ ${escapeHtml(formatIndianNumber(calc.taxAmount))}</span></div>` : ''}
-                    <div class="flex justify-between font-bold border-t border-gray-200 pt-1"><span>Grand Total:</span><span class="font-mono">₹ ${escapeHtml(formatIndianNumber(calc.grandTotal))}</span></div>
-                    ${calc.previousDues > 0 ? `<div class="flex justify-between"><span>Previous Dues:</span><span class="font-mono">₹ ${escapeHtml(formatIndianNumber(calc.previousDues))}</span></div>` : ''}
-                    ${calc.previousDues > 0 ? `<div class="flex justify-between font-bold"><span>Total Payable:</span><span class="font-mono">₹ ${escapeHtml(formatIndianNumber(calc.totalPayable))}</span></div>` : ''}
-                    <div class="flex justify-between"><span>Paid (${escapeHtml(memo.paymentMethod || 'Cash')}):</span><span class="font-mono text-[#1B6B3A] font-semibold">₹ ${escapeHtml(formatIndianNumber(calc.paidAmount))}</span></div>
-                    <div class="flex justify-between font-black border-t border-gray-200 pt-1">
-                      <span>Balance Due:</span><span class="font-mono ${dueAmt > 0.009 ? 'text-[#C62828]' : 'text-[#1B6B3A]'}">₹ ${escapeHtml(formatIndianNumber(dueAmt))}</span>
-                    </div>
+                    ${!isOrder && calc.previousDues > 0 ? `<div class="flex justify-between"><span>Previous Dues:</span><span class="font-mono">+ ₹ ${escapeHtml(formatIndianNumber(calc.previousDues))}</span></div>` : ''}
+                    <div class="flex justify-between font-bold border-t border-gray-200 pt-1"><span>${isOrder ? 'Order Total:' : 'Total Payable:'}</span><span class="font-mono">₹ ${escapeHtml(formatIndianNumber(calc.totalPayable))}</span></div>
+                    <div class="flex justify-between"><span>${isOrder ? 'Advance Paid' : 'Paid'} (${escapeHtml(memo.paymentMethod || 'Cash')}):</span><span class="font-mono text-[#1B6B3A] font-semibold">₹ ${escapeHtml(formatIndianNumber(calc.paidAmount))}</span></div>
+                    ${dueAmt > 0.009 ? `
+                      <div class="flex justify-between font-black border-t border-gray-200 pt-1">
+                        <span>${isOrder ? 'Balance:' : 'Carry Forward:'}</span><span class="font-mono text-[#C62828]">₹ ${escapeHtml(formatIndianNumber(dueAmt))}</span>
+                      </div>
+                    ` : ''}
                   </div>
                 </div>
               </div>
@@ -408,7 +430,7 @@
 
             <!-- Repeating Footer -->
             <div class="flex justify-between items-end pt-2 border-t border-gray-200 text-[10px]">
-              <div class="italic text-gray-600 max-w-[60%]">${escapeHtml(profile.termsAndFooter || '')}</div>
+              <div class="italic text-gray-600 max-w-[60%]">${escapeHtml(profile.termsAndFooter || profile.termsNote || '')}</div>
               <div class="digital-signature-badge font-bold text-[#8B1527]">
                 ${escapeHtml(footerRightSignatory)}
               </div>
@@ -419,8 +441,7 @@
     `;
   }
 
-  function renderBillIntoElement(containerEl, memo, profile, layout) {
-    if (!containerEl) return { pageCount: 0, layoutKey: 'classic_nursery' };
+  function renderBillHtml(memo, profile, layout) {
     const layoutKey = normalizeLayoutKey(layout);
     const ctx = computeBillData(memo, profile);
     const perPage = layoutKey === 'modern_receipt' ? MODERN_PER_PAGE : CLASSIC_PER_PAGE;
@@ -435,26 +456,38 @@
       return h;
     });
 
-    containerEl.innerHTML = htmlPages.join('');
+    return {
+      html: htmlPages.join(''),
+      pageCount: chunks.length,
+      layoutKey,
+      ctx
+    };
+  }
+
+  function renderBillIntoElement(containerEl, memo, profile, layout) {
+    if (!containerEl) return { pageCount: 0, layoutKey: 'classic_nursery' };
+    const { html, pageCount, layoutKey, ctx } = renderBillHtml(memo, profile, layout);
+    containerEl.innerHTML = html;
 
     // Render UPI QR only on final page element if valid UPI VPA exists
-    if (ctx.upiUri && window.QRCode) {
-      const finalQrId = `slipQrBox_${chunks.length - 1}`;
+    const qrApi = root.QRCode;
+    if (ctx.upiUri && qrApi) {
+      const finalQrId = `slipQrBox_${pageCount - 1}`;
       const qrBox = document.getElementById(finalQrId);
       if (qrBox) {
         qrBox.innerHTML = '';
-        new window.QRCode(qrBox, {
+        new qrApi(qrBox, {
           text: ctx.upiUri,
           width: 84,
           height: 84,
           colorDark: '#1F1A1C',
           colorLight: '#FFFFFF',
-          correctLevel: window.QRCode.CorrectLevel.M
+          correctLevel: qrApi.CorrectLevel.M
         });
       }
     }
 
-    return { pageCount: chunks.length, layoutKey };
+    return { pageCount, layoutKey };
   }
 
   // =========================================================================
@@ -535,7 +568,7 @@
     canvas.height = H;
     const c = canvas.getContext('2d');
     const MAROON = '#8B1527';
-    const { memo, profile, calc, wordsText, cleanGstin, upiUri, settlementNote } = dataCtx;
+    const { memo, isOrder, profile, calc, wordsText, cleanGstin, upiUri, settlementNote } = dataCtx;
     const isFinal = pageIdx === totalPages - 1;
     const dueAmt = calc.balanceDue;
 
@@ -563,11 +596,13 @@
     c.fillStyle = MAROON;
     c.font = 'bold 22px sans-serif';
     c.textAlign = 'left';
-    c.fillText('कैश मेमो / CASH MEMO', 90, y);
+    c.fillText(isOrder ? 'ऑर्डर मेमो / ORDER MEMO' : 'कैश मेमो / CASH MEMO', 90, y);
     c.textAlign = 'right';
     const rightTop = [
       totalPages > 1 ? `Page ${pageIdx + 1}/${totalPages}` : '',
-      profile.phoneNumber ? `Mo.: ${profile.phoneNumber}` : ''
+      isOrder
+        ? (profile.phoneNumber ? `ORDER MEMO | Mob. ${profile.phoneNumber}` : 'ORDER MEMO')
+        : (profile.phoneNumber ? `Mo.: ${profile.phoneNumber}` : '')
     ].filter(Boolean).join('  •  ');
     c.fillText(rightTop, W - 90, y);
 
@@ -607,7 +642,7 @@
     y += 18;
 
     // Buyer Box
-    const buyerH = 114;
+    const buyerH = isOrder && memo.dueDate ? 128 : 114;
     c.fillStyle = 'rgba(139, 21, 39, 0.03)';
     c.strokeStyle = 'rgba(139, 21, 39, 0.35)';
     c.fillRect(86, y, W - 172, buyerH);
@@ -621,8 +656,11 @@
     if (memo.customerAddress) c.fillText(`पता / Address: ${memo.customerAddress}`, 106, y + 100);
     c.textAlign = 'right';
     c.font = 'bold 24px monospace';
-    c.fillText(`क्रमांक / No.: ${memo.memoNumber || ''}`, W - 106, y + 40);
-    c.fillText(`दिनांक / Date: ${memo.date || ''}`, W - 106, y + 80);
+    c.fillText(`${isOrder ? 'ऑर्डर:' : 'नं०:'} ${memo.memoNumber || ''}`, W - 106, y + 38);
+    c.fillText(`दिनांक / Date: ${memo.date || ''}`, W - 106, y + 74);
+    if (isOrder && memo.dueDate) {
+      c.fillText(`डिलीवरी: ${memo.dueDate}`, W - 106, y + 110);
+    }
 
     y += buyerH + 22;
 
@@ -689,7 +727,13 @@
       c.fillStyle = MAROON;
       c.font = 'bold 24px sans-serif';
       c.textAlign = 'right';
-      c.fillText(calc.previousDues > 0 ? 'कुल देय (Total Payable):' : 'कुल योग (Grand Total):', colX[4] - 14, y + 40);
+      c.fillText(
+        isOrder
+          ? 'कुल ऑर्डर राशि (Order Total) :-'
+          : (calc.previousDues > 0 ? 'कुल देय (Total Payable):' : 'कुल योग (Grand Total):'),
+        colX[4] - 14,
+        y + 40
+      );
       c.font = 'bold 26px monospace';
       c.fillText(totSplit.rsStr, colX[5] - 14, y + 40);
       c.textAlign = 'center';
@@ -714,17 +758,30 @@
       c.strokeRect(86, y, W - 172, 64);
       c.fillStyle = '#1F1A1C';
       c.font = 'bold 24px sans-serif';
-      const noteText = dueAmt > 0.009 ? `  [${settlementNote}]` : '';
-      c.fillText(
-        `जमा राशि (Paid) ₹ ${formatIndianNumber(calc.paidAmount)}   |   शेष बकाया (Balance Due) ₹ ${formatIndianNumber(dueAmt)}${noteText}`,
-        106,
-        y + 40
-      );
+      if (isOrder) {
+        const noteText = settlementNote ? ` [${settlementNote}]` : '';
+        c.fillText(
+          `अग्रिम जमा (Advance Paid): ₹ ${formatIndianNumber(calc.paidAmount)}  |  शेष (Balance): ₹ ${formatIndianNumber(dueAmt)}${noteText}`,
+          106,
+          y + 40
+        );
+      } else {
+        const noteText = dueAmt > 0.009 ? `  [${settlementNote}]` : '';
+        c.fillText(
+          `जमा राशि (Paid) ₹ ${formatIndianNumber(calc.paidAmount)}   |   शेष बकाया (Balance Due) ₹ ${formatIndianNumber(dueAmt)}${noteText}`,
+          106,
+          y + 40
+        );
+      }
       y += 96;
 
       // Badge + QR on final page only
       if (dueAmt > 0.009) {
-        drawPillBadge(c, `Balance Due: ₹ ${formatIndianNumber(dueAmt)}`, '#FFF1F2', '#C62828', '#C62828', W / 2, y + 36, 24);
+        drawPillBadge(
+          c,
+          `${isOrder ? 'Balance' : 'Balance Due'}: ₹ ${formatIndianNumber(dueAmt)}`,
+          '#FFF1F2', '#C62828', '#C62828', W / 2, y + 36, 24
+        );
       } else {
         drawPillBadge(c, 'PAID', '#E6F4EA', '#1B6B3A', '#1B6B3A', W / 2, y + 36, 24);
       }
@@ -750,7 +807,8 @@
     c.fillStyle = MAROON;
     c.textAlign = 'left';
     c.font = 'italic 20px sans-serif';
-    if (profile.termsAndFooter) c.fillText(profile.termsAndFooter.slice(0, 62), 92, fy);
+    const footerTerms = profile.termsAndFooter || profile.termsNote || '';
+    if (footerTerms) c.fillText(footerTerms.slice(0, 62), 92, fy);
     c.textAlign = 'right';
     c.font = 'bold 24px sans-serif';
     c.fillText(profile.authorizedSignatory || profile.shopNameEnglish || profile.shopNameHindi || 'Authorized Signatory', W - 96, fy);
@@ -766,7 +824,7 @@
     canvas.height = H;
     const c = canvas.getContext('2d');
     const MAROON = '#8B1527';
-    const { memo, profile, calc, wordsText, cleanGstin, upiUri } = dataCtx;
+    const { memo, isOrder, profile, calc, wordsText, cleanGstin, upiUri } = dataCtx;
     const isFinal = pageIdx === totalPages - 1;
     const dueAmt = calc.balanceDue;
 
@@ -801,11 +859,14 @@
     c.textAlign = 'right';
     c.fillStyle = MAROON;
     c.font = 'bold 34px sans-serif';
-    c.fillText('CASH MEMO', W - 88, 114);
+    c.fillText(isOrder ? 'ORDER MEMO' : 'CASH MEMO', W - 88, 114);
     c.fillStyle = '#1F1A1C';
     c.font = 'bold 24px monospace';
-    c.fillText(`No.: ${memo.memoNumber || ''}`, W - 88, 152);
-    c.fillText(`Date: ${memo.date || ''}`, W - 88, 186);
+    c.fillText(`${isOrder ? 'Order #:' : 'Memo #:'} ${memo.memoNumber || ''}`, W - 88, 152);
+    const dateRight = isOrder && memo.dueDate
+      ? `Date: ${memo.date || ''} | Delivery: ${memo.dueDate}`
+      : `Date: ${memo.date || ''}`;
+    c.fillText(dateRight, W - 88, 186);
     if (totalPages > 1) {
       c.fillStyle = MAROON;
       c.font = 'bold 22px sans-serif';
@@ -908,7 +969,11 @@
       const rx = 820;
       const rw = W - 88 - rx;
       if (dueAmt > 0.009) {
-        drawPillBadge(c, `Balance Due: ₹ ${formatIndianNumber(dueAmt)}`, '#FFF1F2', '#C62828', '#C62828', rx + rw / 2, y + 26, 22);
+        drawPillBadge(
+          c,
+          `${isOrder ? 'Balance' : 'Balance Due'}: ₹ ${formatIndianNumber(dueAmt)}`,
+          '#FFF1F2', '#C62828', '#C62828', rx + rw / 2, y + 26, 22
+        );
       } else {
         drawPillBadge(c, 'PAID', '#E6F4EA', '#1B6B3A', '#1B6B3A', rx + rw / 2, y + 26, 22);
       }
@@ -918,11 +983,10 @@
         ['Subtotal:', `₹ ${formatIndianNumber(calc.subtotal)}`],
         calc.discountAmount > 0 ? ['Discount:', `- ₹ ${formatIndianNumber(calc.discountAmount)}`] : null,
         calc.taxAmount > 0 ? ['Tax:', `+ ₹ ${formatIndianNumber(calc.taxAmount)}`] : null,
-        ['Grand Total:', `₹ ${formatIndianNumber(calc.grandTotal)}`],
-        calc.previousDues > 0 ? ['Previous Dues:', `₹ ${formatIndianNumber(calc.previousDues)}`] : null,
-        calc.previousDues > 0 ? ['Total Payable:', `₹ ${formatIndianNumber(calc.totalPayable)}`] : null,
-        [`Paid (${memo.paymentMethod || 'Cash'}):`, `₹ ${formatIndianNumber(calc.paidAmount)}`],
-        ['Balance Due:', `₹ ${formatIndianNumber(dueAmt)}`]
+        !isOrder && calc.previousDues > 0 ? ['Previous Dues:', `+ ₹ ${formatIndianNumber(calc.previousDues)}`] : null,
+        [isOrder ? 'Order Total:' : 'Total Payable:', `₹ ${formatIndianNumber(calc.totalPayable)}`],
+        [`${isOrder ? 'Advance Paid' : 'Paid'} (${memo.paymentMethod || 'Cash'}):`, `₹ ${formatIndianNumber(calc.paidAmount)}`],
+        dueAmt > 0.009 ? [isOrder ? 'Balance:' : 'Carry Forward:', `₹ ${formatIndianNumber(dueAmt)}`] : null
       ].filter(Boolean);
 
       c.fillStyle = '#FFFDF9';
@@ -954,7 +1018,8 @@
     c.fillStyle = '#4B5563';
     c.textAlign = 'left';
     c.font = 'italic 20px sans-serif';
-    if (profile.termsAndFooter) c.fillText(profile.termsAndFooter.slice(0, 62), 92, fy);
+    const footerTermsM = profile.termsAndFooter || profile.termsNote || '';
+    if (footerTermsM) c.fillText(footerTermsM.slice(0, 62), 92, fy);
     c.fillStyle = MAROON;
     c.textAlign = 'right';
     c.font = 'bold 24px sans-serif';
@@ -1003,12 +1068,18 @@
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
+  function buildExportPrefix(memo) {
+    const isOrder = Domain.parseMemoType(memo?.memoType) === 'ORDER';
+    const safeNo = String(memo?.memoNumber || (isOrder ? 'order' : 'bill')).replace(/[^A-Za-z0-9_-]/g, '');
+    return `${isOrder ? 'OrderMemo' : 'CashMemo'}_${safeNo}`;
+  }
+
   function exportBillAsJpegs(memo, profile, layout) {
     const pages = renderBillJpegs(memo, profile, layout);
-    const baseName = `CashMemo_${String(memo.memoNumber || 'bill').replace(/[^A-Za-z0-9_-]/g, '')}`;
+    const baseName = buildExportPrefix(memo);
     pages.forEach(p => {
       const blob = dataUrlToBlob(p.dataUrl);
-      const fname = pages.length > 1 ? `${baseName}_page${p.pageNumber}.jpg` : `${baseName}.jpg`;
+      const fname = `${baseName}_P${p.pageNumber}.jpg`;
       triggerDownloadBlob(blob, fname);
     });
     return pages;
@@ -1020,21 +1091,28 @@
     }
     const pages = renderBillJpegs(memo, profile, layout);
     const pdfBlob = window.CashmemoPdfWriter.buildPdfBlobFromJpegs(pages);
-    const baseName = `CashMemo_${String(memo.memoNumber || 'bill').replace(/[^A-Za-z0-9_-]/g, '')}`;
+    const baseName = buildExportPrefix(memo);
     triggerDownloadBlob(pdfBlob, `${baseName}.pdf`);
     return { pagesCount: pages.length, blob: pdfBlob };
   }
 
-  window.CashmemoBillRenderer = {
+  const exported = {
     CLASSIC_PER_PAGE,
     MODERN_PER_PAGE,
     normalizeLayoutKey,
     paginateBillItems,
     formatIndianNumber,
     splitRsPs,
+    buildExportPrefix,
+    renderBillHtml,
     renderBillIntoElement,
     renderBillJpegs,
     exportBillAsJpegs,
     exportBillAsPdf
   };
-})(window);
+
+  root.CashmemoBillRenderer = exported;
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = exported;
+  }
+})(typeof window !== 'undefined' ? window : globalThis);
