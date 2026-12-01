@@ -79,6 +79,24 @@
         }
         return;
       }
+
+      // Alt + ArrowUp: Move active row up
+      if (e.altKey && e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (typeof handlers.onMoveRowUp === 'function') {
+          handlers.onMoveRowUp(e);
+        }
+        return;
+      }
+
+      // Alt + ArrowDown: Move active row down
+      if (e.altKey && e.key === 'ArrowDown') {
+        e.preventDefault();
+        if (typeof handlers.onMoveRowDown === 'function') {
+          handlers.onMoveRowDown(e);
+        }
+        return;
+      }
     });
   }
 

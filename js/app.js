@@ -9,6 +9,7 @@
   const Domain = window.CashmemoDomain;
   const DB = window.CashmemoDB;
   const EditorLogic = window.CashmemoEditorLogic;
+  const ReorderLogic = window.CashmemoReorderLogic;
   const LedgerLogic = window.CashmemoLedgerLogic;
   const HistoryLogic = window.CashmemoHistoryLogic;
   const NotesLogic = window.CashmemoNotesLogic;
@@ -58,6 +59,8 @@
     settlingCustomerId: null,
     activeRateDropdownRowIndex: -1,
     activeItemIndex: 0,
+    activeItemId: null,
+    isReorderMode: false,
     lastAutoAppliedTierKey: '',
     editingRateId: null,
     ratesSort: 'az',             // 'az' | 'recent' | 'price_asc' | 'price_desc'
@@ -248,7 +251,7 @@
   // =========================================================================
   // View Switching (Review / Ledger / Scan / History / Settings) & Back Stack
   // =========================================================================
-  function switchView(viewName, ledgerTab = state.ledgerTab, { fromPopstate = false, bypassSettingsGuard = false } = {}) {
+  function switchView(viewName, ledgerTab = state.ledgerTab, { fromPopstate = false, replaceHistory = false, bypassSettingsGuard = false } = {}) {
     if (
       state.currentView === 'settings' &&
       !bypassSettingsGuard &&
@@ -271,13 +274,15 @@
     state.currentView = viewName;
     if (ledgerTab) state.ledgerTab = ledgerTab;
 
-    if (!fromPopstate && (prevView !== viewName || (viewName === 'ledger' && prevTab !== state.ledgerTab))) {
+    if (!fromPopstate && (replaceHistory || prevView !== viewName || (viewName === 'ledger' && prevTab !== state.ledgerTab))) {
       try {
-        window.history.pushState(
-          { view: viewName, ledgerTab: state.ledgerTab },
-          '',
-          `#${viewName}${viewName === 'ledger' ? '-' + state.ledgerTab : ''}`
-        );
+        const histState = { view: viewName, ledgerTab: state.ledgerTab };
+        const histUrl = `#${viewName}${viewName === 'ledger' ? '-' + state.ledgerTab : ''}`;
+        if (replaceHistory) {
+          window.history.replaceState(histState, '', histUrl);
+        } else {
+          window.history.pushState(histState, '', histUrl);
+        }
       } catch (_e) {}
     }
 
@@ -726,59 +731,251 @@
     return [...startsWith, ...nameContains, ...catContains].slice(0, 8);
   }
 
+  function ensureItemIds() {
+    state.items.forEach((it, idx) => {
+      if (!it.id) {
+        it.id = 'itm_' + Date.now() + '_' + idx + '_' + Math.random().toString(36).substring(2, 7);
+      }
+    });
+  }
+
+  function syncActiveItemSelection({ pendingExpandNewRow = false } = {}) {
+    ensureItemIds();
+    if (ReorderLogic) {
+      const nextId = ReorderLogic.resolveExpandedItemId(state.items, state.activeItemId, { pendingExpandNewRow });
+      state.activeItemId = nextId;
+      const idx = nextId ? state.items.findIndex(it => String(it.id) === String(nextId)) : -1;
+      state.activeItemIndex = idx >= 0 ? idx : Math.max(0, state.items.length - 1);
+    } else {
+      if (pendingExpandNewRow) state.activeItemIndex = Math.max(0, state.items.length - 1);
+      if (state.activeItemIndex < 0 || state.activeItemIndex >= state.items.length) {
+        state.activeItemIndex = Math.max(0, state.items.length - 1);
+      }
+      state.activeItemId = state.items[state.activeItemIndex]?.id || null;
+    }
+    if (state.items.length <= 1) {
+      state.isReorderMode = false;
+    }
+  }
+
+  function moveActiveRowBy(delta) {
+    ensureItemIds();
+    if (state.items.length <= 1) return;
+    syncActiveItemSelection();
+    const curIdx = state.activeItemIndex;
+    const targetIdx = curIdx + delta;
+    if (targetIdx < 0 || targetIdx >= state.items.length || !ReorderLogic) return;
+    state.items = ReorderLogic.moveItemRow(state.items, curIdx, targetIdx);
+    syncActiveItemSelection();
+    renderItemsTable();
+    recalculateTotalsAndRender();
+  }
+
   function resolveTierPrice(rateObj, isWholesale) {
     if (!rateObj) return 0;
-    const retail = Number(rateObj.retailPrice) || 0;
-    const wholesale = Number(rateObj.wholesalePrice) || 0;
-    return isWholesale ? (wholesale > 0 ? wholesale : retail) : retail;
+    return Domain.priceForTier(rateObj, isWholesale);
   }
 
   function renderRowRateStatus(rowIdx) {
     const el = document.getElementById(`rowRateStatus_${rowIdx}`);
     if (!el) return;
     const item = state.items[rowIdx];
-    if (!item || !item.linkedRateId) {
-      el.innerHTML = '';
-      return;
-    }
-    const rateObj = DB.getAllRates().find(r => String(r.id) === String(item.linkedRateId));
-    if (!rateObj) {
-      el.innerHTML = '';
-      return;
-    }
-    const tierPrice = resolveTierPrice(rateObj, state.isWholesale);
-    const tierLabel = (state.isWholesale && Number(rateObj.wholesalePrice) > 0) ? 'wholesale' : 'retail';
-    const curPrice = Number(item.rate) || 0;
-    const isCustom = item.isCustomPrice || Math.abs(curPrice - tierPrice) > 0.009;
+    const rates = DB.getAllRates();
+    const linkInfo = ReorderLogic
+      ? ReorderLogic.getRateRowStatus(item, rates, state.isWholesale)
+      : { status: 'none' };
 
-    if (isCustom) {
-      el.innerHTML = `<button type="button" data-row="${rowIdx}" class="btn-reset-rate text-[#8B1527] hover:underline font-semibold text-left">Custom — saved ${tierLabel} ₹${escapeHtml(formatNumberIn(tierPrice, false))} (tap to reset)</button>`;
+    if (!linkInfo || linkInfo.status === 'none') {
+      el.innerHTML = '';
+      return;
+    }
+    if (linkInfo.status === 'missing_tier') {
+      el.innerHTML = `<span class="text-[#6B5F63] font-medium">${escapeHtml(linkInfo.text)}</span>`;
+      return;
+    }
+    if (linkInfo.status === 'custom') {
+      const priceText = escapeHtml(formatNumberIn(linkInfo.savedTierPrice, false));
+      el.innerHTML = `<button type="button" data-row="${rowIdx}" class="btn-reset-rate text-[#8B1527] hover:underline font-semibold text-left">Custom — saved ${escapeHtml(linkInfo.tierLabel)} ₹${priceText} (tap to reset)</button>`;
       el.querySelector('.btn-reset-rate')?.addEventListener('click', () => {
-        item.rate = tierPrice;
+        item.rate = linkInfo.savedTierPrice;
+        item.linkedRateId = linkInfo.plant.id;
         item.isCustomPrice = false;
-        item.amount = Domain.round2((Number(item.quantity) || 0) * tierPrice);
+        item.amount = Domain.round2((Number(item.quantity) || 0) * linkInfo.savedTierPrice);
         const rateInp = document.querySelector(`.item-rate-input[data-row="${rowIdx}"]`);
-        if (rateInp) rateInp.value = formatEditable(tierPrice) || String(tierPrice);
+        if (rateInp) rateInp.value = formatEditable(linkInfo.savedTierPrice) || String(linkInfo.savedTierPrice);
         const amtEl = document.getElementById(`rowAmount_${rowIdx}`);
         if (amtEl) amtEl.textContent = formatInr(item.amount);
         renderRowRateStatus(rowIdx);
         recalculateTotalsAndRender();
       });
     } else {
-      el.innerHTML = `<span class="text-[#1B6B3A] font-semibold">Saved ${tierLabel} ₹${escapeHtml(formatNumberIn(tierPrice, false))}</span>`;
+      const priceText = escapeHtml(formatNumberIn(linkInfo.savedTierPrice, false));
+      el.innerHTML = `<span class="text-[#1B6B3A] font-semibold">Saved ${escapeHtml(linkInfo.tierLabel)} ₹${priceText}</span>`;
     }
+  }
+
+  function updateReorderToggleButtonUi() {
+    const btn = $('#btnToggleReorderRows');
+    const icon = $('#reorderBtnIcon');
+    const lbl = $('#reorderBtnLabel');
+    if (!btn) return;
+    if (state.items.length <= 1) {
+      btn.classList.add('hidden');
+      state.isReorderMode = false;
+      return;
+    }
+    btn.classList.remove('hidden');
+    if (state.isReorderMode) {
+      if (icon) icon.textContent = '✓';
+      if (lbl) lbl.textContent = 'Done';
+      btn.className = 'inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold border border-[#8B1527] bg-[#8B1527] text-white transition-colors';
+      btn.title = 'Done reordering';
+    } else {
+      if (icon) icon.textContent = '↕';
+      if (lbl) lbl.textContent = 'Reorder';
+      btn.className = 'inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold border border-[#8B1527]/40 bg-[#FDF2F4] text-[#8B1527] hover:bg-[#8B1527] hover:text-white transition-colors';
+      btn.title = 'Reorder rows';
+    }
+  }
+
+  function renderReorderItemsMode(container) {
+    const frag = document.createDocumentFragment();
+    state.items.forEach((item, idx) => {
+      const qtyNum = Number(item.quantity) || 0;
+      const rateNum = Number(item.rate) || 0;
+      item.amount = Domain.round2(qtyNum * rateNum);
+
+      const row = document.createElement('div');
+      row.className = 'reorder-item-row rounded-lg border border-[#E2D9D0] bg-[#F8F5F0] min-h-[48px] pr-3 flex items-center gap-2 text-xs select-none transition-shadow';
+      row.dataset.rowId = String(item.id);
+      row.innerHTML = `
+        <button type="button" class="reorder-drag-handle w-12 h-12 flex items-center justify-center text-[#6B5F63] hover:text-[#8B1527] cursor-grab active:cursor-grabbing shrink-0 text-base font-bold" style="touch-action: none;" aria-label="Drag to reorder" title="Drag to reorder">⋮⋮</button>
+        <span class="reorder-sr-badge px-1.5 py-0.5 rounded bg-[#FDF2F4] text-[#8B1527] font-mono font-bold text-[11px] shrink-0">#${idx + 1}</span>
+        <span class="flex-1 min-w-0 font-medium text-[#1F1A1C] truncate">${escapeHtml(String(item.description || '').trim() || 'Untitled Item')}</span>
+        <span class="font-mono font-bold text-[#1F1A1C] shrink-0">${escapeHtml(formatInr(item.amount, false))}</span>
+      `;
+      frag.appendChild(row);
+    });
+    container.innerHTML = '';
+    container.appendChild(frag);
+    bindReorderDragEvents(container);
+  }
+
+  function bindReorderDragEvents(container) {
+    const cards = container.querySelectorAll('.reorder-item-row');
+    cards.forEach(card => {
+      const handle = card.querySelector('.reorder-drag-handle');
+      if (!handle) return;
+
+      handle.addEventListener('pointerdown', (e) => {
+        if (!state.isReorderMode) return;
+        e.preventDefault();
+        const itemId = card.dataset.rowId;
+        let lastClientY = e.clientY;
+        let dragOffsetY = 0;
+        let stepPx = Math.max(48, card.getBoundingClientRect().height + 8);
+        let active = true;
+        let rafId = null;
+
+        try { handle.setPointerCapture(e.pointerId); } catch (_err) {}
+        card.style.position = 'relative';
+        card.style.zIndex = '20';
+        card.style.transform = 'scale(1.02)';
+        card.className = 'reorder-item-row rounded-lg border-2 border-[#8B1527] bg-[#FFFDF9] min-h-[48px] pr-3 flex items-center gap-2 text-xs select-none shadow-lg';
+
+        const applyDomSwapIfNeeded = () => {
+          if (!ReorderLogic) return;
+          const curIdx = state.items.findIndex(it => String(it.id) === String(itemId));
+          if (curIdx === -1) return;
+          const stepRes = ReorderLogic.computeReorderDragStep({
+            dragOffsetY,
+            stepPx,
+            currentIndex: curIdx,
+            itemCount: state.items.length
+          });
+          if (stepRes.swapped && stepRes.toIndex !== curIdx) {
+            state.items = ReorderLogic.moveItemRow(state.items, curIdx, stepRes.toIndex);
+            dragOffsetY = stepRes.newOffsetY;
+            const children = Array.from(container.children);
+            const targetNode = children[stepRes.toIndex];
+            if (targetNode && targetNode !== card) {
+              if (stepRes.toIndex > curIdx) {
+                container.insertBefore(card, targetNode.nextSibling);
+              } else {
+                container.insertBefore(card, targetNode);
+              }
+            }
+            Array.from(container.children).forEach((el, i) => {
+              const badge = el.querySelector('.reorder-sr-badge');
+              if (badge) badge.textContent = `#${i + 1}`;
+            });
+          }
+          card.style.transform = `translateY(${Math.round(dragOffsetY)}px) scale(1.02)`;
+        };
+
+        const autoScrollLoop = () => {
+          if (!active) return;
+          const rect = card.getBoundingClientRect();
+          const centerY = rect.top + rect.height * 0.5;
+          const vh = window.innerHeight || document.documentElement.clientHeight || 700;
+          const scrollDelta = ReorderLogic
+            ? ReorderLogic.computeEdgeAutoScrollStep({ visualCenterInViewport: centerY, viewportHeight: vh })
+            : 0;
+          if (scrollDelta !== 0) {
+            const beforeY = window.scrollY;
+            window.scrollBy(0, scrollDelta);
+            const actual = window.scrollY - beforeY;
+            if (Math.abs(actual) > 0.1) {
+              dragOffsetY += actual;
+              applyDomSwapIfNeeded();
+            }
+          }
+          rafId = window.requestAnimationFrame(autoScrollLoop);
+        };
+        rafId = window.requestAnimationFrame(autoScrollLoop);
+
+        const onPointerMove = (ev) => {
+          if (!active) return;
+          const dy = ev.clientY - lastClientY;
+          lastClientY = ev.clientY;
+          dragOffsetY += dy;
+          applyDomSwapIfNeeded();
+        };
+
+        const cleanupDrag = () => {
+          if (!active) return;
+          active = false;
+          if (rafId) window.cancelAnimationFrame(rafId);
+          window.removeEventListener('pointermove', onPointerMove);
+          window.removeEventListener('pointerup', cleanupDrag);
+          window.removeEventListener('pointercancel', cleanupDrag);
+          try { handle.releasePointerCapture(e.pointerId); } catch (_err) {}
+          syncActiveItemSelection();
+          renderItemsTable();
+          recalculateTotalsAndRender();
+        };
+
+        window.addEventListener('pointermove', onPointerMove);
+        window.addEventListener('pointerup', cleanupDrag);
+        window.addEventListener('pointercancel', cleanupDrag);
+      });
+    });
   }
 
   function renderItemsTable() {
     const container = $('#itemsListContainer');
     if (!container) return;
-    if (state.activeItemIndex < 0 || state.activeItemIndex >= state.items.length) {
-      state.activeItemIndex = Math.max(0, state.items.length - 1);
-    }
+    syncActiveItemSelection();
+    updateReorderToggleButtonUi();
 
     const countChip = $('#itemsCountChip');
     if (countChip) {
       countChip.textContent = `${state.items.length} ${state.items.length === 1 ? 'row' : 'rows'}`;
+    }
+
+    if (state.isReorderMode && state.items.length > 1) {
+      renderReorderItemsMode(container);
+      return;
     }
 
     const frag = document.createDocumentFragment();
@@ -787,10 +984,12 @@
       const rateNum = Number(item.rate) || 0;
       item.amount = Domain.round2(qtyNum * rateNum);
 
-      if (idx === state.activeItemIndex) {
+      if (String(item.id) === String(state.activeItemId)) {
+        state.activeItemIndex = idx;
         const card = document.createElement('div');
         card.className = 'rounded-xl border-2 border-[#8B1527]/55 bg-[#FFFDF9] p-3 space-y-2 shadow-sm';
         card.dataset.activeRow = String(idx);
+        card.dataset.rowId = String(item.id);
         card.innerHTML = `
           <div class="flex items-center justify-between gap-2 text-xs">
             <div class="flex items-center gap-2">
@@ -832,6 +1031,7 @@
         const row = document.createElement('div');
         row.className = 'collapsed-item-row rounded-xl border border-gray-200 bg-gray-50/70 hover:border-[#8B1527]/45 hover:bg-white px-3 py-2 flex items-center justify-between gap-2 text-xs cursor-pointer transition-colors';
         row.dataset.row = String(idx);
+        row.dataset.rowId = String(item.id);
         row.innerHTML = `
           <div class="min-w-0 flex-1 flex items-center gap-2">
             <span class="font-mono font-bold text-[11px] text-gray-500 shrink-0">#${idx + 1}</span>
@@ -855,10 +1055,15 @@
   }
 
   function cloneItemRow(idx) {
+    ensureItemIds();
     const src = state.items[idx];
     if (!src) return;
-    const copy = { ...src };
+    const copy = {
+      ...src,
+      id: 'itm_' + Date.now() + '_' + Math.random().toString(36).substring(2, 8)
+    };
     state.items.splice(idx + 1, 0, copy);
+    state.activeItemId = copy.id;
     state.activeItemIndex = idx + 1;
     renderItemsTable();
     recalculateTotalsAndRender();
@@ -872,6 +1077,7 @@
         if (e.target.closest('.btn-clone-row') || e.target.closest('.btn-delete-row')) return;
         const idx = Number(el.dataset.row);
         state.activeItemIndex = idx;
+        state.activeItemId = state.items[idx]?.id || null;
         renderItemsTable();
         const desc = document.querySelector(`.item-desc-input[data-row="${idx}"]`);
         if (desc) desc.focus();
@@ -894,7 +1100,7 @@
         item.description = e.target.value;
         if (item.linkedRateId) {
           const linked = DB.getAllRates().find(r => String(r.id) === String(item.linkedRateId));
-          if (!linked || e.target.value.trim() !== String(linked.name || '').trim()) {
+          if (!linked || e.target.value.trim().toLowerCase() !== String(linked.name || '').trim().toLowerCase()) {
             item.linkedRateId = null;
             item.isCustomPrice = false;
             renderRowRateStatus(idx);
@@ -960,10 +1166,16 @@
         const item = state.items[idx];
         if (!item) return;
         item.rate = e.target.value === '' ? '' : (Number(e.target.value) || 0);
-        if (item.linkedRateId) {
-          const linked = DB.getAllRates().find(r => String(r.id) === String(item.linkedRateId));
-          const tierPrice = linked ? resolveTierPrice(linked, state.isWholesale) : 0;
-          item.isCustomPrice = !linked || Math.abs((Number(item.rate) || 0) - tierPrice) > 0.009;
+        const rates = DB.getAllRates();
+        const descClean = String(item.description || '').trim().toLowerCase();
+        const linked = item.linkedRateId
+          ? rates.find(r => String(r.id) === String(item.linkedRateId))
+          : (descClean ? rates.find(r => String(r.name || '').trim().toLowerCase() === descClean) : null);
+        if (linked) {
+          item.linkedRateId = linked.id;
+          const hasTier = Domain.hasPriceForTier(linked, state.isWholesale);
+          const tierPrice = hasTier ? Domain.priceForTier(linked, state.isWholesale) : 0;
+          item.isCustomPrice = hasTier && Math.abs((Number(item.rate) || 0) - tierPrice) > 0.009;
           renderRowRateStatus(idx);
         }
         item.amount = Domain.round2((Number(item.quantity) || 0) * (Number(item.rate) || 0));
@@ -983,6 +1195,7 @@
             addRow(true);
           } else {
             state.activeItemIndex = idx + 1;
+            state.activeItemId = state.items[idx + 1]?.id || null;
             renderItemsTable();
             const nextDesc = document.querySelector(`.item-desc-input[data-row="${idx + 1}"]`);
             if (nextDesc) nextDesc.focus();
@@ -995,16 +1208,20 @@
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
         const idx = Number(e.currentTarget.dataset.row);
+        const removing = state.items[idx];
+        const wasActive = removing && String(removing.id) === String(state.activeItemId);
         if (state.items.length <= 1) {
-          state.items[0] = createEmptyItem();
+          const fresh = createEmptyItem();
+          state.items[0] = fresh;
+          state.activeItemId = fresh.id;
           state.activeItemIndex = 0;
         } else {
+          const nextFallback = state.items[idx + 1]?.id || state.items[idx - 1]?.id || null;
           state.items.splice(idx, 1);
-          if (state.activeItemIndex >= state.items.length) {
-            state.activeItemIndex = state.items.length - 1;
-          } else if (idx < state.activeItemIndex) {
-            state.activeItemIndex--;
+          if (wasActive) {
+            state.activeItemId = nextFallback;
           }
+          syncActiveItemSelection();
         }
         renderItemsTable();
         recalculateTotalsAndRender();
@@ -1038,16 +1255,19 @@
         const saveBtn = document.createElement('button');
         saveBtn.type = 'button';
         saveBtn.className = 'w-full px-2.5 py-1.5 rounded-lg bg-[#FDF2F4] hover:bg-[#8B1527] text-[#8B1527] hover:text-white border border-[#8B1527]/30 font-bold text-left transition-colors';
-        saveBtn.textContent = `Save '${cleanQ}' to Plant Rates`;
+        saveBtn.textContent = `Save "${cleanQ}" to Plant Rates`;
         saveBtn.addEventListener('mousedown', async (e) => {
           e.preventDefault();
-          const saved = await DB.saveRate({
-            name: cleanQ,
-            category: '',
-            retailPrice: curRate,
-            wholesalePrice: state.isWholesale ? curRate : 0,
-            updatedAt: Date.now()
-          });
+          const payload = ReorderLogic
+            ? ReorderLogic.buildQuickSaveRatePayload(cleanQ, curRate, state.isWholesale, Date.now())
+            : {
+              name: cleanQ,
+              category: '',
+              retailPrice: state.isWholesale ? 0 : curRate,
+              wholesalePrice: state.isWholesale ? curRate : 0,
+              updatedAt: Date.now()
+            };
+          const saved = await DB.saveRate(payload);
           if (curItem) {
             curItem.description = saved.name;
             curItem.linkedRateId = saved.id;
@@ -1056,7 +1276,8 @@
           hideAllRateSuggestions();
           renderRowRateStatus(rowIdx);
           updateLedgerTabCounts();
-          showToast(`Saved "${saved.name}" to Plant Rates`, 'success');
+          const tierSuffix = state.isWholesale ? ' (Wholesale)' : ' (Retail)';
+          showToast(`Saved plant rate: ${saved.name}${tierSuffix}`, 'success');
         });
         wrap.appendChild(saveBtn);
       }
@@ -1113,7 +1334,10 @@
   }
 
   function addRow(focusNew = true) {
-    state.items.push(createEmptyItem());
+    state.isReorderMode = false;
+    const fresh = createEmptyItem();
+    state.items.push(fresh);
+    state.activeItemId = fresh.id;
     state.activeItemIndex = state.items.length - 1;
     renderItemsTable();
     recalculateTotalsAndRender();
@@ -1215,41 +1439,12 @@
     let updatedCount = 0;
     let customKeptCount = 0;
 
-    state.items.forEach(item => {
-      if (item.isCustomPrice) {
-        customKeptCount++;
-        return;
-      }
-      let matchedRate = item.linkedRateId
-        ? rates.find(r => String(r.id) === String(item.linkedRateId))
-        : null;
-      if (!matchedRate && String(item.description || '').trim()) {
-        const cleanDescLower = String(item.description || '').trim().toLowerCase();
-        const candidate = rates.find(r =>
-          String(r.name || '').trim().toLowerCase() === cleanDescLower ||
-          Domain.PlantNameMatcher.matches(r.name, item.description)
-        );
-        if (candidate) {
-          const curRate = Number(item.rate) || 0;
-          const rPrice = Number(candidate.retailPrice) || 0;
-          const wPrice = Number(candidate.wholesalePrice) || 0;
-          if (curRate === 0 || Math.abs(curRate - rPrice) <= 0.009 || (wPrice > 0 && Math.abs(curRate - wPrice) <= 0.009)) {
-            matchedRate = candidate;
-            item.linkedRateId = candidate.id;
-            item.isCustomPrice = false;
-          } else {
-            item.linkedRateId = candidate.id;
-            item.isCustomPrice = true;
-            customKeptCount++;
-            return;
-          }
-        }
-      }
-      if (matchedRate) {
-        item.rate = resolveTierPrice(matchedRate, state.isWholesale);
-        updatedCount++;
-      }
-    });
+    if (ReorderLogic) {
+      const switched = ReorderLogic.applyTierSwitchToItems(state.items, rates, state.isWholesale);
+      state.items = switched.items;
+      updatedCount = switched.updatedCount;
+      customKeptCount = switched.customKeptCount;
+    }
 
     if (isUserAction && (updatedCount > 0 || customKeptCount > 0)) {
       const tierLabel = state.isWholesale ? 'Wholesale' : 'Retail';
@@ -1313,10 +1508,13 @@
     state.userOverrodeTier = Boolean(draft.userOverrodeTier);
     state.lastAutoAppliedTierKey = String(draft.lastAutoAppliedTierKey || '');
     state.activeItemIndex = Number(draft.activeItemIndex) || 0;
+    state.isReorderMode = false;
     state.customerName = String(draft.customerName || '');
     state.customerMobile = String(draft.customerMobile || '');
     state.customerAddress = String(draft.customerAddress || '');
     state.items = Array.isArray(draft.items) && draft.items.length > 0 ? draft.items : [createEmptyItem()];
+    ensureItemIds();
+    state.activeItemId = state.items[state.activeItemIndex]?.id || state.items[0]?.id || null;
     state.discount = Number(draft.discount) || 0;
     state.discountType = draft.discountType === '%' ? '%' : 'amount';
     state.taxPercentage = Number(draft.taxPercentage) || 0;
@@ -1535,6 +1733,7 @@
     state.userOverrodeTier = false;
     state.lastAutoAppliedTierKey = '';
     state.activeItemIndex = 0;
+    state.isReorderMode = false;
     state.customerName = memo.customerName || '';
     state.customerMobile = memo.customerMobile || '';
     state.customerAddress = memo.customerAddress || '';
@@ -1554,6 +1753,8 @@
         };
       })
       : [createEmptyItem()];
+    ensureItemIds();
+    state.activeItemId = state.items[0]?.id || null;
     state.discount = Number(memo.discount) || 0;
     state.discountType = memo.discountType === '%' ? '%' : 'amount';
     state.taxPercentage = Number(memo.taxPercentage) || 0;
@@ -1666,7 +1867,7 @@
       } else {
         state.historyTab = isOrder ? 'orders' : 'sales';
         resetBlankMemo();
-        switchView('history');
+        switchView('history', state.ledgerTab, { replaceHistory: true });
       }
       return saved;
     } catch (e) {
@@ -4223,7 +4424,12 @@
       showToast(`Added "${added ? added.name : cleanName}" to Ledger`, 'success');
     });
 
-    // Add Row
+    // Reorder Rows Toggle & Add Row
+    $('#btnToggleReorderRows')?.addEventListener('click', () => {
+      if (state.items.length <= 1) return;
+      state.isReorderMode = !state.isReorderMode;
+      renderItemsTable();
+    });
     $('#btnAddRow')?.addEventListener('click', () => addRow(true));
 
     // Totals & Settlement inputs
@@ -5161,7 +5367,13 @@
         },
         onToggleHistory: () => switchView('history'),
         onToggleCustomers: () => switchView('ledger', 'customers'),
-        onToggleRates: () => switchView('ledger', 'rates')
+        onToggleRates: () => switchView('ledger', 'rates'),
+        onMoveRowUp: () => {
+          if (state.currentView === 'review') moveActiveRowBy(-1);
+        },
+        onMoveRowDown: () => {
+          if (state.currentView === 'review') moveActiveRowBy(1);
+        }
       });
     }
   }
@@ -5186,10 +5398,12 @@
 
   function syncStickyHeaderOffset() {
     const nav = $('#appNavbar');
-    const hdr = $('#reviewStickyHeader');
-    if (nav && hdr) {
-      hdr.style.top = (nav.offsetHeight + 4) + 'px';
-    }
+    if (!nav) return;
+    const topPx = (nav.offsetHeight + 4) + 'px';
+    ['reviewStickyHeader', 'historyStickyHeader', 'notesStickyHeader'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.style.top = topPx;
+    });
   }
 
   async function bootstrap() {

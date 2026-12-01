@@ -31,53 +31,53 @@
       </div>
 
       <!-- Navigation & Quick Actions -->
-      <div class="flex flex-wrap items-center gap-1.5">
-        <button id="btnNavReview" class="px-3 py-1.5 bg-white text-[#8B1527] rounded-md text-xs font-black transition-all shadow-sm">
+      <div class="flex flex-wrap items-center gap-1 sm:gap-1.5">
+        <button id="btnNavReview" class="px-2 sm:px-3 py-1.5 bg-white text-[#8B1527] rounded-md text-[11px] sm:text-xs font-black transition-all shadow-sm">
           📝 Review
         </button>
 
-        <button id="btnNewMemo" class="inline-flex items-center space-x-1 px-3 py-1.5 bg-white/15 hover:bg-white/25 text-white rounded-md text-xs font-bold transition-all shadow-sm" title="Create New Bill">
-          <span>+</span>
-          <span>New Bill</span>
+        <button id="btnNavLedger" class="px-2 sm:px-2.5 py-1.5 bg-white/10 hover:bg-white/20 rounded-md text-white text-[11px] sm:text-xs font-semibold transition-colors" title="Customers & Plant Rates (Alt + C / Alt + R)">
+          👥 Ledger
         </button>
 
-        <button id="btnSaveMemo" class="inline-flex items-center space-x-1 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-md text-xs font-bold transition-all shadow-sm" title="Save Bill (Alt + S)">
-          <span>💾</span>
-          <span>Save</span>
+        <button id="btnNavScan" class="px-2 sm:px-2.5 py-1.5 bg-white/10 hover:bg-white/20 rounded-md text-white text-[11px] sm:text-xs font-semibold transition-colors" title="Scan Handwritten Bill / AI Paste">
+          📷 Scan
         </button>
 
-        <button id="btnPrintMemo" class="inline-flex items-center space-x-1 px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-slate-900 rounded-md text-xs font-black transition-all shadow-md" title="Save & Print (Ctrl + Enter)">
-          <span>🖨️</span>
-          <span>Print</span>
+        <button id="btnOpenHistory" class="px-2 sm:px-2.5 py-1.5 bg-white/10 hover:bg-white/20 rounded-md text-white text-[11px] sm:text-xs font-semibold transition-colors" title="Bill History (Alt + H)">
+          📜 History
+        </button>
+
+        <button id="btnNavNotes" class="px-2 sm:px-2.5 py-1.5 bg-white/10 hover:bg-white/20 rounded-md text-white text-[11px] sm:text-xs font-semibold transition-colors" title="Notes & To-Do Tasks">
+          📒 Notes
         </button>
 
         <div class="h-6 w-px bg-white/20 mx-0.5 hidden sm:block"></div>
 
-        <button id="btnNavLedger" class="px-2.5 py-1.5 bg-white/10 hover:bg-white/20 rounded-md text-white text-xs font-semibold transition-colors" title="Customers & Plant Rates (Alt + C / Alt + R)">
-          👥 Ledger
+        <button id="btnNewMemo" class="inline-flex items-center space-x-1 px-2.5 sm:px-3 py-1.5 bg-white/15 hover:bg-white/25 text-white rounded-md text-[11px] sm:text-xs font-bold transition-all shadow-sm" title="Create New Bill">
+          <span>+</span>
+          <span>New Bill</span>
         </button>
 
-        <button id="btnNavScan" class="px-2.5 py-1.5 bg-white/10 hover:bg-white/20 rounded-md text-white text-xs font-semibold transition-colors" title="Scan Handwritten Bill / AI Paste">
-          📷 Scan
+        <button id="btnSaveMemo" class="inline-flex items-center space-x-1 px-2.5 sm:px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-md text-[11px] sm:text-xs font-bold transition-all shadow-sm" title="Save Bill (Alt + S)">
+          <span>💾</span>
+          <span>Save</span>
         </button>
 
-        <button id="btnOpenHistory" class="px-2.5 py-1.5 bg-white/10 hover:bg-white/20 rounded-md text-white text-xs font-semibold transition-colors" title="Bill History (Alt + H)">
-          📜 History
+        <button id="btnPrintMemo" class="inline-flex items-center space-x-1 px-2.5 sm:px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-slate-900 rounded-md text-[11px] sm:text-xs font-black transition-all shadow-md" title="Save & Print (Ctrl + Enter)">
+          <span>🖨️</span>
+          <span>Print</span>
         </button>
 
-        <button id="btnNavNotes" class="px-2.5 py-1.5 bg-white/10 hover:bg-white/20 rounded-md text-white text-xs font-semibold transition-colors" title="Notes & To-Do Tasks">
-          📒 Notes
+        <button id="btnOpenSettings" class="px-2 sm:px-2.5 py-1.5 bg-white/10 hover:bg-white/20 rounded-md text-white text-xs font-semibold transition-colors" title="Business Settings" aria-label="Settings">
+          <span>⚙️</span><span class="hidden sm:inline"> Settings</span>
         </button>
 
-        <button id="btnOpenSettings" class="px-2.5 py-1.5 bg-white/10 hover:bg-white/20 rounded-md text-white text-xs font-semibold transition-colors" title="Business Settings">
-          ⚙️ Settings
+        <button id="btnOpenBackup" class="px-2 sm:px-2.5 py-1.5 bg-white/10 hover:bg-white/20 rounded-md text-white text-[11px] sm:text-xs font-semibold transition-colors" title="JSON Backup & Restore">
+          🔄<span class="hidden sm:inline"> Backup</span>
         </button>
 
-        <button id="btnOpenBackup" class="px-2.5 py-1.5 bg-white/10 hover:bg-white/20 rounded-md text-white text-xs font-semibold transition-colors" title="JSON Backup & Restore">
-          🔄 Backup
-        </button>
-
-        <button id="btnOpenShortcuts" class="px-2 py-1.5 bg-white/10 hover:bg-white/20 rounded-md text-white text-xs font-medium transition-colors" title="Keyboard Shortcuts">
+        <button id="btnOpenShortcuts" class="hidden sm:inline-flex px-2 py-1.5 bg-white/10 hover:bg-white/20 rounded-md text-white text-xs font-medium transition-colors" title="Keyboard Shortcuts">
           ⌨️
         </button>
       </div>
@@ -203,15 +203,21 @@
         </div>
       </div>
 
-      <!-- 3. Billing Items List (Collapsed 1-line + Active Card) -->
+      <!-- 3. Billing Items List (Collapsed 1-line + Active Card / Drag Reorder Mode) -->
       <div class="bg-white rounded-xl shadow-sm border border-gray-200 p-4">
-        <div class="flex items-center justify-between border-b border-gray-100 pb-2 mb-3">
+        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 pb-2 mb-3">
           <div class="flex items-center space-x-2">
             <span class="w-2.5 h-2.5 rounded-full bg-emerald-600"></span>
             <h2 class="text-xs font-black uppercase tracking-wider text-gray-700">Billing Items (सामग्री विवरण)</h2>
             <span id="itemsCountChip" class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-gray-100 text-gray-600">1 row</span>
           </div>
-          <span class="text-[11px] text-gray-400">Enter moves next • Alt+N adds row</span>
+          <div class="flex items-center gap-2">
+            <button type="button" id="btnToggleReorderRows" class="hidden inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold border border-[#8B1527]/40 bg-[#FDF2F4] text-[#8B1527] hover:bg-[#8B1527] hover:text-white transition-colors" title="Reorder rows">
+              <span id="reorderBtnIcon">↕</span>
+              <span id="reorderBtnLabel">Reorder</span>
+            </button>
+            <span class="hidden sm:inline text-[11px] text-gray-400">Enter next • Alt+N add • Alt+↑/↓ move</span>
+          </div>
         </div>
 
         <div id="itemsListContainer" class="space-y-2"></div>
@@ -1652,6 +1658,7 @@
   <script src="js/domain.js"></script>
   <script src="js/db.js"></script>
   <script src="js/editorLogic.js"></script>
+  <script src="js/reorderLogic.js"></script>
   <script src="js/ledgerLogic.js"></script>
   <script src="js/historyLogic.js"></script>
   <script src="js/notesLogic.js"></script>
