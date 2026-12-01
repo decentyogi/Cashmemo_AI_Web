@@ -513,61 +513,110 @@
     </div>
   </section>
 
-  <!-- ================= VIEW 3: HISTORY DASHBOARD ================= -->
-  <section id="viewHistory" class="no-print flex-1 max-w-5xl w-full mx-auto p-4 sm:p-6 space-y-4 hidden">
-    <div class="bg-white rounded-xl shadow-sm border border-[#E2D9D0] p-4 space-y-4">
-      <!-- Top Header + Export CSV / Backup JSON -->
-      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-gray-100 pb-3">
-        <div>
-          <h2 class="text-base font-black text-[#1F1A1C]">Sales History &amp; Ledger Summary</h2>
-          <div class="text-xs text-[#6B5F63]">Date groups start collapsed — tap any date to view bills</div>
-        </div>
-        <div class="flex flex-wrap items-center gap-2">
-          <button type="button" id="btnExportHistoryCsv" class="px-3.5 py-2 border border-[#8B1527] text-[#8B1527] hover:bg-[#FDF2F4] rounded-full text-xs font-bold">
-            📄 Export CSV
-          </button>
-          <button type="button" id="btnExportHistoryBackupJson" class="px-3.5 py-2 bg-[#8B1527] hover:bg-[#5E0B19] text-white rounded-full text-xs font-bold shadow-sm">
-            ⬇️ Backup JSON
-          </button>
-        </div>
+  <!-- ================= VIEW 3: HISTORY DASHBOARD (SALES | ORDERS PAGER) ================= -->
+  <section id="viewHistory" class="no-print flex-1 max-w-5xl w-full mx-auto px-3 sm:px-6 pb-6 pt-2 space-y-3 hidden">
+    <!-- Sticky Compact Header (Tabs + Search + Calendar Filter) -->
+    <div id="historyStickyHeader" class="sticky top-[62px] z-20 bg-[#FFFDF9] rounded-xl shadow-sm border border-[#E2D9D0] overflow-hidden">
+      <div class="grid grid-cols-2 border-b border-[#E2D9D0]">
+        <button type="button" id="tabHistorySales" class="py-2.5 px-3 text-xs sm:text-sm font-bold text-[#8B1527] border-b-2 border-[#8B1527] transition-colors truncate">
+          Sales (0)
+        </button>
+        <button type="button" id="tabHistoryOrders" class="py-2.5 px-3 text-xs sm:text-sm font-bold text-gray-500 border-b-2 border-transparent hover:text-[#8B1527] transition-colors truncate">
+          Orders (0)
+        </button>
       </div>
 
-      <!-- KPI Pills -->
-      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-center">
-        <div class="bg-[#FFFDF9] p-3 rounded-xl border border-[#E2D9D0]">
-          <div class="text-[11px] text-[#6B5F63] font-bold uppercase tracking-wider">Total Sales</div>
-          <div id="historyKpiTotalSales" class="font-mono text-base font-black text-[#1F1A1C] mt-0.5">₹ 0</div>
+      <div class="px-2.5 py-2 flex items-center gap-2 bg-[#FFFDF9]">
+        <div class="flex-1 flex items-center gap-1.5 bg-[#F8F5F0] border border-[#E2D9D0] rounded-lg px-2.5 min-h-[38px]">
+          <span class="text-[#6B5F63] text-xs">🔍</span>
+          <input type="text" id="historySearchInput" class="flex-1 bg-transparent text-xs focus:outline-none text-[#1F1A1C]" placeholder="Search bills, customer, item..." />
+          <button type="button" id="btnClearHistorySearch" class="hidden p-1 text-gray-500 hover:text-gray-800 text-xs font-bold" aria-label="Clear Search">✕</button>
         </div>
-        <div class="bg-[#E6F4EA]/50 p-3 rounded-xl border border-[#1B6B3A]/25">
-          <div class="text-[11px] text-[#1B6B3A] font-bold uppercase tracking-wider">Collected</div>
-          <div id="historyKpiCollected" class="font-mono text-base font-black text-[#1B6B3A] mt-0.5">₹ 0</div>
-        </div>
-        <div class="bg-[#FFF1F2]/60 p-3 rounded-xl border border-[#C62828]/25">
-          <div class="text-[11px] text-[#C62828] font-bold uppercase tracking-wider">Carry Forward</div>
-          <div id="historyKpiPendingDues" class="font-mono text-base font-black text-[#C62828] mt-0.5">₹ 0</div>
-        </div>
-      </div>
-
-      <!-- Search, Calendar Date Filter & Filter Chips -->
-      <div class="space-y-2.5">
-        <div class="flex flex-col sm:flex-row gap-2">
-          <input type="text" id="historySearchInput" class="flex-1 text-xs border border-gray-300 rounded-xl px-3.5 py-2 focus:outline-none focus:ring-1 focus:ring-[#8B1527]" placeholder="Search memo #, customer, mobile, address, date, or plant item..." />
-          <div class="flex items-center gap-1.5 shrink-0">
-            <input type="date" id="historyDateInput" class="text-xs border border-gray-300 rounded-xl px-2.5 py-1.5 bg-white font-mono text-gray-700" title="Filter by bill date" />
-            <button type="button" id="btnClearHistoryDate" class="hidden px-2.5 py-1.5 bg-gray-200 hover:bg-gray-300 text-gray-800 rounded-xl text-xs font-bold">Clear</button>
-          </div>
-        </div>
-
-        <div class="flex flex-wrap items-center gap-2 text-xs">
-          <button type="button" data-filter="ALL" class="history-filter-chip px-3 py-1 rounded-full font-bold bg-[#8B1527] text-white">All</button>
-          <button type="button" data-filter="PENDING_DUE" class="history-filter-chip px-3 py-1 rounded-full font-semibold bg-gray-100 text-gray-700 hover:bg-gray-200">Pending Due</button>
-          <button type="button" data-filter="PAID" class="history-filter-chip px-3 py-1 rounded-full font-semibold bg-gray-100 text-gray-700 hover:bg-gray-200">Paid</button>
-        </div>
+        <input type="date" id="historyDateInput" class="text-xs border border-[#E2D9D0] rounded-lg px-2 py-1.5 bg-[#F8F5F0] font-mono text-gray-700 max-w-[138px]" title="Filter by Calendar Date" aria-label="Filter by Calendar Date" />
       </div>
     </div>
 
-    <!-- Date-Grouped Bills Container -->
-    <div id="historyListContainer" class="space-y-2.5"></div>
+    <!-- Pager Swipe Viewport -->
+    <div id="historyPagerContainer" class="space-y-3">
+      <!-- Page 0: Sales (Cash Memos) -->
+      <div id="historySalesPane" class="space-y-3">
+        <div class="grid grid-cols-3 gap-2 text-center">
+          <div class="bg-[#FDF2F4] p-2.5 rounded-xl border border-[#8B1527]/20">
+            <div class="text-[10px] text-[#6B5F63] font-bold">Total Sales</div>
+            <div id="historyKpiTotalSales" class="font-mono text-xs sm:text-sm font-black text-[#8B1527] mt-0.5">₹ 0</div>
+          </div>
+          <div class="bg-[#E6F4EA] p-2.5 rounded-xl border border-[#1B6B3A]/20">
+            <div class="text-[10px] text-[#1B6B3A] font-bold">Collected</div>
+            <div id="historyKpiCollected" class="font-mono text-xs sm:text-sm font-black text-[#1B6B3A] mt-0.5">₹ 0</div>
+          </div>
+          <div class="bg-[#FFF1F2] p-2.5 rounded-xl border border-[#C62828]/20">
+            <div class="text-[10px] text-[#C62828] font-bold">Carry Forward</div>
+            <div id="historyKpiPendingDues" class="font-mono text-xs sm:text-sm font-black text-[#C62828] mt-0.5">₹ 0</div>
+          </div>
+        </div>
+
+        <div id="historySalesDateChipRow" class="hidden flex items-center gap-2 text-xs">
+          <button type="button" id="btnClearSalesDateChip" class="px-3 py-1 rounded-full font-bold bg-[#8B1527] text-white inline-flex items-center gap-1.5">
+            <span id="salesSelectedDateLabel">Date:</span>
+            <span>✕</span>
+          </button>
+          <button type="button" id="btnChangeSalesDate" class="text-[#8B1527] font-bold hover:underline">Change Date</button>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Sales Filter">
+            <button type="button" data-filter="ALL" class="history-filter-chip px-3 py-1 rounded-full font-bold bg-[#8B1527] text-white">All</button>
+            <button type="button" data-filter="PENDING_DUE" class="history-filter-chip px-3 py-1 rounded-full font-semibold bg-gray-100 text-gray-700 hover:bg-gray-200">Pending Due</button>
+            <button type="button" data-filter="PAID" class="history-filter-chip px-3 py-1 rounded-full font-semibold bg-gray-100 text-gray-700 hover:bg-gray-200">Paid</button>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <button type="button" id="btnExportHistoryCsv" class="px-3 py-1.5 border border-[#8B1527] text-[#8B1527] hover:bg-[#FDF2F4] rounded-full text-[11px] font-bold">
+              ⬇️ Export CSV
+            </button>
+            <button type="button" id="btnExportHistoryBackupJson" class="px-3 py-1.5 border border-[#E2D9D0] bg-white hover:bg-gray-50 text-[#1F1A1C] rounded-full text-[11px] font-bold">
+              ⬇️ Backup JSON
+            </button>
+          </div>
+        </div>
+
+        <div id="historyListContainer" class="space-y-2.5"></div>
+      </div>
+
+      <!-- Page 1: Orders -->
+      <div id="historyOrdersPane" class="space-y-3 hidden">
+        <div class="grid grid-cols-3 gap-2 text-center">
+          <div class="bg-[#FDF2F4] p-2.5 rounded-xl border border-[#8B1527]/20">
+            <div class="text-[10px] text-[#6B5F63] font-bold">Pending Orders</div>
+            <div id="ordersKpiPendingCount" class="font-mono text-xs sm:text-sm font-black text-[#8B1527] mt-0.5">0</div>
+          </div>
+          <div class="bg-[#E6F4EA] p-2.5 rounded-xl border border-[#1B6B3A]/20">
+            <div class="text-[10px] text-[#1B6B3A] font-bold">Advance</div>
+            <div id="ordersKpiAdvance" class="font-mono text-xs sm:text-sm font-black text-[#1B6B3A] mt-0.5">₹ 0</div>
+          </div>
+          <div class="bg-[#FFF1F2] p-2.5 rounded-xl border border-[#C62828]/20">
+            <div class="text-[10px] text-[#C62828] font-bold">Balance Due</div>
+            <div id="ordersKpiBalanceDue" class="font-mono text-xs sm:text-sm font-black text-[#C62828] mt-0.5">₹ 0</div>
+          </div>
+        </div>
+
+        <div id="historyOrdersDateChipRow" class="hidden flex items-center gap-2 text-xs">
+          <button type="button" id="btnClearOrdersDateChip" class="px-3 py-1 rounded-full font-bold bg-[#8B1527] text-white inline-flex items-center gap-1.5">
+            <span id="ordersSelectedDateLabel">Date:</span>
+            <span>✕</span>
+          </button>
+          <button type="button" id="btnChangeOrdersDate" class="text-[#8B1527] font-bold hover:underline">Change Date</button>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-1.5 text-xs" role="group" aria-label="Order Filter">
+          <button type="button" data-order-filter="ALL" class="order-filter-chip px-3 py-1 rounded-full font-bold bg-[#8B1527] text-white">All</button>
+          <button type="button" data-order-filter="PENDING" class="order-filter-chip px-3 py-1 rounded-full font-semibold bg-gray-100 text-gray-700 hover:bg-gray-200">Pending</button>
+          <button type="button" data-order-filter="DELIVERED" class="order-filter-chip px-3 py-1 rounded-full font-semibold bg-gray-100 text-gray-700 hover:bg-gray-200">Delivered</button>
+          <button type="button" data-order-filter="CANCELLED" class="order-filter-chip px-3 py-1 rounded-full font-semibold bg-gray-100 text-gray-700 hover:bg-gray-200">Cancelled</button>
+        </div>
+
+        <div id="historyOrdersListContainer" class="space-y-2"></div>
+      </div>
+    </div>
   </section>
 
   <!-- ================= VIEW 4: SCAN & AI PASTE ================= -->
@@ -1461,6 +1510,7 @@
   <script src="js/db.js"></script>
   <script src="js/editorLogic.js"></script>
   <script src="js/ledgerLogic.js"></script>
+  <script src="js/historyLogic.js"></script>
   <script src="js/aiParser.js"></script>
   <script src="js/pdfWriter.js"></script>
   <script src="js/billRenderer.js"></script>

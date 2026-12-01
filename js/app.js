@@ -10,6 +10,7 @@
   const DB = window.CashmemoDB;
   const EditorLogic = window.CashmemoEditorLogic;
   const LedgerLogic = window.CashmemoLedgerLogic;
+  const HistoryLogic = window.CashmemoHistoryLogic;
 
   // =========================================================================
   // Application State
@@ -58,6 +59,7 @@
     rateReviewItems: [],
     rateReviewPolicy: 'ADD_NEW_AND_UPDATE_EXISTING',
     historyFilter: 'ALL',
+    orderFilter: 'ALL',
     historySelectedDate: '',
     expandedHistoryDates: {},
     scanImagePreviewUrl: '',
@@ -2574,145 +2576,149 @@
 
   function renderHistoryFilterChipsUi() {
     document.querySelectorAll('.history-filter-chip').forEach(btn => {
-      const active = btn.dataset.filter === state.historyFilter;
+      const active = btn.dataset.filter === (state.historyFilter || 'ALL');
       btn.className = active
         ? 'history-filter-chip px-3 py-1 rounded-full font-bold bg-[#8B1527] text-white'
         : 'history-filter-chip px-3 py-1 rounded-full font-semibold bg-gray-100 text-gray-700 hover:bg-gray-200';
     });
+    document.querySelectorAll('.order-filter-chip').forEach(btn => {
+      const active = btn.dataset.orderFilter === (state.orderFilter || 'ALL');
+      btn.className = active
+        ? 'order-filter-chip px-3 py-1 rounded-full font-bold bg-[#8B1527] text-white'
+        : 'order-filter-chip px-3 py-1 rounded-full font-semibold bg-gray-100 text-gray-700 hover:bg-gray-200';
+    });
   }
 
-  function renderHistoryView() {
-    const q = $('#historySearchInput')?.value || '';
-    const filter = state.historyFilter || 'ALL';
-    const ddMmYyyy = isoDateToDdMmYyyy(state.historySelectedDate);
-    const clearBtn = $('#btnClearHistoryDate');
-    if (clearBtn) {
-      if (state.historySelectedDate) clearBtn.classList.remove('hidden');
-      else clearBtn.classList.add('hidden');
+  function updateHistoryTabUi(stats, orderStats) {
+    const isOrders = state.historyTab === 'orders';
+    const tabSales = $('#tabHistorySales');
+    const tabOrders = $('#tabHistoryOrders');
+    if (tabSales && stats) tabSales.textContent = `Sales (${stats.totalMemos})`;
+    if (tabOrders && orderStats) tabOrders.textContent = `Orders (${orderStats.totalOrders})`;
+    if (tabSales && tabOrders) {
+      tabSales.className = !isOrders
+        ? 'py-2.5 px-3 text-xs sm:text-sm font-bold text-[#8B1527] border-b-2 border-[#8B1527] transition-colors truncate'
+        : 'py-2.5 px-3 text-xs sm:text-sm font-bold text-gray-500 border-b-2 border-transparent hover:text-[#8B1527] transition-colors truncate';
+      tabOrders.className = isOrders
+        ? 'py-2.5 px-3 text-xs sm:text-sm font-bold text-[#8B1527] border-b-2 border-[#8B1527] transition-colors truncate'
+        : 'py-2.5 px-3 text-xs sm:text-sm font-bold text-gray-500 border-b-2 border-transparent hover:text-[#8B1527] transition-colors truncate';
     }
-    renderHistoryFilterChipsUi();
+    const salesPane = $('#historySalesPane');
+    const ordersPane = $('#historyOrdersPane');
+    if (salesPane) salesPane.classList.toggle('hidden', isOrders);
+    if (ordersPane) ordersPane.classList.toggle('hidden', !isOrders);
+    const searchInp = $('#historySearchInput');
+    if (searchInp) {
+      searchInp.placeholder = isOrders ? 'Search orders, customer, item...' : 'Search bills, customer, item...';
+    }
+  }
 
-    const cashMemos = DB.getAllCashMemos ? DB.getAllCashMemos() : DB.getAllMemos().filter(m => Domain.parseMemoType(m.memoType) !== 'ORDER');
-    const filtered = DB.searchMemos(q, filter, ddMmYyyy);
-
-    let totalSales = 0;
-    let totalCollected = 0;
-    let carryForward = 0;
-    cashMemos.forEach(m => {
-      totalSales += (Number(m.grandTotal) || 0) + (Number(m.previousDues) || 0);
-      totalCollected += Number(m.paidAmount) || 0;
-      carryForward += Number(m.balanceDue) || 0;
+  function confirmDeleteHistoryMemo(m) {
+    const isOrder = Domain.parseMemoType(m?.memoType) === 'ORDER';
+    showConfirmDialog({
+      title: isOrder ? 'Delete Order Memo?' : 'Delete Cash Memo?',
+      message: isOrder
+        ? `This removes Order #${m.memoNumber} from your database.`
+        : `This removes Cash Memo #${m.memoNumber} from your database.`,
+      okLabel: 'Delete',
+      onConfirm: async () => {
+        await DB.deleteMemo(m.id);
+        renderHistoryView();
+        updateLedgerTabCounts();
+        if (state.currentMemoId === m.id) resetBlankMemo();
+        showToast(`Deleted ${isOrder ? 'Order' : 'Memo'} #${m.memoNumber}`, 'info');
+      }
     });
+  }
 
-    $('#historyKpiTotalSales').textContent = formatInr(totalSales, false);
-    $('#historyKpiCollected').textContent = formatInr(totalCollected, false);
-    $('#historyKpiPendingDues').textContent = formatInr(carryForward, false);
-
+  function renderSalesHistoryList(filteredMemos, ddMmYyyy, query) {
     const container = $('#historyListContainer');
     if (!container) return;
     container.innerHTML = '';
 
-    if (filtered.length === 0) {
-      container.innerHTML = `<div class="bg-white rounded-xl border border-[#E2D9D0] p-10 text-center text-xs text-gray-500">No matching cash memos found.</div>`;
+    if (filteredMemos.length === 0) {
+      container.innerHTML = `<div class="bg-white rounded-xl border border-[#E2D9D0] p-10 text-center text-xs text-gray-500">No saved cash memos match your filter.</div>`;
       return;
     }
 
-    // Group bills by date string; every date group is collapsed by default
-    const groupsMap = new Map();
-    filtered.forEach(m => {
-      const key = String(m.date || 'Unknown Date').trim() || 'Unknown Date';
-      if (!groupsMap.has(key)) groupsMap.set(key, []);
-      groupsMap.get(key).push(m);
-    });
+    const groups = HistoryLogic
+      ? HistoryLogic.groupMemosByDate(filteredMemos)
+      : [];
+    const defaultExpanded = Boolean(ddMmYyyy || String(query || '').trim());
 
-    const sortedDateKeys = Array.from(groupsMap.keys()).sort((a, b) => {
-      const diff = parseDdMmYyyySortKey(b) - parseDdMmYyyySortKey(a);
-      if (diff !== 0) return diff;
-      return b.localeCompare(a);
-    });
-
-    sortedDateKeys.forEach(dateKey => {
-      const bills = groupsMap.get(dateKey);
-      const isExpanded = Boolean(state.expandedHistoryDates[dateKey]);
-
-      let grpSales = 0;
-      let grpCollected = 0;
-      let grpDue = 0;
-      bills.forEach(b => {
-        grpSales += (Number(b.grandTotal) || 0) + (Number(b.previousDues) || 0);
-        grpCollected += Number(b.paidAmount) || 0;
-        grpDue += Number(b.balanceDue) || 0;
-      });
+    groups.forEach(group => {
+      const dateKey = group.dateKey;
+      const isExpanded = state.expandedHistoryDates[dateKey] !== undefined
+        ? Boolean(state.expandedHistoryDates[dateKey])
+        : defaultExpanded;
 
       const groupWrap = document.createElement('div');
-      groupWrap.className = 'bg-white rounded-xl border border-[#E2D9D0] overflow-hidden shadow-sm';
+      groupWrap.className = 'bg-white rounded-xl border border-[#8B1527]/30 overflow-hidden shadow-sm';
       groupWrap.dataset.dateGroup = dateKey;
 
       const headerBtn = document.createElement('button');
       headerBtn.type = 'button';
-      headerBtn.className = 'history-date-header w-full px-4 py-3 bg-[#FFFDF9] hover:bg-[#FDF2F4]/60 flex flex-wrap items-center justify-between gap-2 text-left transition-colors';
+      headerBtn.className = 'history-date-header w-full px-3.5 py-2.5 bg-[#FFFDF9] hover:bg-[#FDF2F4]/60 flex items-center justify-between gap-2 text-left transition-colors';
       headerBtn.innerHTML = `
-        <div class="flex items-center gap-2.5">
-          <span class="text-xs font-black text-[#8B1527]">${isExpanded ? '▾' : '▸'}</span>
-          <div>
-            <div class="text-xs font-black text-[#1F1A1C]">Sales on ${escapeHtml(dateKey)}</div>
-            <div class="text-[11px] font-semibold text-[#6B5F63]">${bills.length} ${bills.length === 1 ? 'Bill' : 'Bills'}</div>
+        <div class="min-w-0 flex-1 space-y-0.5">
+          <div class="flex items-center gap-2">
+            <span class="text-xs font-extrabold text-[#8B1527]">Sales on ${escapeHtml(dateKey)}</span>
+            <span class="px-2 py-0.5 text-[10px] font-bold rounded-full bg-[#FDF2F4] text-[#8B1527]">
+              ${group.bills.length} ${group.bills.length === 1 ? 'Bill' : 'Bills'}
+            </span>
+          </div>
+          <div class="text-[11px] font-mono text-[#6B5F63] truncate">
+            Sales: ${escapeHtml(formatInr(group.daySales, false))}  •  Paid: ${escapeHtml(formatInr(group.dayCollected, false))}  •  Due: ${escapeHtml(formatInr(group.dayDue, false))}
           </div>
         </div>
-        <div class="flex flex-wrap items-center gap-3 font-mono text-[11px]">
-          <span class="text-gray-700 font-bold">Sales: ${escapeHtml(formatInr(grpSales, false))}</span>
-          <span class="text-[#1B6B3A] font-bold">Collected: ${escapeHtml(formatInr(grpCollected, false))}</span>
-          <span class="font-bold ${grpDue > 0.009 ? 'text-[#C62828]' : 'text-[#1B6B3A]'}">
-            ${grpDue > 0.009 ? `Due: ${escapeHtml(formatInr(grpDue, false))}` : 'Settled'}
-          </span>
-        </div>
+        <span class="text-xs font-black text-[#8B1527] shrink-0">${isExpanded ? '▾' : '▸'}</span>
       `;
       headerBtn.addEventListener('click', () => {
-        state.expandedHistoryDates[dateKey] = !state.expandedHistoryDates[dateKey];
+        state.expandedHistoryDates[dateKey] = !isExpanded;
         renderHistoryView();
       });
       groupWrap.appendChild(headerBtn);
 
       if (isExpanded) {
         const listBody = document.createElement('div');
-        listBody.className = 'p-3 border-t border-gray-100 space-y-2.5 bg-gray-50/40';
-        bills.forEach(m => {
-          const due = Number(m.balanceDue) || 0;
+        listBody.className = 'p-2.5 border-t border-gray-100 space-y-2 bg-[#F8F5F0]/50';
+        group.bills.forEach(m => {
+          const eff = Domain.withEffectiveAmounts(m);
+          const totalPayable = Domain.round2((Number(eff.grandTotal) || 0) + (Number(eff.previousDues) || 0));
+          const hasDue = Domain.hasEffectivePendingDue(eff);
           const synced = m.isSynced !== false;
+          const itemsSummary = (Array.isArray(m.items) ? m.items : [])
+            .map(it => `${it.description || ''} (${it.quantity !== undefined ? it.quantity : it.qty})`)
+            .filter(Boolean)
+            .join(', ');
+          const partyLine = [m.customerName || 'Walk-in / Cash Sale', m.customerMobile].filter(Boolean).join(' • ');
+
           const card = document.createElement('div');
-          card.className = 'p-3.5 rounded-xl border border-[#E2D9D0] bg-white space-y-2 text-xs';
+          card.className = 'p-2.5 rounded-xl border border-[#E2D9D0] bg-[#FFFDF9] space-y-1 text-xs';
           card.innerHTML = `
-            <div class="flex flex-wrap justify-between items-start gap-2">
-              <div class="space-y-0.5 min-w-0">
-                <div class="flex flex-wrap items-center gap-1.5">
-                  <span class="font-black text-sm text-[#1F1A1C]">#${escapeHtml(m.memoNumber)}</span>
-                  <span class="px-2 py-0.5 text-[10px] font-bold rounded-full ${m.isWholesale ? 'bg-[#E6F4EA] text-[#1B6B3A]' : 'bg-[#FDF2F4] text-[#8B1527]'}">
-                    ${m.isWholesale ? 'Wholesale' : 'Retail'}
-                  </span>
-                  <span class="px-2 py-0.5 text-[10px] font-bold rounded-full ${due > 0.009 ? 'bg-[#FFF1F2] text-[#C62828]' : 'bg-[#E6F4EA] text-[#1B6B3A]'}">
-                    ${due > 0.009 ? `Due: ${escapeHtml(formatInr(due, false))}` : 'Paid'}
-                  </span>
-                  <span class="px-2 py-0.5 text-[10px] font-semibold rounded-full ${synced ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-800'}">
-                    ${synced ? 'Synced' : 'Offline'}
-                  </span>
-                </div>
-                <div class="text-xs font-bold text-gray-800">${escapeHtml(m.customerName || '—')} ${m.customerMobile ? `• ${escapeHtml(m.customerMobile)}` : ''}</div>
-                ${m.customerAddress ? `<div class="text-[11px] text-gray-500">${escapeHtml(m.customerAddress)}</div>` : ''}
+            <div class="flex items-center justify-between gap-2">
+              <div class="flex items-center gap-1.5 min-w-0 flex-wrap">
+                <span class="font-mono font-extrabold text-[13px] text-[#8B1527]">#${escapeHtml(m.memoNumber)}</span>
+                <span class="text-[11px] text-[#6B5F63]">${escapeHtml(m.date || '')}</span>
+                <span class="px-2 py-0.5 text-[10px] font-bold rounded-full ${hasDue ? 'bg-[#FFF1F2] text-[#C62828]' : 'bg-[#E6F4EA] text-[#1B6B3A]'}">
+                  ${hasDue ? `Due ${escapeHtml(formatInr(eff.balanceDue, false))}` : 'Paid'}
+                </span>
               </div>
-              <div class="text-right font-mono shrink-0">
-                <div class="text-sm font-black text-[#1F1A1C]">${escapeHtml(formatInr(m.grandTotal, false))}</div>
-                <div class="text-[11px] text-[#1B6B3A] font-semibold">Paid: ${escapeHtml(formatInr(m.paidAmount || 0, false))}</div>
-                ${m.paymentStatusNote ? `<div class="text-[10px] text-gray-500 font-sans">${escapeHtml(m.paymentStatusNote)}</div>` : ''}
-              </div>
+              <span class="font-mono font-extrabold text-sm text-[#1F1A1C] shrink-0">${escapeHtml(formatInr(totalPayable, false))}</span>
             </div>
-            <div class="flex flex-wrap justify-end gap-1.5 pt-2 border-t border-gray-100 text-[11px]">
-              <button type="button" class="btn-hist-edit px-2.5 py-1 bg-[#FDF2F4] text-[#8B1527] hover:bg-[#8B1527] hover:text-white rounded-lg font-bold">Edit</button>
-              <button type="button" class="btn-hist-dup px-2.5 py-1 bg-gray-100 text-gray-800 hover:bg-gray-200 rounded-lg font-bold">Duplicate</button>
-              <button type="button" class="btn-hist-print px-2.5 py-1 bg-amber-100 text-amber-900 hover:bg-amber-200 rounded-lg font-bold">Print</button>
-              <button type="button" class="btn-hist-jpeg px-2.5 py-1 bg-gray-100 text-gray-800 hover:bg-gray-200 rounded-lg font-bold">Send as JPEG</button>
-              <button type="button" class="btn-hist-pdf px-2.5 py-1 bg-gray-100 text-gray-800 hover:bg-gray-200 rounded-lg font-bold">Send as PDF</button>
-              <button type="button" class="btn-hist-text px-2.5 py-1 bg-gray-100 text-gray-800 hover:bg-gray-200 rounded-lg font-bold">Share Text</button>
-              <button type="button" class="btn-hist-del px-2.5 py-1 text-[#C62828] hover:bg-red-50 rounded-lg font-bold">Delete</button>
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-xs font-semibold text-[#1F1A1C] truncate">${escapeHtml(partyLine)}</span>
+              <span class="history-sync-slot text-[10px] shrink-0 ${synced ? 'text-[#1B6B3A]' : 'text-gray-500'}">${synced ? 'Synced' : 'Offline'}</span>
+            </div>
+            ${itemsSummary ? `<div class="text-[11px] text-[#6B5F63] truncate">${escapeHtml(itemsSummary)}</div>` : ''}
+            <div class="flex justify-end items-center gap-1 pt-0.5 text-[11px]">
+              <button type="button" class="btn-hist-edit px-2 py-1 rounded hover:bg-[#FDF2F4] text-[#8B1527] font-bold" title="Edit Memo" aria-label="Edit Memo">✎ Edit</button>
+              <button type="button" class="btn-hist-dup px-2 py-1 rounded hover:bg-gray-100 text-gray-700 font-semibold" title="Duplicate Memo" aria-label="Duplicate Memo">⧉</button>
+              <button type="button" class="btn-hist-print px-2 py-1 rounded hover:bg-amber-50 text-amber-900 font-semibold" title="Print Memo" aria-label="Print Memo">🖨️</button>
+              <button type="button" class="btn-hist-jpeg px-2 py-1 rounded hover:bg-[#E6F4EA] text-[#1B6B3A] font-bold" title="Send As JPEG" aria-label="Send As JPEG">JPG</button>
+              <button type="button" class="btn-hist-pdf px-2 py-1 rounded hover:bg-[#FDF2F4] text-[#8B1527] font-bold" title="Send As PDF" aria-label="Send As PDF">PDF</button>
+              <button type="button" class="btn-hist-text px-2 py-1 rounded hover:bg-gray-100 text-gray-700 font-semibold" title="Share Text Summary" aria-label="Share Text Summary">↗</button>
+              <button type="button" class="btn-hist-del px-2 py-1 rounded hover:bg-red-50 text-[#C62828] font-semibold" title="Delete Memo" aria-label="Delete Memo">🗑️</button>
             </div>
           `;
 
@@ -2722,20 +2728,7 @@
           card.querySelector('.btn-hist-jpeg').addEventListener('click', () => exportBillJpegWithToast(m));
           card.querySelector('.btn-hist-pdf').addEventListener('click', () => exportBillPdfWithToast(m));
           card.querySelector('.btn-hist-text').addEventListener('click', () => shareBillTextSummary(m));
-          card.querySelector('.btn-hist-del').addEventListener('click', () => {
-            showConfirmDialog({
-              title: 'Delete Cash Memo?',
-              message: `Delete Memo #${m.memoNumber}? Linked customer dues will be recalculated.`,
-              okLabel: 'Delete',
-              onConfirm: async () => {
-                await DB.deleteMemo(m.id);
-                renderHistoryView();
-                updateLedgerTabCounts();
-                if (state.currentMemoId === m.id) resetBlankMemo();
-                showToast(`Deleted Memo #${m.memoNumber}`, 'info');
-              }
-            });
-          });
+          card.querySelector('.btn-hist-del').addEventListener('click', () => confirmDeleteHistoryMemo(m));
           listBody.appendChild(card);
         });
         groupWrap.appendChild(listBody);
@@ -2743,6 +2736,140 @@
 
       container.appendChild(groupWrap);
     });
+  }
+
+  function renderOrdersHistoryList(filteredOrders) {
+    const container = $('#historyOrdersListContainer');
+    if (!container) return;
+    container.innerHTML = '';
+
+    if (filteredOrders.length === 0) {
+      container.innerHTML = `<div class="bg-white rounded-xl border border-[#E2D9D0] p-10 text-center text-xs text-gray-500">No saved order memos match your filter.</div>`;
+      return;
+    }
+
+    const todayEpochDay = Domain.DateUtils.todayEpochDay();
+    filteredOrders.forEach(order => {
+      const st = Domain.parseOrderStatus(order.orderStatus);
+      const overdue = HistoryLogic ? HistoryLogic.isOrderOverdue(order, todayEpochDay) : false;
+      const badgeCls = st === 'DELIVERED'
+        ? 'bg-[#E6F4EA] text-[#1B6B3A]'
+        : st === 'CANCELLED'
+          ? 'bg-[#F8F5F0] text-[#6B5F63]'
+          : 'bg-amber-100 text-amber-900';
+      const partyLine = [order.customerName || 'Walk-in Customer', order.customerMobile].filter(Boolean).join(' • ');
+      const itemsSummary = (Array.isArray(order.items) ? order.items : [])
+        .map(it => `${it.description || ''} (${it.quantity !== undefined ? it.quantity : it.qty})`)
+        .filter(Boolean)
+        .join(', ');
+      const synced = order.isSynced !== false;
+      const bal = Number(order.balanceDue) || 0;
+      const adv = Number(order.paidAmount) || 0;
+      const deliveryHtml = order.dueDate
+        ? `<span class="text-[11px] ${overdue ? 'font-bold text-[#C62828]' : 'font-medium text-[#6B5F63]'}">${overdue ? `Overdue: ${escapeHtml(order.dueDate)}` : `Delivery: ${escapeHtml(order.dueDate)}`}</span>`
+        : '';
+
+      const card = document.createElement('div');
+      card.className = `p-3 rounded-xl border ${overdue ? 'border-[#C62828]/45' : 'border-[#E2D9D0]'} bg-[#FFFDF9] space-y-1.5 text-xs`;
+      card.innerHTML = `
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-1.5 min-w-0 flex-wrap">
+            <span class="font-mono font-extrabold text-[13px] text-[#8B1527]">#${escapeHtml(order.memoNumber)}</span>
+            <span class="text-[11px] text-[#6B5F63]">${escapeHtml(order.date || '')}</span>
+            <span class="px-2 py-0.5 text-[10px] font-bold rounded-full ${badgeCls}">${escapeHtml(Domain.orderStatusLabel(st))}</span>
+          </div>
+          <span class="font-mono font-extrabold text-sm text-[#1F1A1C] shrink-0">${escapeHtml(formatInr(order.grandTotal || 0, false))}</span>
+        </div>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <span class="text-xs font-semibold text-[#1F1A1C] truncate">${escapeHtml(partyLine)}</span>
+          <div class="flex items-center gap-2 shrink-0">
+            ${deliveryHtml}
+            <span class="history-sync-slot text-[10px] ${synced ? 'text-[#1B6B3A]' : 'text-gray-500'}">${synced ? 'Synced' : 'Offline'}</span>
+          </div>
+        </div>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <span class="text-[11px] text-[#6B5F63] truncate flex-1">${escapeHtml(itemsSummary)}</span>
+          <span class="text-[11px] font-semibold ${bal > 0.009 ? 'text-[#C62828]' : 'text-[#1B6B3A]'} shrink-0">
+            Adv ${escapeHtml(formatInr(adv, false))} • Bal ${escapeHtml(formatInr(bal, false))}
+          </span>
+        </div>
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-gray-100 text-[11px]">
+          <div>
+            ${st === 'PENDING'
+              ? `<button type="button" class="btn-ord-deliver px-3 py-1 bg-[#1B6B3A] hover:bg-[#14522C] text-white rounded-full font-bold">Deliver →</button>`
+              : `<span class="font-semibold ${st === 'DELIVERED' ? 'text-[#1B6B3A]' : 'text-[#6B5F63]'}">${st === 'DELIVERED' && order.linkedMemoId ? 'Billed' : escapeHtml(Domain.orderStatusLabel(st))}</span>`
+            }
+          </div>
+          <div class="flex items-center gap-1">
+            <button type="button" class="btn-ord-edit px-2 py-1 rounded hover:bg-[#FDF2F4] text-[#8B1527] font-bold" title="Edit Order" aria-label="Edit Order">✎ Edit</button>
+            <button type="button" class="btn-ord-dup px-2 py-1 rounded hover:bg-gray-100 text-gray-700 font-semibold" title="Duplicate Order" aria-label="Duplicate Order">⧉</button>
+            <button type="button" class="btn-ord-print px-2 py-1 rounded hover:bg-amber-50 text-amber-900 font-semibold" title="Print Order" aria-label="Print Order">🖨️</button>
+            <button type="button" class="btn-ord-jpeg px-2 py-1 rounded hover:bg-[#E6F4EA] text-[#1B6B3A] font-bold" title="Send As JPEG" aria-label="Send As JPEG">JPG</button>
+            <button type="button" class="btn-ord-pdf px-2 py-1 rounded hover:bg-[#FDF2F4] text-[#8B1527] font-bold" title="Send As PDF" aria-label="Send As PDF">PDF</button>
+            <button type="button" class="btn-ord-del px-2 py-1 rounded hover:bg-red-50 text-[#C62828] font-semibold" title="Delete Order" aria-label="Delete Order">🗑️</button>
+          </div>
+        </div>
+      `;
+
+      card.querySelector('.btn-ord-deliver')?.addEventListener('click', () => startDeliverOrder(order));
+      card.querySelector('.btn-ord-edit').addEventListener('click', () => loadMemoIntoEditor(order));
+      card.querySelector('.btn-ord-dup').addEventListener('click', () => duplicateMemoToEditor(order));
+      card.querySelector('.btn-ord-print').addEventListener('click', () => printMemoDocument(order));
+      card.querySelector('.btn-ord-jpeg').addEventListener('click', () => exportBillJpegWithToast(order));
+      card.querySelector('.btn-ord-pdf').addEventListener('click', () => exportBillPdfWithToast(order));
+      card.querySelector('.btn-ord-del').addEventListener('click', () => confirmDeleteHistoryMemo(order));
+      container.appendChild(card);
+    });
+  }
+
+  function renderHistoryView() {
+    const q = $('#historySearchInput')?.value || '';
+    const filter = state.historyFilter || 'ALL';
+    const orderFilter = state.orderFilter || 'ALL';
+    const ddMmYyyy = isoDateToDdMmYyyy(state.historySelectedDate);
+
+    if ($('#btnClearHistorySearch')) {
+      $('#btnClearHistorySearch').classList.toggle('hidden', !q.trim());
+    }
+    ['historySalesDateChipRow', 'historyOrdersDateChipRow'].forEach(id => {
+      const row = document.getElementById(id);
+      if (row) row.classList.toggle('hidden', !ddMmYyyy);
+    });
+    if ($('#salesSelectedDateLabel')) $('#salesSelectedDateLabel').textContent = `Date: ${ddMmYyyy}`;
+    if ($('#ordersSelectedDateLabel')) $('#ordersSelectedDateLabel').textContent = `Date: ${ddMmYyyy}`;
+
+    renderHistoryFilterChipsUi();
+
+    const cashMemos = DB.getAllCashMemos ? DB.getAllCashMemos() : [];
+    const orders = DB.getAllOrders ? DB.getAllOrders() : [];
+    const payments = DB.getAllPayments ? DB.getAllPayments() : [];
+
+    const stats = HistoryLogic
+      ? HistoryLogic.computeDashboardStats(cashMemos, payments)
+      : { totalMemos: cashMemos.length, totalSales: 0, totalCollected: 0, totalPendingDues: 0 };
+    const orderStats = HistoryLogic
+      ? HistoryLogic.computeOrderStats(orders)
+      : { totalOrders: orders.length, pendingCount: 0, advanceCollected: 0, pendingBalance: 0 };
+
+    updateHistoryTabUi(stats, orderStats);
+
+    if ($('#historyKpiTotalSales')) $('#historyKpiTotalSales').textContent = formatInr(stats.totalSales, false);
+    if ($('#historyKpiCollected')) $('#historyKpiCollected').textContent = formatInr(stats.totalCollected, false);
+    if ($('#historyKpiPendingDues')) $('#historyKpiPendingDues').textContent = formatInr(stats.totalPendingDues, false);
+
+    if ($('#ordersKpiPendingCount')) $('#ordersKpiPendingCount').textContent = String(orderStats.pendingCount);
+    if ($('#ordersKpiAdvance')) $('#ordersKpiAdvance').textContent = formatInr(orderStats.advanceCollected, false);
+    if ($('#ordersKpiBalanceDue')) $('#ordersKpiBalanceDue').textContent = formatInr(orderStats.pendingBalance, false);
+
+    const filteredMemos = HistoryLogic
+      ? HistoryLogic.filterMemos(cashMemos, q, ddMmYyyy, filter)
+      : cashMemos;
+    const filteredOrders = HistoryLogic
+      ? HistoryLogic.filterOrders(orders, q, ddMmYyyy, orderFilter)
+      : orders;
+
+    renderSalesHistoryList(filteredMemos, ddMmYyyy, q);
+    renderOrdersHistoryList(filteredOrders);
   }
 
   // =========================================================================
@@ -4055,20 +4182,79 @@
     });
     $('#btnConfirmRateImport')?.addEventListener('click', confirmRateImportReview);
 
-    // History view filters & exports
+    // History view tabs, swipe pager, filters & exports
+    $('#tabHistorySales')?.addEventListener('click', () => {
+      state.historyTab = 'sales';
+      renderHistoryView();
+    });
+    $('#tabHistoryOrders')?.addEventListener('click', () => {
+      state.historyTab = 'orders';
+      renderHistoryView();
+    });
+    const pagerEl = $('#historyPagerContainer');
+    if (pagerEl) {
+      let touchStartX = null;
+      let touchStartY = null;
+      pagerEl.addEventListener('touchstart', (e) => {
+        if (e.touches && e.touches.length === 1) {
+          touchStartX = e.touches[0].clientX;
+          touchStartY = e.touches[0].clientY;
+        }
+      }, { passive: true });
+      pagerEl.addEventListener('touchend', (e) => {
+        if (touchStartX === null || !e.changedTouches || e.changedTouches.length === 0) return;
+        const dx = e.changedTouches[0].clientX - touchStartX;
+        const dy = e.changedTouches[0].clientY - touchStartY;
+        touchStartX = null;
+        touchStartY = null;
+        if (Math.abs(dx) > 64 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+          const nextTab = dx < 0 ? 'orders' : 'sales';
+          if (state.historyTab !== nextTab) {
+            state.historyTab = nextTab;
+            renderHistoryView();
+          }
+        }
+      }, { passive: true });
+    }
+
     $('#historySearchInput')?.addEventListener('input', renderHistoryView);
+    $('#btnClearHistorySearch')?.addEventListener('click', () => {
+      if ($('#historySearchInput')) $('#historySearchInput').value = '';
+      renderHistoryView();
+    });
     $('#historyDateInput')?.addEventListener('change', (e) => {
       state.historySelectedDate = e.target.value || '';
       renderHistoryView();
     });
-    $('#btnClearHistoryDate')?.addEventListener('click', () => {
+    const clearSelectedHistoryDate = () => {
       state.historySelectedDate = '';
       if ($('#historyDateInput')) $('#historyDateInput').value = '';
       renderHistoryView();
-    });
+    };
+    $('#btnClearSalesDateChip')?.addEventListener('click', clearSelectedHistoryDate);
+    $('#btnClearOrdersDateChip')?.addEventListener('click', clearSelectedHistoryDate);
+    const openHistoryDatePicker = () => {
+      const inp = $('#historyDateInput');
+      if (inp) {
+        if (typeof inp.showPicker === 'function') {
+          try { inp.showPicker(); return; } catch (_e) {}
+        }
+        inp.focus();
+        inp.click();
+      }
+    };
+    $('#btnChangeSalesDate')?.addEventListener('click', openHistoryDatePicker);
+    $('#btnChangeOrdersDate')?.addEventListener('click', openHistoryDatePicker);
+
     document.querySelectorAll('.history-filter-chip').forEach(btn => {
       btn.addEventListener('click', () => {
         state.historyFilter = btn.dataset.filter || 'ALL';
+        renderHistoryView();
+      });
+    });
+    document.querySelectorAll('.order-filter-chip').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.orderFilter = btn.dataset.orderFilter || 'ALL';
         renderHistoryView();
       });
     });
