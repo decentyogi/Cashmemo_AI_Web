@@ -52,11 +52,13 @@ These Android features depend on native OS frameworks and have deliberate browse
 
 ---
 
-## 4. Verification Summary (Phase 17)
+## 4. Verification Summary (Phases 10–19)
 
-- **Python / Flask API & Domain Suite (`pytest -v`):** 41 passed, 0 failed.
-- **Node JS Domain & UI Logic Suite (`node --test`):** 39 passed, 0 failed (`domain`, `orders`, `payments`, `history`, `notes`, `review`, `parity17`).
-- **Headless Chrome CDP Live Check (isolated `DATA_DIR`):**
-  - Mobile (`360x800`) across all views (`Review`, `History`, `Ledger Customers`, `Ledger Rates`, `Notes`, `To-Do`, `Scan`, `Settings`): `scrollWidth = 360` (`0px` horizontal overflow).
-  - Desktop (`1280x800`): `scrollWidth = 1274 <= 1280`.
-  - Live Order creation -> History `Orders (1)` isolation, Ledger `+ Add Customer`, Plant Rate Paste -> Review modal classification -> save, and Settings `upiDefaultNote` persistence verified with `0` console errors and `0` uncaught exceptions.
+- **Python / Flask API & Domain Suite (`pytest -v`):** 41 passed, 0 failed (`tests/test_phase*.py`, cross-checked against 18 shared financial vectors in `tests/fixtures/ledger_vectors.jsonl`).
+- **Node JS Domain, UI Logic & Central Sync Suite (`node --test`):** 52 passed across 10 files, 0 failed (`domain`, `history`, `notes`, `orders`, `parity17`, `payments`, `review`, `sync_lww`, `sync_numbering`, `sync_ui`).
+- **Headless Chrome CDP End-to-End & Offline Verification (isolated `DATA_DIR`):**
+  - Zero external CDN/network requests while Central Sync is off (`syncEnabled = false` by default).
+  - Browser-only Firebase config storage (`POST /api/settings` strips `firebaseConfig`), clean Settings toggle UI, and offline `vendor/firebase-sync.bundle.js` initialization.
+  - Mobile (`360x800`) and Desktop (`1280x800`) layout checks with `0px` horizontal overflow (`scrollWidth <= innerWidth + 1`).
+  - Live Flask persistence + Android legacy REST sync endpoints (`/api/settings`, `/api/bills`, `/api/customers`, `/api/customers/<id>/pay`, `/api/rates`, `/api/payments`, `/api/notes`, `/api/todos`, `/api/backup`).
+  - True browser offline `localStorage` fallback tested mid-session after stopping Flask (Order Memo & Note saved cleanly to `cashmemo_memos_v2` / `cashmemo_notes_v2` with `0` uncaught JS exceptions).

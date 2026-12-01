@@ -1,40 +1,50 @@
 # Cashmemo AI Web
 
-Offline-capable web billing, customer ledger, plant rate catalog, AI rate/bill scanning, and local LAN sync server designed to match the native Android app ([`Vishal_Nurshri_Cashmemo`](https://github.com/decentyogi/Vishal_Nurshri_Cashmemo)) and sync with it seamlessly.
+Offline-capable web billing, Order Memo management, Payments-ledger reconciliation, plant rate catalog, Notes & To-Do planner, AI rate/bill scanning, LAN REST sync, and optional Firebase Central Sync — built to match the native Android app ([`Vishal_Nurshri_Cashmemo`](https://github.com/decentyogi/Vishal_Nurshri_Cashmemo)) feature-for-feature while keeping the maroon & cream paper-slip design.
 
 ---
 
 ## Core Behavior & Features
 
-### 1. Customer Ledger & Exact Reconciliation
-- **Explicit Customer Profiles:** Saving, editing, or deleting a bill never auto-creates a customer record. Customers exist in the Ledger only when explicitly created via **Ledger -> Customers -> Add Customer** or the **`+ Add`** pill beside Customer Name on the Review editor.
-- **Deterministic Matching (`CustomerMatcher`):** Matches on phone number when both records have a phone number, otherwise case-insensitive trimmed customer name (consistent between Flask backend `cashmemo_domain.py` and browser offline fallback `js/domain.js`).
-- **Bill-Derived Totals (`reconcileCustomerFromMemos`):** Editing, deleting, or reassigning bills recomputes `totalPurchased`, `totalPaid`, `outstandingBalance` (handling carry-forward `previousDues`), `lastTransactionAt`, and `lastPromiseNote` for existing Ledger customers instead of double-counting deltas.
-- **Per-Customer Profile & Settle Due:** Tapping a customer opens their profile with Billing History, **Settle Due** (`Paid in Cash` default), **Edit Profile**, and **Create New Bill for this Customer**.
+### 1. Cash Memos, Order Memos & Review Editor
+- **Dual Document Series (`CASH` | `ORDER`):** Switch between **Cash Memo** (`nextMemoNumber`, default `1001`) and **Order Memo** (`nextOrderNumber`, default `101`) from the sticky editor pill. Orders never affect customer ledgers, Sales KPIs, or Sales CSV exports.
+- **Order Lifecycle & Delivery:** Orders support optional **Expected Delivery** (`dd/MM/yyyy`), `Pending` / `Delivered` / `Cancelled` status chips, Advance Paid (`""` = `0`), and one-tap **Deliver ->** conversion into a new linked Cash Memo (`linkedMemoId`).
+- **Pointer Drag-Reorder & Active-Row Identity:** Drag item rows in place with edge auto-scroll or reorder the active row via `Alt + ArrowUp` / `Alt + ArrowDown`. Expanded accordion focus follows each row's ID across reorder, clone, and delete actions.
+- **Retail | Wholesale Tiering:** Pinned header tier toggle re-prices linked non-custom rows while preserving custom price overrides, displays missing-tier hints (`No wholesale/retail rate saved yet`), allows tier-specific quick rate saving, and auto-applies a customer's remembered tier from prior bills.
 
-### 2. Plant Rate Catalog & Billing Autosuggest
-- **Plant Rates Tab (`PlantNameMatcher`):** Supports **Add Plant**, **Scan list** (camera/gallery via Gemini Vision), **Paste AI text**, **Import/Export JSON & UTF-8 BOM CSV** (`PlantName,Category,RetailPrice,WholesalePrice`), sort modes, category filter chips (when 2+ categories exist), and duplicate/merge policies (`ADD_NEW_AND_UPDATE_EXISTING`, `ADD_NEW_ONLY`, `REPLACE_ALL`) with a live review summary.
-- **Review Editor Autosuggest:** Matches `startsWith` -> `contains` -> `category`, up to 8 items with `W: ₹...` and `R: ₹...` chips, links the row to the catalog rate, tracks custom overrides vs saved prices with one-tap reset, and offers **Save '<name>' to Plant Rates** for unmatched priced items.
-- **Retail | Wholesale Tiering:** Pinned header toggle re-prices linked non-custom rows while preserving manual overrides, and automatically applies a customer's remembered tier from their previous bill.
+### 2. Customer Ledger & Payments Allocation
+- **Explicit Customer Profiles:** Saving, editing, or deleting a bill never auto-creates customers. Customers are added only via **Ledger -> Customers -> Add Customer** or the **`+ Add`** pill in the Review screen.
+- **Payments Ledger (`PaymentAllocator` + `CustomerLedgerCalculator`):**
+  - Filter customers by **All** or **Due**, with KPI totals for Customers/Due count, Total Billed, and Balance Due.
+  - **Receive Payment** allocates oldest-first across open unpaid Cash Memos, supports selective bill checkboxes with live allocation preview, prevents over-entry beyond pending due, and allows deleting a recorded payment with full bill/customer recalculation.
+  - Strictly excludes Order Memos from customer balances and open bills.
 
-### 3. History, Printing, JPEG & Multi-Page A4 PDF
-- **History View:** KPI totals (`Total Sales`, `Collected`, `Carry Forward`), search across memo #, customer, date, and line items, calendar date filter, `All` / `Pending Due` / `Paid` chips, collapsed date groups (`Sales on dd/MM/yyyy`), per-bill actions (Edit, Duplicate, Print, JPEG, PDF, Share Text, Delete), CSV export, and JSON backup.
-- **Two Exact Bill Layouts:** **Classic Nursery Bill** (15 items/page, `रुपये` / `पैसे` columns, watermark, Hindi+English labels) and **Modern Receipt** (16 items/page, compact header, optional `GSTIN` omitted when blank/`NaN`).
-- **Offline Document Export:** Pure-JS Canvas JPEG renderer (`js/billRenderer.js`) and standalone A4 PDF 1.4 writer (`js/pdfWriter.js`), plus `@media print` multi-page rules and UPI QR dialog (`js/qrcode.min.js`).
+### 3. Plant Rate Catalog & AI Import Review
+- **Plant Rates (`PlantNameMatcher`):** Supports **Add Plant**, **Scan list** (Gemini Vision), **Paste AI text**, **Import/Export JSON & UTF-8 BOM CSV**, sorting, category filter chips, and merge policies.
+- **Rate Import Review:** Classifies rows (`New`, `Will update`, `Duplicate in list`, `Name missing`, `Missing price`, `Check: wholesale higher than retail`), offers a collapsible photo comparison bar and `Swap W <-> R`, and gates `REPLACE_ALL` behind a two-step `"Replace All Plant Rates?"` confirmation.
 
-### 4. Gemini Vision Scan & AI Text Paste
-- **Browser-Direct Gemini Client (`js/geminiService.js`):** Compresses images on Canvas, auto-detects available Flash models, handles fallback on 404 model aliases, and feeds the editable review sheet before applying items to the bill or rate catalog.
-- **Local-Only API Key:** Stored strictly in browser `localStorage` (`cashmemo_gemini_api_key_local`). Stripped automatically from server `POST /api/settings`, `settings.json`, and JSON backups.
+### 4. History Sales/Orders Pager, PDF, JPEG & Print
+- **Sales / Orders Tabs & Swipe Pager:**
+  - **Sales:** `Today`, `This Month`, `Collected`, and `Due` KPIs (excluding carried-forward `previousDues`), status chips (`All`, `Due`, `Paid`), search across memo #, customer, date, and line items, calendar date filter, and collapsed-by-default `Sales on dd/MM/yyyy` date groups.
+  - **Orders:** `Pending Orders` and `Overdue` KPIs, status filters (`All`, `Pending`, `Delivered`, `Cancelled`), overdue highlighting, and quick **Deliver ->** action.
+- **Offline Slip Rendering & Export:** Classic Nursery Bill and Modern Receipt layouts for HTML preview, `@media print`, multi-page Canvas JPEG export (`js/billRenderer.js`), pure-JS A4 PDF export (`js/pdfWriter.js`), text summary sharing, and UPI QR dialogs (`js/qrcode.min.js`) honoring `settings.upiDefaultNote`.
 
-### 5. Zero Hardcoded Defaults & Data Safety
-- **Zero Sample/Fallback Data:** Blank store profile fields stay blank unless entered in Settings (no fallback address, phone, UPI ID, or `"Walk-in Customer"`). Legacy `"NaN"` GSTIN values are normalized to `""`.
-- **Crash-Safe Storage:** Writes go to a temporary file + `flush()` + `os.fsync()` + atomic `os.replace()`.
-- **Corrupt JSON Protection:** If a `data/*.json` file fails JSON parsing, `read_json()` copies it to `*.corrupt-<timestamp>` and returns HTTP 500 without overwriting user data.
-- **Safe Merge & Snapshot Backups:** `POST /api/backup` merges records by ID using newest `updatedAt` / `lastTransactionAt` by default; `?mode=replace` requires typing `REPLACE` in the Settings UI and creates a snapshot under `data/snapshots/` (retaining the latest 10 snapshots).
+### 5. Notes & To-Do Tab
+- **General Notes:** Pinned-first sorting, search across title/body/customer name, `+ Date line` helper, and unsaved-edit leave guard.
+- **To-Do Tasks:** Filter chips (`All`, `Pending`, `Overdue`, `Done`), 6 due-date buckets (`Overdue`, `Today`, `Tomorrow`, `Upcoming`, `No due date`, `Done`), **Quick Reminder** chips pre-filled from Pending Orders, and priority/due controls.
 
-### 6. Android Sync Compatibility
-- Compatible with Android Retrofit DTOs across `GET/POST /api/settings`, `GET/POST /api/bills`, `PUT/DELETE /api/bills/<id>`, `GET/POST /api/customers`, `POST /api/customers/<id>/pay`, `POST /api/customers/recalculate`, `DELETE /api/customers/<id>`, `GET/POST /api/rates`, `POST /api/rates/import`, `DELETE /api/rates/<id>`, `GET/POST /api/backup`, and `GET /api/server-info`.
-- Preserves client `createdAt`, `updatedAt`, `lastTransactionAt`, and `isWholesale` fields for idempotent two-way sync.
+### 6. Gemini Vision Scan & AI Text Paste
+- **Browser-Direct Gemini Client (`js/geminiService.js`):** Compresses photos on Canvas, detects Flash models (with quick preset chips in Settings and inside `#geminiKeyModal`), parses bills and rate lists into an editable review sheet, and stores the Gemini API key only in browser `localStorage` (`cashmemo_gemini_api_key_local`).
+
+### 7. Optional Central Sync (Firebase — Off by Default)
+- **Zero CDN, Disabled by Default:** Firebase SDK packages (`@firebase/app`, `@firebase/auth`, `@firebase/firestore`) are bundled offline into `vendor/firebase-sync.bundle.js`. When Central Sync is off (`syncEnabled = false`), zero network calls or listeners run.
+- **Browser-Only Config & Safe Onboarding:** Firebase Web Config stays in browser `localStorage` (`cashmemo_central_sync_state_v1`) and is stripped before saving server settings. Supports Email/Password sign-in, dry-run record comparison, **Upload this device** / **Download & merge** (with automatic safety snapshot), atomic Firestore `meta/counters` & `claims/{series}_{number}` numbering transactions, LWW reconciliation (+24h future clamp), FIFO offline queue (`Pending sync` / `Duplicate number` badges), and conflict resolution.
+- See [`docs/SYNC_WEB.md`](docs/SYNC_WEB.md) for setup details and [`docs/PARITY_REPORT.md`](docs/PARITY_REPORT.md) for full parity notes.
+
+### 8. Zero Hardcoded Defaults, LAN REST Compatibility & Data Safety
+- **No Sample Data:** Blank store settings stay blank (legacy `"NaN"` GSTIN normalized to `""`).
+- **Crash-Safe Storage & Backup v7:** Atomic writes via temp file + `flush()` + `os.fsync()` + `os.replace()`. Corrupt `data/*.json` files are copied to `*.corrupt-<timestamp>` rather than overwritten. `POST /api/backup` merges v6/v7 JSON backups by ID cleanly and takes automatic safety snapshots in `data/snapshots/` before `?mode=replace` or Central Sync cloud joins.
+- **Android REST Compatibility:** Supports `GET/POST /api/settings`, `GET/POST /api/bills`, `GET/PUT/DELETE /api/bills/<id>`, `POST/PUT /api/orders/<id>/status`, `GET/POST /api/customers`, `POST /api/customers/<id>/pay`, `POST /api/customers/recalculate`, `DELETE /api/customers/<id>`, `GET/POST /api/payments`, `DELETE /api/payments/<id>`, `GET/POST /api/notes`, `DELETE /api/notes/<id>`, `GET/POST /api/todos`, `DELETE /api/todos/<id>`, `GET/POST /api/rates`, `POST /api/rates/import`, `DELETE /api/rates/<id>`, `GET/POST /api/backup`, `POST /api/snapshot`, and `GET /api/server-info`.
 
 ---
 
@@ -42,29 +52,35 @@ Offline-capable web billing, customer ledger, plant rate catalog, AI rate/bill s
 
 | Shortcut | Action |
 |---|---|
-| `Ctrl + Enter` / `Cmd + Enter` | Save memo and open print preview |
+| `Ctrl + Enter` / `Cmd + Enter` | Save memo and open print dialog |
 | `Alt + S` | Save memo |
-| `Alt + N` | Add new billing row |
-| `Alt + H` | Toggle History view |
-| `Alt + C` | Open Ledger -> Customers |
-| `Alt + R` | Open Ledger -> Plant Rates |
-| `Escape` | Close active dropdown/modal or prompt before leaving dirty Settings |
+| `Alt + N` | Insert new billing row |
+| `Alt + ArrowUp` | Move active row up |
+| `Alt + ArrowDown` | Move active row down |
+| `Alt + H` | Switch to History view |
+| `Alt + C` | Switch to Ledger -> Customers |
+| `Alt + R` | Switch to Ledger -> Plant Rates |
+| `Escape` | Close active dropdown/modal or guard dirty Settings |
 
 ---
 
 ## Running & Testing
 
 ```bash
-# Start Flask server (default port 8080; override data directory with CASHMEMO_DATA_DIR)
+# Start Flask server (default port 8080; override data dir with CASHMEMO_DATA_DIR)
 python app.py
 ```
 
-Open **`http://localhost:8080`** in a browser (100% offline-capable; falls back to browser `localStorage` when the server is unreachable).
+Open **`http://localhost:8080`** in a browser (100% offline-capable; automatically falls back to browser `localStorage` if the Flask backend is unreachable).
 
-Run automated Python tests:
+Run automated Python and Node.js test suites:
 
 ```bash
+# Python backend & domain suite (41 tests)
 pytest -v
+
+# Node.js domain, UI logic & Central Sync suite (52 tests across 10 files)
+node --test tests/js/domain.test.mjs tests/js/history.test.mjs tests/js/notes.test.mjs tests/js/orders.test.mjs tests/js/parity17.test.mjs tests/js/payments.test.mjs tests/js/review.test.mjs tests/js/sync_lww.test.mjs tests/js/sync_numbering.test.mjs tests/js/sync_ui.test.mjs
 ```
 
 ---
@@ -73,24 +89,49 @@ pytest -v
 
 ```text
 Cashmemo_Web/
-├── app.py                     # Flask REST API server & atomic JSON storage
-├── cashmemo_domain.py         # CustomerMatcher, PlantNameMatcher, reconcile & settings helpers
-├── index.html                 # Single-page UI (Review, Ledger, History, Scan, Settings)
+├── app.py                          # Flask REST API server & atomic v7 JSON storage
+├── cashmemo_domain.py              # Domain math, CustomerMatcher, PlantNameMatcher, PaymentAllocator & Ledger
+├── index.html                      # Single-page UI (Review, Ledger, Scan, History, Notes, Settings)
 ├── css/
-│   └── styles.css             # Theme styles and multi-page @media print rules
+│   └── styles.css                  # Maroon/cream theme & multi-page @media print rules
+├── docs/
+│   ├── PARITY_REPORT.md            # Web-vs-Android parity matrix & verification summary
+│   └── SYNC_WEB.md                 # Firebase Central Sync setup & architecture guide
 ├── js/
-│   ├── aiParser.js            # AiTextParser, AiPrompts, CSV/BOM rate & bill exporters
-│   ├── app.js                 # UI controller, Review editor, Ledger, History, Scan & Settings
-│   ├── billRenderer.js        # Classic & Modern HTML/Canvas bill & multi-page JPEG exporter
-│   ├── db.js                  # Server API client with offline localStorage fallback
-│   ├── domain.js              # Client-side mirror of CustomerMatcher, PlantNameMatcher & reconcile
-│   ├── geminiService.js       # Browser-direct Gemini Vision client & model detector
-│   ├── numberToWords.js       # Indian Rupees/Paise words converter
-│   ├── pdfWriter.js           # Offline multi-page A4 PDF 1.4 writer
-│   ├── qrcode.min.js          # Offline UPI QR matrix generator
-│   ├── sampleData.js          # Clean blank profile schema & defaults
-│   ├── shortcuts.js           # Global keyboard shortcut bindings
-│   └── tailwind.js            # Vendored offline Tailwind engine (no CDN)
-├── data/                      # Live server-side JSON data (bills, customers, rates, settings)
-└── tests/                     # Pytest regression suites
+│   ├── aiParser.js                 # AiTextParser, AiPrompts & CSV/BOM exporters
+│   ├── app.js                      # Main UI controller across all views & modals
+│   ├── billRenderer.js             # Classic & Modern slip HTML/Canvas JPEG renderer
+│   ├── db.js                       # Server API client with offline localStorage fallback
+│   ├── domain.js                   # Client-side mirror of cashmemo_domain.py rules
+│   ├── editorLogic.js              # Review draft state, rate matching & tier transitions
+│   ├── geminiService.js            # Browser-direct Gemini Vision & model detection client
+│   ├── historyLogic.js             # Sales/Orders filtering, KPIs & date grouping
+│   ├── ledgerLogic.js              # Customer payment allocation preview & rate import classification
+│   ├── notesLogic.js               # Notes search/pin sort & 6-bucket To-Do grouping
+│   ├── numberToWords.js            # Indian Rupees/Paise words converter
+│   ├── pdfWriter.js                # Offline multi-page A4 PDF 1.4 writer
+│   ├── qrcode.min.js               # Offline UPI QR matrix generator
+│   ├── reorderLogic.js             # Pointer drag-reorder & viewport edge auto-scroll math
+│   ├── sampleData.js               # Clean blank profile schema & defaults
+│   ├── shortcuts.js                # Global keyboard shortcut bindings
+│   ├── tailwind.js                 # Vendored offline Tailwind engine (no CDN)
+│   └── sync/
+│       ├── firestoreRemoteStore.js # Firebase Auth & Cloud Firestore adapter (memoryLocalCache)
+│       ├── lwwResolver.js          # LWW timestamps, clock guard & legacy matcher
+│       ├── syncController.js       # Central Sync orchestrator (disabled by default)
+│       ├── syncEngine.js           # First-time onboarding, pull/push, outbox & conflict resolution
+│       ├── syncModels.js           # Sync enums, config parser, settings normalization & cursors
+│       ├── syncNumberingCoordinator.js # All-reads-before-writes number claim & tombstone transactions
+│       ├── syncStore.js            # Isolated sync state, FIFO outbox & entity metadata store
+│       └── syncUiHelpers.js        # Status chip & settings summary string resolvers
+├── vendor/
+│   └── firebase-sync.bundle.js     # Offline bundle of @firebase/app, @firebase/auth, @firebase/firestore
+├── tools/
+│   └── build_sync_bundle.mjs       # Rebuilds vendor/firebase-sync.bundle.js locally via esbuild
+├── data/                           # Live server-side JSON data (bills, customers, rates, settings, etc.)
+└── tests/
+    ├── fixtures/
+    │   └── ledger_vectors.jsonl    # 18 cross-language financial parity vectors (Kotlin/Python/JS)
+    ├── js/                         # Node.js unit test suites (*.test.mjs)
+    └── test_phase*.py              # Pytest API, domain & backup regression suites
 ```
