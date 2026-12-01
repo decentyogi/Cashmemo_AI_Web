@@ -293,7 +293,7 @@
     return attachLaterPaid(found, getLaterPaidMap());
   }
 
-  async function saveMemo(memoData, linkedOrderId = null) {
+  async function saveMemo(memoData, linkedOrderId = null, options = {}) {
     const profile = getBusinessProfile();
     const now = Date.now();
     const existingIdx = memoData.id
@@ -336,7 +336,7 @@
       linkedMemoId: String(memoData.linkedMemoId || '').trim(),
       createdAt: Number(memoData.createdAt) || (previousVersion ? Number(previousVersion.createdAt) : 0) || now,
       updatedAt: Number(memoData.updatedAt) || now,
-      isSynced: false
+      isSynced: Boolean(options?.isSynced)
     });
 
     if (existingIdx !== -1) cachedBills[existingIdx] = memoEntity;
@@ -380,6 +380,7 @@
     };
 
     const emitSaveHooks = (savedMemo) => {
+      if (options?.skipSyncHooks) return;
       const numChanged = previousVersion !== null && previousVersion.memoNumber !== savedMemo.memoNumber;
       emitHook('onBillSaved', savedMemo, previousVersion === null, numChanged, now);
       if (updatedLinkedOrder) {
@@ -402,7 +403,7 @@
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json = await res.json();
-      const saved = { ...Domain.stripDerivedBillFields(json.bill || memoEntity), isSynced: true };
+      const saved = { ...Domain.stripDerivedBillFields(json.bill || memoEntity), isSynced: options?.isSynced !== undefined ? Boolean(options.isSynced) : true };
       const idx = cachedBills.findIndex(m => String(m.id) === String(saved.id));
       if (idx !== -1) cachedBills[idx] = saved;
       setLocal(STORAGE_KEYS.MEMOS, cachedBills);
@@ -1286,6 +1287,84 @@
   }
 
   // --- Silent remote apply helpers (no sync hooks emitted -> zero echo) ---
+  async function mirrorRemotePatchToServer({ settings, bills, customers, rates, payments, notes, todos, deletedBillIds, deletedCustomerIds, deletedRateIds, deletedPaymentIds, deletedNoteIds, deletedTodoIds } = {}) {
+    if (!isBackendOnline) return;
+    try {
+      for (const id of (deletedBillIds || [])) {
+        await fetch(`/api/bills/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      }
+      for (const id of (deletedCustomerIds || [])) {
+        await fetch(`/api/customers/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      }
+      for (const id of (deletedRateIds || [])) {
+        await fetch(`/api/rates/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      }
+      for (const id of (deletedPaymentIds || [])) {
+        await fetch(`/api/payments/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      }
+      for (const id of (deletedNoteIds || [])) {
+        await fetch(`/api/notes/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      }
+      for (const id of (deletedTodoIds || [])) {
+        await fetch(`/api/todos/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      }
+      const hasUpserts = Boolean(
+        settings ||
+        (bills && bills.length) ||
+        (customers && customers.length) ||
+        (rates && rates.length) ||
+        (payments && payments.length) ||
+        (notes && notes.length) ||
+        (todos && todos.length)
+      );
+      if (hasUpserts) {
+        const mergePayload = { version: 7 };
+        if (settings) mergePayload.settings = settings;
+        if (bills && bills.length) mergePayload.bills = bills;
+        if (customers && customers.length) mergePayload.customers = customers;
+        if (rates && rates.length) mergePayload.rates = rates;
+        if (payments && payments.length) mergePayload.payments = payments;
+        if (notes && notes.length) mergePayload.notes = notes;
+        if (todos && todos.length) mergePayload.todos = todos;
+        await fetch('/api/backup?mode=merge', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(mergePayload)
+        });
+      } else if (
+        (deletedBillIds && deletedBillIds.length) ||
+        (deletedCustomerIds && deletedCustomerIds.length) ||
+        (deletedPaymentIds && deletedPaymentIds.length)
+      ) {
+        await fetch('/api/customers/recalculate', { method: 'POST' });
+      }
+    } catch (_e) {}
+  }
+
+  function markBillSyncedState(billId, newNumberStr = null, isSynced = true) {
+    const idx = cachedBills.findIndex(b => String(b.id) === String(billId));
+    if (idx === -1) return null;
+    const prev = cachedBills[idx];
+    const next = {
+      ...prev,
+      memoNumber: newNumberStr != null ? String(newNumberStr) : prev.memoNumber,
+      isSynced: Boolean(isSynced)
+    };
+    cachedBills[idx] = next;
+    setLocal(STORAGE_KEYS.MEMOS, cachedBills);
+    if (newNumberStr != null && String(prev.memoNumber) !== String(newNumberStr)) {
+      incrementNextNumber(next.memoType, newNumberStr);
+      if (isBackendOnline) {
+        fetch('/api/bills', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(next)
+        }).catch(() => {});
+      }
+    }
+    return next;
+  }
+
   function applyRemoteStatePatch({ settings, bills, customers, rates, payments, notes, todos, deletedBillIds, deletedCustomerIds, deletedRateIds, deletedPaymentIds, deletedNoteIds, deletedTodoIds } = {}) {
     if (settings) {
       const current = getBusinessProfile();
@@ -1319,6 +1398,7 @@
       Domain.reconcileMatchedCustomer(c, cachedBills, c.name, c.phoneNumber, c.address, now, cachedPayments);
     }
     persistAllLocal();
+    mirrorRemotePatchToServer({ settings, bills, customers, rates, payments, notes, todos, deletedBillIds, deletedCustomerIds, deletedRateIds, deletedPaymentIds, deletedNoteIds, deletedTodoIds });
   }
 
   window.CashmemoDB = {
@@ -1364,7 +1444,8 @@
     deleteTodo,
     exportFullBackup,
     importFullBackup,
-    applyRemoteStatePatch
+    applyRemoteStatePatch,
+    markBillSyncedState
   };
 
 })(window);

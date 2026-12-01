@@ -69,6 +69,11 @@
           <span>Print</span>
         </button>
 
+        <button id="syncStatusChip" type="button" class="hidden inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-full bg-white/15 hover:bg-white/25 text-white text-[11px] font-bold border border-white/25 transition-colors max-w-[140px] truncate" title="Central sync status">
+          <span id="syncStatusChipDot">☁</span>
+          <span id="syncStatusChipLabel" class="truncate">Synced</span>
+        </button>
+
         <button id="btnOpenSettings" class="px-2 sm:px-2.5 py-1.5 bg-white/10 hover:bg-white/20 rounded-md text-white text-xs font-semibold transition-colors" title="Business Settings" aria-label="Settings">
           <span>⚙️</span><span class="hidden sm:inline"> Settings</span>
         </button>
@@ -121,6 +126,15 @@
         </div>
       </div>
 
+      <!-- Remote Change Banner (shown when editing a bill modified/deleted on another device) -->
+      <div id="remoteMemoChangedBanner" class="hidden rounded-xl border border-amber-300 bg-amber-50 p-3 space-y-2 text-xs">
+        <div id="remoteMemoBannerText" class="font-bold text-amber-950">This memo was changed on another device</div>
+        <div class="flex items-center justify-end gap-2">
+          <button type="button" id="btnRemoteBannerKeepMine" class="px-3 py-1.5 rounded-lg font-semibold text-amber-900 hover:bg-amber-100">Keep mine</button>
+          <button type="button" id="btnRemoteBannerLoad" class="px-3 py-1.5 rounded-lg font-bold bg-[#8B1527] hover:bg-[#5E0B19] text-white">Load their version</button>
+        </div>
+      </div>
+
       <!-- Remembered Tier Banner (full-width strip below pinned header, Cash Memo only) -->
       <div id="customerLastTierBanner" class="hidden bg-[#E6F4EA] border border-[#1B6B3A]/30 rounded-xl px-3 py-1.5 text-xs font-semibold text-[#1B6B3A] flex items-center justify-between gap-2">
         <span id="customerLastTierText">Last bill: Wholesale</span>
@@ -139,6 +153,19 @@
             <label id="editorDateLabel" class="block text-[11px] font-bold text-gray-600 mb-1">Date (DD/MM/YYYY)</label>
             <input type="text" id="editorDate" class="w-full text-xs border border-gray-300 rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-1 focus:ring-[#8B1527]" placeholder="DD/MM/YYYY" />
           </div>
+        </div>
+
+        <!-- Central Sync Live Number Status & Taken Warning -->
+        <div id="editorNumberSyncRow" class="hidden space-y-1.5">
+          <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+            <button type="button" id="btnSnapToLiveNumber" class="hidden inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-[#E6F4EA] text-[#1B6B3A] font-semibold">
+              ↻ Next free: #1001 - live
+            </button>
+            <span id="editorOfflineUnconfirmedBadge" class="hidden inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-amber-100 text-amber-900 font-semibold">
+              ☁ Not confirmed (offline)
+            </span>
+          </div>
+          <div id="editorTakenNumberHint" class="hidden text-[11px] font-semibold text-[#C62828]"></div>
         </div>
 
         <!-- Order-only Expected Delivery & Status -->
@@ -863,6 +890,103 @@
             </button>
           </div>
           <div id="cfgDetectedModelsList" class="flex flex-wrap gap-1.5 mt-2"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Central sync (Firebase) -->
+    <div class="bg-white rounded-xl shadow-sm border border-[#E2D9D0] overflow-hidden">
+      <button type="button" data-sec="centralSync" class="settings-sec-toggle w-full px-4 py-3 bg-[#FFFDF9] flex items-center justify-between text-left border-b border-gray-100">
+        <div>
+          <div class="text-sm font-black text-[#1F1A1C]">Central sync (Firebase)</div>
+          <div id="centralSyncSecSummary" class="text-[11px] text-[#6B5F63]">Off — local device only</div>
+        </div>
+        <span class="settings-sec-chevron text-xs font-black text-gray-500">▸</span>
+      </button>
+      <div id="secCentralSyncBody" class="settings-sec-body p-4 space-y-3 text-xs hidden">
+        <label class="flex items-center justify-between gap-3 bg-[#F8F5F0] border border-[#E2D9D0] rounded-xl px-3 py-2.5 cursor-pointer">
+          <div>
+            <div class="font-bold text-gray-800">Share data between my devices</div>
+            <div class="text-[11px] text-[#6B5F63]">Off by default. Syncs bills, orders, customers, rates &amp; notes via Firebase.</div>
+          </div>
+          <input type="checkbox" id="chkCentralSyncEnabled" class="h-4 w-4 rounded border-gray-300 text-[#8B1527] focus:ring-[#8B1527] shrink-0" />
+        </label>
+
+        <div class="border border-gray-200 rounded-xl p-3 space-y-2 bg-[#FFFDF9]">
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <div class="font-bold text-gray-800">Firebase Web App Config</div>
+              <div id="cfgFirebaseProjectBadge" class="text-[11px] text-[#6B5F63]">Not configured (saved in this browser only)</div>
+            </div>
+            <button type="button" id="btnToggleFirebaseConfig" class="px-2.5 py-1 rounded-lg border border-gray-300 bg-white hover:bg-gray-50 font-semibold text-gray-700 text-[11px]">
+              Edit JSON
+            </button>
+          </div>
+          <div id="firebaseConfigBox" class="hidden space-y-2 pt-1">
+            <textarea id="cfgFirebaseConfigInput" rows="4" class="w-full border border-gray-300 rounded-xl px-3 py-2 font-mono text-[11px]" placeholder='Paste Firebase Web App config JSON ({"apiKey":"...","authDomain":"...","projectId":"...","appId":"..."})'></textarea>
+            <div id="cfgFirebaseConfigError" class="hidden text-[11px] font-semibold text-[#C62828]"></div>
+            <div class="flex flex-wrap gap-2">
+              <button type="button" id="btnSaveFirebaseConfig" class="px-3 py-1.5 rounded-lg bg-[#8B1527] hover:bg-[#5E0B19] text-white font-bold text-[11px]">Save Config</button>
+              <button type="button" id="btnClearFirebaseConfig" class="px-3 py-1.5 rounded-lg border border-gray-300 bg-white hover:bg-gray-50 text-gray-700 font-semibold text-[11px]">Clear Config</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="centralSyncAccountSection" class="space-y-2.5 hidden">
+          <div id="centralSyncSignedOutBox" class="border border-[#E2D9D0] rounded-xl p-3 space-y-2 bg-white">
+            <div class="font-bold text-gray-800">Sign in with your Nursery account</div>
+            <div>
+              <label class="block text-[11px] font-bold text-gray-700 mb-1">Email</label>
+              <input type="email" id="syncSignInEmail" autocomplete="username" class="w-full border border-gray-300 rounded-xl px-3 py-2 text-xs" placeholder="owner@nursery.com" />
+            </div>
+            <div>
+              <label class="block text-[11px] font-bold text-gray-700 mb-1">Password</label>
+              <div class="flex gap-1.5">
+                <input type="password" id="syncSignInPassword" autocomplete="current-password" class="flex-1 border border-gray-300 rounded-xl px-3 py-2 text-xs" placeholder="Enter password" />
+                <button type="button" id="btnToggleSyncPassword" class="px-3 py-2 border border-gray-300 rounded-xl bg-gray-50 font-semibold text-[11px] text-gray-700">Show</button>
+              </div>
+            </div>
+            <div id="syncSignInError" class="hidden text-[11px] font-semibold text-[#C62828]"></div>
+            <button type="button" id="btnCentralSyncSignIn" class="w-full py-2.5 px-4 bg-[#8B1527] hover:bg-[#5E0B19] text-white rounded-xl text-xs font-bold">
+              Sign in &amp; connect
+            </button>
+          </div>
+
+          <div id="centralSyncSignedInBox" class="hidden border border-[#E2D9D0] rounded-xl p-3 space-y-2.5 bg-white">
+            <div class="flex items-center justify-between gap-2">
+              <div>
+                <div class="text-[11px] text-[#6B5F63]">Signed in as</div>
+                <div id="syncSignedInEmail" class="font-bold text-gray-900"></div>
+              </div>
+              <button type="button" id="btnCentralSyncSignOut" class="px-2.5 py-1 rounded-lg border border-gray-300 bg-white hover:bg-gray-50 text-gray-700 font-semibold text-[11px]">
+                Sign out
+              </button>
+            </div>
+            <div class="p-2.5 rounded-xl bg-[#F8F5F0] border border-[#E2D9D0] space-y-0.5">
+              <div id="syncPlainStatusLine" class="font-bold text-[#1F1A1C]">All changes synced across devices</div>
+              <div class="text-[11px] text-[#6B5F63]">
+                Last synced: <span id="syncLastSyncedLabel">Never</span> • Pending: <span id="syncPendingCountLabel">0</span>
+              </div>
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <button type="button" id="btnCentralSyncNow" class="flex-1 py-2 px-3 bg-[#1B6B3A] hover:bg-[#14522C] text-white rounded-xl font-bold text-xs">
+                Sync now
+              </button>
+              <button type="button" id="btnOpenFirstTimeSetup" class="py-2 px-3 border border-[#8B1527] text-[#8B1527] hover:bg-[#FDF2F4] rounded-xl font-bold text-xs">
+                First-time setup…
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div id="centralSyncConflictsBanner" class="hidden rounded-xl border border-red-300 bg-[#FFF1F2] p-3 flex items-center justify-between gap-2">
+          <div>
+            <div id="centralSyncConflictsSummary" class="font-bold text-[#C62828]">Duplicate bill numbers need attention</div>
+            <div class="text-[11px] text-[#991B1B]">Two devices saved the same number while offline.</div>
+          </div>
+          <button type="button" id="btnViewSyncConflicts" class="px-3 py-1.5 rounded-lg bg-[#C62828] hover:bg-red-800 text-white font-bold text-[11px] shrink-0">
+            Resolve
+          </button>
         </div>
       </div>
     </div>
@@ -1694,6 +1818,127 @@
     </div>
   </div>
 
+  <!-- Central Sync: First-Time Setup Modal -->
+  <div id="firstTimeSyncModal" class="hidden fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-2xl max-w-lg w-full overflow-hidden flex flex-col max-h-[92vh]">
+      <div class="bg-[#8B1527] text-white px-5 py-3 flex justify-between items-center">
+        <h3 class="font-bold text-sm">Connect to Shared Nursery Data</h3>
+        <button type="button" id="btnCloseFirstTimeModal" class="text-white/80 hover:text-white text-lg">✕</button>
+      </div>
+      <div class="p-4 space-y-3 overflow-y-auto text-xs">
+        <p id="firstTimeDryRunStatus" class="text-[#6B5F63]">Checking how many records exist on this device and in the cloud…</p>
+        <div id="firstTimeCountsBox" class="hidden grid grid-cols-2 gap-2.5">
+          <div class="p-3 rounded-xl bg-[#F8F5F0] border border-[#E2D9D0] space-y-1">
+            <div class="font-extrabold text-[#1F1A1C]">This device</div>
+            <div id="firstTimeLocalCounts" class="text-[11px] text-[#6B5F63] space-y-0.5 font-mono"></div>
+          </div>
+          <div class="p-3 rounded-xl bg-[#FFFDF9] border border-[#E2D9D0] space-y-1">
+            <div class="font-extrabold text-[#1F1A1C]">In cloud</div>
+            <div id="firstTimeCloudCounts" class="text-[11px] text-[#6B5F63] space-y-0.5 font-mono"></div>
+          </div>
+        </div>
+
+        <div class="space-y-2">
+          <label class="flex items-start gap-2.5 p-3 rounded-xl border border-[#E2D9D0] bg-[#FFFDF9] cursor-pointer hover:border-[#8B1527]">
+            <input type="radio" name="firstTimeSyncMode" id="radioFirstTimeUpload" value="UPLOAD_THIS_DEVICE" class="mt-0.5 text-[#8B1527] focus:ring-[#8B1527]" />
+            <div>
+              <div class="font-bold text-[#1F1A1C]">Upload this device as starting data</div>
+              <div class="text-[11px] text-[#6B5F63]">Best on your first/main device. Pushes all local bills, orders, customers, rates &amp; notes to Firebase.</div>
+              <div id="firstTimeUploadWarning" class="hidden text-[11px] font-semibold text-amber-800 mt-1"></div>
+            </div>
+          </label>
+          <label class="flex items-start gap-2.5 p-3 rounded-xl border border-[#E2D9D0] bg-[#FFFDF9] cursor-pointer hover:border-[#8B1527]">
+            <input type="radio" name="firstTimeSyncMode" id="radioFirstTimeJoin" value="JOIN" class="mt-0.5 text-[#8B1527] focus:ring-[#8B1527]" checked />
+            <div>
+              <div class="font-bold text-[#1F1A1C]">Download &amp; merge with cloud</div>
+              <div class="text-[11px] text-[#6B5F63]">Takes a local safety snapshot first, then safely merges cloud data with this device by ID &amp; newer timestamp.</div>
+            </div>
+          </label>
+        </div>
+
+        <div id="firstTimeSyncError" class="hidden rounded-xl border border-red-300 bg-[#FFF1F2] p-2.5 text-[11px] font-semibold text-[#C62828]"></div>
+        <div id="firstTimeSyncResult" class="hidden rounded-xl border border-emerald-300 bg-[#E6F4EA] p-2.5 text-[11px] font-semibold text-[#1B6B3A]"></div>
+      </div>
+      <div class="p-4 bg-gray-50 border-t border-gray-200 flex justify-end gap-2">
+        <button type="button" id="btnCancelFirstTimeSync" class="px-4 py-2 bg-gray-200 text-gray-700 rounded-lg text-xs font-semibold">Cancel</button>
+        <button type="button" id="btnConfirmFirstTimeSync" class="px-5 py-2 bg-[#8B1527] hover:bg-[#5E0B19] text-white rounded-lg text-xs font-bold">Confirm &amp; Start Sync</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Central Sync: Conflicts List Modal -->
+  <div id="syncConflictsModal" class="hidden fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-2xl max-w-lg w-full overflow-hidden flex flex-col max-h-[90vh]">
+      <div class="bg-[#C62828] text-white px-5 py-3 flex justify-between items-center">
+        <h3 class="font-bold text-sm">Duplicate Bill Numbers</h3>
+        <button type="button" class="btn-close-modal text-white/80 hover:text-white text-lg">✕</button>
+      </div>
+      <div id="syncConflictsList" class="p-4 space-y-2.5 overflow-y-auto text-xs"></div>
+      <div class="p-4 bg-gray-50 border-t border-gray-200 flex justify-end">
+        <button type="button" class="btn-close-modal px-4 py-2 bg-gray-200 text-gray-700 rounded-lg text-xs font-semibold">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Central Sync: Choose New Number Modal (Conflict Resolution) -->
+  <div id="syncDuplicateResolveModal" class="hidden fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-2xl max-w-md w-full overflow-hidden">
+      <div class="bg-[#8B1527] text-white px-5 py-3 flex justify-between items-center">
+        <h3 class="font-bold text-sm">Choose New Number</h3>
+        <button type="button" class="btn-close-modal text-white/80 hover:text-white text-lg">✕</button>
+      </div>
+      <div class="p-4 space-y-3 text-xs">
+        <p id="syncDupResolveDesc" class="text-gray-700"></p>
+        <div>
+          <label class="block font-bold text-gray-700 mb-1">New Number</label>
+          <input type="text" id="syncDupResolveNumberInput" class="w-full font-mono font-bold border border-gray-300 rounded-xl px-3 py-2 text-xs" />
+        </div>
+        <button type="button" id="btnUseSuggestedDupNumber" class="hidden text-[11px] font-bold text-[#1B6B3A] underline"></button>
+        <div id="syncDupResolveError" class="hidden text-[11px] font-semibold text-[#C62828]"></div>
+      </div>
+      <div class="p-4 bg-gray-50 border-t border-gray-200 flex justify-end gap-2">
+        <button type="button" class="btn-close-modal px-4 py-2 bg-gray-200 text-gray-700 rounded-lg text-xs font-semibold">Cancel</button>
+        <button type="button" id="btnConfirmDupResolve" class="px-5 py-2 bg-[#1B6B3A] hover:bg-[#14522C] text-white rounded-lg text-xs font-bold">Save New Number</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Central Sync: Number Taken During Save Modal -->
+  <div id="syncTakenNumberModal" class="hidden fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-2xl max-w-md w-full overflow-hidden">
+      <div class="bg-[#8B1527] text-white px-5 py-3 flex justify-between items-center">
+        <h3 class="font-bold text-sm">Number Already Taken</h3>
+        <button type="button" class="btn-close-modal text-white/80 hover:text-white text-lg">✕</button>
+      </div>
+      <div class="p-4 space-y-3 text-xs">
+        <p id="syncTakenNumberMessage" class="text-gray-700 leading-relaxed"></p>
+      </div>
+      <div class="p-4 bg-gray-50 border-t border-gray-200 flex justify-end gap-2">
+        <button type="button" class="btn-close-modal px-4 py-2 bg-gray-200 text-gray-700 rounded-lg text-xs font-semibold">Cancel</button>
+        <button type="button" id="btnTakenUseNext" class="px-5 py-2 bg-[#1B6B3A] hover:bg-[#14522C] text-white rounded-lg text-xs font-bold">Use Next Free</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Central Sync: Unconfirmed Offline Share Guard Modal -->
+  <div id="syncOfflineShareModal" class="hidden fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-2xl max-w-md w-full overflow-hidden">
+      <div class="bg-amber-700 text-white px-5 py-3 flex justify-between items-center">
+        <h3 class="font-bold text-sm">Number not confirmed yet</h3>
+        <button type="button" class="btn-close-modal text-white/80 hover:text-white text-lg">✕</button>
+      </div>
+      <div class="p-4 space-y-3 text-xs">
+        <p id="syncOfflineShareMessage" class="text-gray-700 leading-relaxed">
+          This bill was saved offline with a provisional number. Go online to confirm its number before sharing, or share anyway.
+        </p>
+      </div>
+      <div class="p-4 bg-gray-50 border-t border-gray-200 flex justify-end gap-2">
+        <button type="button" class="btn-close-modal px-4 py-2 bg-gray-200 text-gray-700 rounded-lg text-xs font-semibold">Cancel</button>
+        <button type="button" id="btnOfflineShareAnyway" class="px-4 py-2 bg-[#8B1527] hover:bg-[#5E0B19] text-white rounded-lg text-xs font-bold">Share anyway</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Toast Notification Container -->
   <div id="toastContainer"></div>
 
@@ -1713,6 +1958,15 @@
   <script src="js/billRenderer.js"></script>
   <script src="js/geminiService.js"></script>
   <script src="js/shortcuts.js"></script>
+  <script src="vendor/firebase-sync.bundle.js"></script>
+  <script src="js/sync/syncModels.js"></script>
+  <script src="js/sync/lwwResolver.js"></script>
+  <script src="js/sync/syncNumberingCoordinator.js"></script>
+  <script src="js/sync/syncStore.js"></script>
+  <script src="js/sync/syncUiHelpers.js"></script>
+  <script src="js/sync/syncEngine.js"></script>
+  <script src="js/sync/firestoreRemoteStore.js"></script>
+  <script src="js/sync/syncController.js"></script>
   <script src="js/app.js"></script>
 
 </body>

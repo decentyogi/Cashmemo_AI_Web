@@ -13,6 +13,9 @@
   const LedgerLogic = window.CashmemoLedgerLogic;
   const HistoryLogic = window.CashmemoHistoryLogic;
   const NotesLogic = window.CashmemoNotesLogic;
+  const SyncController = window.CashmemoSyncController;
+  const SyncModels = window.CashmemoSyncModels;
+  const SyncUiHelpers = window.CashmemoSyncUiHelpers;
 
   // =========================================================================
   // Application State
@@ -79,7 +82,16 @@
     settingsBaseline: null,
     settingsDraft: null,
     pendingSettingsExitAction: null,
-    pendingReplaceBackupJson: ''
+    pendingReplaceBackupJson: '',
+    syncUiState: SyncUiHelpers ? SyncUiHelpers.createDefaultCentralSyncUiState() : { syncEnabled: false },
+    numberTouchedByUser: false,
+    remoteEditorBanner: null,
+    pendingResolveConflictId: null,
+    pendingTakenResult: null,
+    pendingTakenPayload: null,
+    pendingTakenDeliveringId: null,
+    pendingTakenAndPrint: false,
+    pendingOfflineShareAction: null
   };
 
   let confirmCallback = null;
@@ -194,7 +206,17 @@
       closeNoteEditorWithGuard();
       return true;
     }
+    const ftModal = $('#firstTimeSyncModal');
+    if (ftModal && !ftModal.classList.contains('hidden')) {
+      if (SyncController) SyncController.closeFirstTimeSetup();
+      else ftModal.classList.add('hidden');
+      return true;
+    }
     const order = [
+      'syncOfflineShareModal',
+      'syncTakenNumberModal',
+      'syncDuplicateResolveModal',
+      'syncConflictsModal',
       'replaceConfirmModal',
       'unsavedSettingsModal',
       'todoEditorModal',
@@ -637,6 +659,8 @@
 
     updatePaymentMethodUi();
     updateTierUi();
+    updateEditorNumberSyncRow();
+    renderRemoteEditorBanner();
   }
 
   function recalculateTotalsAndRender() {
@@ -1529,6 +1553,16 @@
     state.notes = String(draft.notes || '');
   }
 
+  function syncLiveNumberForNewDraft() {
+    if (!SyncController || !SyncController.isEnabled() || state.currentMemoId || state.numberTouchedByUser) return;
+    const ui = SyncController.getUiState ? SyncController.getUiState() : state.syncUiState;
+    const isOrder = state.memoType === 'ORDER';
+    const liveNum = isOrder ? (Number(ui?.liveNextOrderNumber) || 0) : (Number(ui?.liveNextMemoNumber) || 0);
+    if (liveNum > 0) {
+      state.memoNumber = String(liveNum);
+    }
+  }
+
   function syncInputsFromState() {
     const profile = DB.getBusinessProfile();
     updateEditorHeader();
@@ -1585,6 +1619,10 @@
       state.notes = '';
     }
 
+    state.numberTouchedByUser = false;
+    state.remoteEditorBanner = null;
+    syncLiveNumberForNewDraft();
+
     let rememberedTierApplied = null;
     if (prefillCustomer) {
       const remembered = findLastTierForCustomer(state.customerName, state.customerMobile);
@@ -1614,6 +1652,8 @@
     } else {
       state.memoType = targetType;
     }
+    state.numberTouchedByUser = false;
+    syncLiveNumberForNewDraft();
     syncInputsFromState();
     recalculateTotalsAndRender();
   }
@@ -1694,6 +1734,9 @@
       state.notes = String(memo.notes || '');
     }
 
+    state.numberTouchedByUser = false;
+    state.remoteEditorBanner = null;
+    syncLiveNumberForNewDraft();
     syncInputsFromState();
     renderItemsTable();
     recalculateTotalsAndRender();
@@ -1709,6 +1752,9 @@
     if (EditorLogic) {
       applyDraftObjectToState(EditorLogic.createDeliverOrderDraft(order, profile, getTodayFormatted()));
     }
+    state.numberTouchedByUser = false;
+    state.remoteEditorBanner = null;
+    syncLiveNumberForNewDraft();
     syncInputsFromState();
     renderItemsTable();
     recalculateTotalsAndRender();
@@ -1734,6 +1780,8 @@
     state.dueDate = isOrder ? String(memo.dueDate || '') : '';
     state.isWholesale = Boolean(memo.isWholesale);
     state.userOverrodeTier = false;
+    state.numberTouchedByUser = false;
+    state.remoteEditorBanner = null;
     state.lastAutoAppliedTierKey = '';
     state.activeItemIndex = 0;
     state.isReorderMode = false;
@@ -1855,28 +1903,111 @@
 
     try {
       const deliveringId = !isOrder ? state.deliveringOrderId : null;
+      if (SyncController && SyncController.isEnabled()) {
+        return await claimAndSaveWithSync(payload, deliveringId, andPrint, calc);
+      }
       const saved = await DB.saveMemo(payload, deliveringId);
-      updateLedgerTabCounts();
-      if (state.currentView === 'ledger' && state.ledgerTab === 'customers') {
-        renderCustomerList();
-      }
-      showToast(`${isOrder ? 'Order' : 'Memo'} #${saved.memoNumber} saved successfully`, 'success');
-      if (andPrint) {
-        renderSlipPreview(calc);
-        setTimeout(() => {
-          window.print();
-          resetBlankMemo();
-        }, 80);
-      } else {
-        state.historyTab = isOrder ? 'orders' : 'sales';
-        resetBlankMemo();
-        switchView('history', state.ledgerTab, { replaceHistory: true });
-      }
+      finalizeSavedMemo({ saved, isOrder, andPrint, calc });
       return saved;
     } catch (e) {
       showToast(`Failed to save ${isOrder ? 'order' : 'memo'}: ${e.message}`, 'error');
       return null;
     }
+  }
+
+  function finalizeSavedMemo({ saved, isOrder, andPrint, calc, customToast = '' }) {
+    updateLedgerTabCounts();
+    if (state.currentView === 'ledger' && state.ledgerTab === 'customers') {
+      renderCustomerList();
+    }
+    showToast(
+      customToast || `${isOrder ? 'Order' : 'Memo'} #${saved.memoNumber} saved successfully`,
+      'success'
+    );
+    if (andPrint) {
+      renderSlipPreview(calc);
+      setTimeout(() => {
+        window.print();
+        resetBlankMemo();
+      }, 80);
+    } else {
+      state.historyTab = isOrder ? 'orders' : 'sales';
+      resetBlankMemo();
+      switchView('history', state.ledgerTab, { replaceHistory: true });
+    }
+  }
+
+  async function claimAndSaveWithSync(payload, deliveringId, andPrint, calc, modeOverride = null) {
+    const isOrder = Domain.parseMemoType(payload.memoType) === 'ORDER';
+    const series = SyncModels ? SyncModels.seriesForMemo(payload) : (isOrder ? 'order' : 'cash');
+    const ui = state.syncUiState || SyncController.getUiState();
+    const liveNext = series === 'order' ? (Number(ui?.liveNextOrderNumber) || 101) : (Number(ui?.liveNextMemoNumber) || 1001);
+    const parsedTyped = SyncModels ? SyncModels.parseNumericMemoNumber(payload.memoNumber) : (Number(String(payload.memoNumber || '').replace(/\D+/g, '')) || null);
+
+    let mode = modeOverride;
+    if (!mode) {
+      if (state.currentMemoId) {
+        mode = { type: 'KEEP' };
+      } else if (state.numberTouchedByUser && parsedTyped) {
+        mode = { type: 'EXACT', number: parsedTyped };
+      } else {
+        mode = { type: 'AUTO' };
+      }
+    }
+
+    const expectedUiNumber = parsedTyped || liveNext;
+    const res = await SyncController.claimNumberAndSave({
+      bill: payload,
+      series,
+      mode,
+      expectedUiNumber,
+      linkedOrderId: deliveringId
+    });
+
+    if (res.kind === 'TAKEN') {
+      state.pendingTakenResult = res;
+      state.pendingTakenPayload = payload;
+      state.pendingTakenDeliveringId = deliveringId;
+      state.pendingTakenAndPrint = andPrint;
+      const docLabel = isOrder ? 'Order' : 'Cash Memo';
+      if ($('#syncTakenNumberMessage')) {
+        $('#syncTakenNumberMessage').textContent =
+          `${docLabel} #${res.requested} was just taken on another device. Save using next free #${res.suggestion} instead?`;
+      }
+      if ($('#btnTakenUseNext')) {
+        $('#btnTakenUseNext').textContent = `Use #${res.suggestion}`;
+      }
+      openModal('syncTakenNumberModal');
+      return null;
+    }
+
+    if (res.kind === 'FAILED') {
+      showToast(res.reason || `Failed to save ${isOrder ? 'order' : 'memo'}`, 'error');
+      return null;
+    }
+
+    if (res.kind === 'OFFLINE') {
+      finalizeSavedMemo({
+        saved: res.bill,
+        isOrder,
+        andPrint,
+        calc,
+        customToast: `Saved offline as provisional #${res.number}`
+      });
+      return res.bill;
+    }
+
+    const toastMsg = res.wasBumped
+      ? `#${expectedUiNumber} was taken — saved as #${res.number}`
+      : `${isOrder ? 'Order' : 'Memo'} #${res.number} saved & synced`;
+    finalizeSavedMemo({
+      saved: res.bill,
+      isOrder,
+      andPrint,
+      calc,
+      customToast: toastMsg
+    });
+    return res.bill;
   }
 
   // =========================================================================
@@ -2976,6 +3107,22 @@
     });
   }
 
+  function renderHistorySyncBadgeHtml(memo) {
+    if (!SyncController || !SyncController.isEnabled()) {
+      const synced = memo.isSynced !== false;
+      return `<span class="history-sync-slot text-[10px] shrink-0 ${synced ? 'text-[#1B6B3A]' : 'text-gray-500'}">${synced ? 'Synced' : 'Offline'}</span>`;
+    }
+    const metaUi = state.syncUiState?.billMetaById?.[String(memo.id)];
+    const badge = metaUi?.badge || 'SYNCED';
+    if (badge === 'DUPLICATE') {
+      return `<button type="button" data-conflict-bill-id="${escapeHtml(memo.id)}" class="btn-hist-resolve-conflict px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#FFF1F2] text-[#C62828] border border-red-200 hover:bg-red-100 shrink-0" title="Resolve duplicate bill number">Duplicate number</button>`;
+    }
+    if (badge === 'PENDING') {
+      return `<span class="history-sync-slot px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900 shrink-0">Pending sync</span>`;
+    }
+    return `<span class="history-sync-slot px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#E6F4EA] text-[#1B6B3A] shrink-0">Synced</span>`;
+  }
+
   function renderSalesHistoryList(filteredMemos, ddMmYyyy, query) {
     const container = $('#historyListContainer');
     if (!container) return;
@@ -3031,7 +3178,6 @@
           const eff = Domain.withEffectiveAmounts(m);
           const totalPayable = Domain.round2((Number(eff.grandTotal) || 0) + (Number(eff.previousDues) || 0));
           const hasDue = Domain.hasEffectivePendingDue(eff);
-          const synced = m.isSynced !== false;
           const itemsSummary = (Array.isArray(m.items) ? m.items : [])
             .map(it => `${it.description || ''} (${it.quantity !== undefined ? it.quantity : it.qty})`)
             .filter(Boolean)
@@ -3053,7 +3199,7 @@
             </div>
             <div class="flex items-center justify-between gap-2">
               <span class="text-xs font-semibold text-[#1F1A1C] truncate">${escapeHtml(partyLine)}</span>
-              <span class="history-sync-slot text-[10px] shrink-0 ${synced ? 'text-[#1B6B3A]' : 'text-gray-500'}">${synced ? 'Synced' : 'Offline'}</span>
+              ${renderHistorySyncBadgeHtml(m)}
             </div>
             ${itemsSummary ? `<div class="text-[11px] text-[#6B5F63] truncate">${escapeHtml(itemsSummary)}</div>` : ''}
             <div class="flex justify-end items-center gap-1 pt-0.5 text-[11px]">
@@ -3067,12 +3213,16 @@
             </div>
           `;
 
+          card.querySelector('.btn-hist-resolve-conflict')?.addEventListener('click', (e) => {
+            e.stopPropagation();
+            openConflictResolveModal(m.id);
+          });
           card.querySelector('.btn-hist-edit').addEventListener('click', () => loadMemoIntoEditor(m));
           card.querySelector('.btn-hist-dup').addEventListener('click', () => duplicateMemoToEditor(m));
-          card.querySelector('.btn-hist-print').addEventListener('click', () => printMemoDocument(m));
-          card.querySelector('.btn-hist-jpeg').addEventListener('click', () => exportBillJpegWithToast(m));
-          card.querySelector('.btn-hist-pdf').addEventListener('click', () => exportBillPdfWithToast(m));
-          card.querySelector('.btn-hist-text').addEventListener('click', () => shareBillTextSummary(m));
+          card.querySelector('.btn-hist-print').addEventListener('click', () => guardUnconfirmedShare(m, () => printMemoDocument(m)));
+          card.querySelector('.btn-hist-jpeg').addEventListener('click', () => guardUnconfirmedShare(m, () => exportBillJpegWithToast(m)));
+          card.querySelector('.btn-hist-pdf').addEventListener('click', () => guardUnconfirmedShare(m, () => exportBillPdfWithToast(m)));
+          card.querySelector('.btn-hist-text').addEventListener('click', () => guardUnconfirmedShare(m, () => shareBillTextSummary(m)));
           card.querySelector('.btn-hist-del').addEventListener('click', () => confirmDeleteHistoryMemo(m));
           listBody.appendChild(card);
         });
@@ -3107,7 +3257,6 @@
         .map(it => `${it.description || ''} (${it.quantity !== undefined ? it.quantity : it.qty})`)
         .filter(Boolean)
         .join(', ');
-      const synced = order.isSynced !== false;
       const bal = Number(order.balanceDue) || 0;
       const adv = Number(order.paidAmount) || 0;
       const deliveryHtml = order.dueDate
@@ -3129,7 +3278,7 @@
           <span class="text-xs font-semibold text-[#1F1A1C] truncate">${escapeHtml(partyLine)}</span>
           <div class="flex items-center gap-2 shrink-0">
             ${deliveryHtml}
-            <span class="history-sync-slot text-[10px] ${synced ? 'text-[#1B6B3A]' : 'text-gray-500'}">${synced ? 'Synced' : 'Offline'}</span>
+            ${renderHistorySyncBadgeHtml(order)}
           </div>
         </div>
         <div class="flex flex-wrap items-center justify-between gap-2">
@@ -3156,12 +3305,16 @@
         </div>
       `;
 
+      card.querySelector('.btn-hist-resolve-conflict')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openConflictResolveModal(order.id);
+      });
       card.querySelector('.btn-ord-deliver')?.addEventListener('click', () => startDeliverOrder(order));
       card.querySelector('.btn-ord-edit').addEventListener('click', () => loadMemoIntoEditor(order));
       card.querySelector('.btn-ord-dup').addEventListener('click', () => duplicateMemoToEditor(order));
-      card.querySelector('.btn-ord-print').addEventListener('click', () => printMemoDocument(order));
-      card.querySelector('.btn-ord-jpeg').addEventListener('click', () => exportBillJpegWithToast(order));
-      card.querySelector('.btn-ord-pdf').addEventListener('click', () => exportBillPdfWithToast(order));
+      card.querySelector('.btn-ord-print').addEventListener('click', () => guardUnconfirmedShare(order, () => printMemoDocument(order)));
+      card.querySelector('.btn-ord-jpeg').addEventListener('click', () => guardUnconfirmedShare(order, () => exportBillJpegWithToast(order)));
+      card.querySelector('.btn-ord-pdf').addEventListener('click', () => guardUnconfirmedShare(order, () => exportBillPdfWithToast(order)));
       card.querySelector('.btn-ord-del').addEventListener('click', () => confirmDeleteHistoryMemo(order));
       container.appendChild(card);
     });
@@ -3843,15 +3996,409 @@
     else bar.classList.add('hidden');
   }
 
-  function setSettingsSectionOpen(secKey, open) {
-    const idMap = {
-      shop: 'secShopBody',
-      upi: 'secUpiBody',
-      ai: 'secAiBody',
-      server: 'secServerBody',
-      backup: 'secBackupBody'
+  // =========================================================================
+  // Central Sync UI Helpers & Controllers
+  // =========================================================================
+  const SETTINGS_SECTION_BODIES = {
+    shop: 'secShopBody',
+    upi: 'secUpiBody',
+    centralSync: 'secCentralSyncBody',
+    ai: 'secAiBody',
+    server: 'secServerBody',
+    backup: 'secBackupBody'
+  };
+
+  let takenNumberHintTimer = null;
+  let wasFirstTimeModalOpen = false;
+  let lastDryRunApplied = null;
+
+  function renderSyncStatusChip() {
+    const chip = $('#syncStatusChip');
+    const dot = $('#syncStatusChipDot');
+    const labelEl = $('#syncStatusChipLabel');
+    if (!chip || !labelEl) return;
+
+    const ui = state.syncUiState;
+    const spec = SyncUiHelpers ? SyncUiHelpers.resolveChipSpec(ui) : { visible: false };
+    if (!SyncController || !spec.visible) {
+      chip.classList.add('hidden');
+      return;
+    }
+
+    chip.classList.remove('hidden');
+    labelEl.textContent = spec.label || 'Synced';
+    if (dot) {
+      dot.textContent = spec.kind === 'ATTENTION' ? '⚠' : (spec.kind === 'SYNCING' ? '⏳' : '☁');
+    }
+    const toneClasses = {
+      green: 'bg-emerald-500/25 hover:bg-emerald-500/35 text-white border-emerald-200/40',
+      amber: 'bg-amber-400/25 hover:bg-amber-400/35 text-white border-amber-200/50',
+      red: 'bg-red-500/35 hover:bg-red-500/45 text-white border-red-200/60',
+      neutral: 'bg-white/15 hover:bg-white/25 text-white border-white/25'
     };
-    const body = document.getElementById(idMap[secKey]);
+    const toneCls = toneClasses[spec.tone] || toneClasses.neutral;
+    chip.className = `inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-full text-[11px] font-bold border transition-colors max-w-[150px] truncate ${toneCls}`;
+  }
+
+  function renderCentralSyncSettingsSection() {
+    const ui = state.syncUiState || (SyncUiHelpers ? SyncUiHelpers.createDefaultCentralSyncUiState() : {});
+    if ($('#centralSyncSecSummary') && SyncUiHelpers) {
+      $('#centralSyncSecSummary').textContent = SyncUiHelpers.resolveSectionSummary(ui);
+    }
+    if ($('#chkCentralSyncEnabled')) {
+      $('#chkCentralSyncEnabled').checked = Boolean(ui.syncEnabled);
+    }
+    if ($('#cfgFirebaseProjectBadge')) {
+      $('#cfgFirebaseProjectBadge').textContent = ui.hasFirebaseConfig
+        ? `Project: ${ui.firebaseProjectId} (saved in this browser only)`
+        : 'Not configured (saved in this browser only)';
+    }
+    const cfgInput = $('#cfgFirebaseConfigInput');
+    if (cfgInput && document.activeElement !== cfgInput && !cfgInput.value.trim() && ui.firebaseConfig) {
+      cfgInput.value = JSON.stringify(ui.firebaseConfig, null, 2);
+    }
+
+    const acctSec = $('#centralSyncAccountSection');
+    if (acctSec) acctSec.classList.toggle('hidden', !ui.syncEnabled);
+
+    const isSignedIn = ui.auth?.kind === 'SIGNED_IN';
+    if ($('#centralSyncSignedOutBox')) $('#centralSyncSignedOutBox').classList.toggle('hidden', isSignedIn);
+    if ($('#centralSyncSignedInBox')) $('#centralSyncSignedInBox').classList.toggle('hidden', !isSignedIn);
+
+    const errEl = $('#syncSignInError');
+    if (errEl) {
+      errEl.textContent = ui.signInError || '';
+      errEl.classList.toggle('hidden', !ui.signInError);
+    }
+    const btnSignIn = $('#btnCentralSyncSignIn');
+    if (btnSignIn) {
+      btnSignIn.disabled = Boolean(ui.isSigningIn);
+      btnSignIn.textContent = ui.isSigningIn ? 'Signing in…' : 'Sign in & connect';
+    }
+
+    if (isSignedIn) {
+      if ($('#syncSignedInEmail')) $('#syncSignedInEmail').textContent = ui.auth.email || '';
+      if ($('#syncPlainStatusLine') && SyncUiHelpers) {
+        $('#syncPlainStatusLine').textContent = SyncUiHelpers.resolvePlainStatusLine(ui);
+      }
+      if ($('#syncLastSyncedLabel') && SyncUiHelpers) {
+        $('#syncLastSyncedLabel').textContent = SyncUiHelpers.formatSyncTimestamp(ui.lastSyncAt);
+      }
+      if ($('#syncPendingCountLabel')) {
+        $('#syncPendingCountLabel').textContent = String(ui.pendingCount || 0);
+      }
+      const btnNow = $('#btnCentralSyncNow');
+      if (btnNow) {
+        btnNow.disabled = Boolean(ui.isManualSyncing || ui.connection === 'OFFLINE');
+        btnNow.textContent = ui.isManualSyncing ? 'Syncing…' : 'Sync now';
+      }
+    }
+
+    const conflicts = Array.isArray(ui.conflicts) ? ui.conflicts : [];
+    const banner = $('#centralSyncConflictsBanner');
+    if (banner) {
+      banner.classList.toggle('hidden', !(ui.syncEnabled && conflicts.length > 0));
+      if ($('#centralSyncConflictsSummary') && conflicts.length > 0) {
+        $('#centralSyncConflictsSummary').textContent =
+          `${conflicts.length} duplicate bill ${conflicts.length === 1 ? 'number needs' : 'numbers need'} attention`;
+      }
+    }
+  }
+
+  function formatSyncCountsLines(counts) {
+    if (!counts) return '';
+    return [
+      `Bills & Orders: ${Number(counts.bills) || 0}`,
+      `Customers: ${Number(counts.customers) || 0}`,
+      `Plant Rates: ${Number(counts.plantRates) || 0}`,
+      `Payments: ${Number(counts.payments) || 0}`,
+      `Notes: ${Number(counts.notes) || 0}`,
+      `Tasks: ${Number(counts.todos) || 0}`
+    ].map(line => `<div>${escapeHtml(line)}</div>`).join('');
+  }
+
+  function renderFirstTimeSyncModal() {
+    const modal = $('#firstTimeSyncModal');
+    if (!modal) return;
+    const ui = state.syncUiState;
+    const shouldShow = Boolean(ui?.showFirstTimeModal);
+    modal.classList.toggle('hidden', !shouldShow);
+    if (!shouldShow) {
+      wasFirstTimeModalOpen = false;
+      lastDryRunApplied = null;
+      return;
+    }
+
+    if (!wasFirstTimeModalOpen) {
+      wasFirstTimeModalOpen = true;
+      lastDryRunApplied = null;
+      if ($('#firstTimeSyncResult')) $('#firstTimeSyncResult').classList.add('hidden');
+    }
+
+    const statusEl = $('#firstTimeDryRunStatus');
+    const countsBox = $('#firstTimeCountsBox');
+    if (ui.isLoadingDryRun) {
+      if (statusEl) statusEl.textContent = 'Checking how many records exist on this device and in the cloud…';
+      if (countsBox) countsBox.classList.add('hidden');
+    } else if (ui.dryRun) {
+      if (statusEl) statusEl.textContent = 'Compare record counts below and choose how to connect this device:';
+      if (countsBox) countsBox.classList.remove('hidden');
+      if ($('#firstTimeLocalCounts')) $('#firstTimeLocalCounts').innerHTML = formatSyncCountsLines(ui.dryRun.localCounts);
+      if ($('#firstTimeCloudCounts')) $('#firstTimeCloudCounts').innerHTML = formatSyncCountsLines(ui.dryRun.remoteCounts);
+
+      const remoteTotal = (ui.dryRun.remoteCounts?.bills || 0) + (ui.dryRun.remoteCounts?.customers || 0);
+      const warnEl = $('#firstTimeUploadWarning');
+      if (warnEl) {
+        if (remoteTotal > 0) {
+          warnEl.textContent = 'Cloud already contains shared records. Uploading may overwrite or collide unless you choose Download & merge.';
+          warnEl.classList.remove('hidden');
+        } else {
+          warnEl.classList.add('hidden');
+        }
+      }
+      if (lastDryRunApplied !== ui.dryRun) {
+        lastDryRunApplied = ui.dryRun;
+        if (remoteTotal === 0 && $('#radioFirstTimeUpload')) {
+          $('#radioFirstTimeUpload').checked = true;
+        } else if ($('#radioFirstTimeJoin')) {
+          $('#radioFirstTimeJoin').checked = true;
+        }
+      }
+    }
+
+    const errText = ui.dryRunError || ui.firstTimeError || '';
+    const errEl = $('#firstTimeSyncError');
+    if (errEl) {
+      errEl.textContent = errText;
+      errEl.classList.toggle('hidden', !errText);
+    }
+
+    const btnConfirm = $('#btnConfirmFirstTimeSync');
+    if (btnConfirm) {
+      btnConfirm.disabled = Boolean(ui.isLoadingDryRun || ui.isRunningFirstTime || !ui.dryRun);
+      btnConfirm.textContent = ui.isRunningFirstTime ? 'Starting sync…' : 'Confirm & Start Sync';
+    }
+  }
+
+  function renderSyncConflictsModal() {
+    const modal = $('#syncConflictsModal');
+    const listEl = $('#syncConflictsList');
+    if (!modal || !listEl || modal.classList.contains('hidden')) return;
+
+    const conflicts = state.syncUiState?.conflicts || [];
+    if (conflicts.length === 0) {
+      closeModal('syncConflictsModal');
+      return;
+    }
+
+    listEl.innerHTML = '';
+    conflicts.forEach(c => {
+      const seriesLabel = c.series === 'order' ? 'Order' : 'Memo';
+      const otherNote = c.otherCustomerName || c.otherDate
+        ? `Matches ${c.otherCustomerName || 'another bill'} (${c.otherDate || ''})`
+        : 'Another device claimed this number first.';
+      const card = document.createElement('div');
+      card.className = 'p-3 rounded-xl border border-red-200 bg-[#FFFDF9] space-y-2';
+      card.innerHTML = `
+        <div class="flex items-center justify-between gap-2">
+          <div class="font-bold text-[#8B1527]">${escapeHtml(seriesLabel)} #${escapeHtml(c.memoNumber)}</div>
+          <div class="font-mono font-bold text-[#1F1A1C]">${escapeHtml(formatInr(c.grandTotal || 0, false))}</div>
+        </div>
+        <div class="text-[11px] text-[#1F1A1C]">${escapeHtml(c.customerName || 'Walk-in Customer')} • ${escapeHtml(c.date || '')}</div>
+        <div class="text-[11px] text-[#C62828] font-medium">${escapeHtml(otherNote)}</div>
+        <div class="flex items-center justify-end gap-2 pt-1">
+          <button type="button" class="btn-conflict-keep px-2.5 py-1 rounded-lg border border-gray-300 bg-white hover:bg-gray-50 text-gray-700 font-semibold text-[11px]">Keep as is</button>
+          <button type="button" class="btn-conflict-choose px-3 py-1 rounded-lg bg-[#8B1527] hover:bg-[#5E0B19] text-white font-bold text-[11px]">Choose new number</button>
+        </div>
+      `;
+      card.querySelector('.btn-conflict-keep').addEventListener('click', () => {
+        SyncController?.keepConflictAsIs(c.billId);
+        renderHistoryView();
+      });
+      card.querySelector('.btn-conflict-choose').addEventListener('click', () => {
+        closeModal('syncConflictsModal');
+        openConflictResolveModal(c.billId);
+      });
+      listEl.appendChild(card);
+    });
+  }
+
+  function openConflictResolveModal(billId) {
+    const conflicts = state.syncUiState?.conflicts || [];
+    const conflict = conflicts.find(c => String(c.billId) === String(billId));
+    const memo = DB.getMemoById(billId);
+    if (!conflict && !memo) return;
+
+    state.pendingResolveConflictId = String(billId);
+    const numStr = conflict ? conflict.memoNumber : String(memo.memoNumber || '');
+    const isOrder = conflict ? conflict.series === 'order' : Domain.parseMemoType(memo.memoType) === 'ORDER';
+    const liveNext = isOrder ? (state.syncUiState?.liveNextOrderNumber || 101) : (state.syncUiState?.liveNextMemoNumber || 1001);
+    const suggested = conflict?.suggestedNumber || Math.max(liveNext, (Number(numStr) || 0) + 1);
+
+    if ($('#syncDupResolveDesc')) {
+      $('#syncDupResolveDesc').textContent =
+        `${isOrder ? 'Order' : 'Memo'} #${numStr} for ${conflict?.customerName || memo?.customerName || 'Walk-in'} collided with another device. Enter a free number below:`;
+    }
+    if ($('#syncDupResolveNumberInput')) $('#syncDupResolveNumberInput').value = String(suggested);
+    const sugBtn = $('#btnUseSuggestedDupNumber');
+    if (sugBtn) {
+      sugBtn.textContent = `Use suggested next free: #${suggested}`;
+      sugBtn.dataset.suggested = String(suggested);
+      sugBtn.classList.remove('hidden');
+    }
+    if ($('#syncDupResolveError')) $('#syncDupResolveError').classList.add('hidden');
+    openModal('syncDuplicateResolveModal');
+  }
+
+  function updateEditorNumberSyncRow() {
+    const row = $('#editorNumberSyncRow');
+    if (!row) return;
+    const syncOn = Boolean(SyncController && SyncController.isEnabled());
+    row.classList.toggle('hidden', !syncOn);
+    if (!syncOn) return;
+
+    const ui = state.syncUiState || SyncController.getUiState();
+    const isOrder = state.memoType === 'ORDER';
+    const liveNext = isOrder ? (Number(ui?.liveNextOrderNumber) || 101) : (Number(ui?.liveNextMemoNumber) || 1001);
+    const snapBtn = $('#btnSnapToLiveNumber');
+    if (snapBtn) {
+      const showSnap = !state.currentMemoId && state.numberTouchedByUser && String(state.memoNumber || '').trim() !== String(liveNext);
+      snapBtn.classList.toggle('hidden', !showSnap);
+      if (showSnap) {
+        snapBtn.textContent = `↻ Next free: #${liveNext} - live`;
+        snapBtn.dataset.liveNum = String(liveNext);
+      }
+    }
+
+    const offlineBadge = $('#editorOfflineUnconfirmedBadge');
+    if (offlineBadge) {
+      const unconfirmed = Boolean(state.currentMemoId && SyncController.isUnconfirmedBill(state.currentMemoId));
+      offlineBadge.classList.toggle('hidden', !unconfirmed);
+    }
+
+    if (!state.numberTouchedByUser && $('#editorTakenNumberHint')) {
+      $('#editorTakenNumberHint').classList.add('hidden');
+    }
+  }
+
+  function scheduleCheckTakenNumberHint() {
+    if (takenNumberHintTimer) clearTimeout(takenNumberHintTimer);
+    const hintEl = $('#editorTakenNumberHint');
+    if (!SyncController || !SyncController.isEnabled()) {
+      if (hintEl) hintEl.classList.add('hidden');
+      return;
+    }
+    const rawNum = String($('#editorMemoNumber')?.value || state.memoNumber || '').trim();
+    const parsedNum = SyncModels ? SyncModels.parseNumericMemoNumber(rawNum) : (Number(rawNum.replace(/\D+/g, '')) || null);
+    if (!parsedNum) {
+      if (hintEl) hintEl.classList.add('hidden');
+      return;
+    }
+    const series = state.memoType === 'ORDER' ? 'order' : 'cash';
+    const excludeId = state.currentMemoId || null;
+
+    takenNumberHintTimer = setTimeout(async () => {
+      const owner = await SyncController.lookupConflictingBillOwner(series, parsedNum, excludeId);
+      const currentRaw = String($('#editorMemoNumber')?.value || '').trim();
+      if (currentRaw !== rawNum) return;
+      if (!hintEl) return;
+      if (!owner) {
+        hintEl.classList.add('hidden');
+        return;
+      }
+      const who = owner.customerName || 'another bill';
+      const when = owner.date ? ` (${owner.date})` : '';
+      hintEl.textContent = `#${parsedNum} is already used by ${who}${when}`;
+      hintEl.classList.remove('hidden');
+    }, 220);
+  }
+
+  function renderRemoteEditorBanner() {
+    const banner = $('#remoteMemoChangedBanner');
+    if (!banner) return;
+    const ev = state.remoteEditorBanner;
+    const active = Boolean(
+      SyncController &&
+      SyncController.isEnabled() &&
+      ev &&
+      state.currentMemoId &&
+      String(ev.billId) === String(state.currentMemoId)
+    );
+    banner.classList.toggle('hidden', !active);
+    if (!active) return;
+
+    const isDeleted = ev.kind === 'DELETED';
+    if ($('#remoteMemoBannerText')) {
+      $('#remoteMemoBannerText').textContent = isDeleted
+        ? 'This memo was deleted on another device.'
+        : 'This memo was changed on another device.';
+    }
+    if ($('#btnRemoteBannerLoad')) {
+      $('#btnRemoteBannerLoad').classList.toggle('hidden', isDeleted);
+    }
+    if ($('#btnRemoteBannerKeepMine')) {
+      $('#btnRemoteBannerKeepMine').textContent = isDeleted ? 'Keep my copy' : 'Keep mine';
+    }
+  }
+
+  function guardUnconfirmedShare(memo, onProceed) {
+    if (!SyncController || !SyncController.isEnabled() || !memo?.id || !SyncController.isUnconfirmedBill(memo.id)) {
+      onProceed();
+      return;
+    }
+    state.pendingOfflineShareAction = onProceed;
+    if ($('#syncOfflineShareMessage')) {
+      $('#syncOfflineShareMessage').textContent =
+        `Bill #${memo.memoNumber || ''} was saved offline and its number is not confirmed across devices yet. Sync online first or share anyway?`;
+    }
+    openModal('syncOfflineShareModal');
+  }
+
+  function handleSyncUiChange(nextUi) {
+    state.syncUiState = nextUi;
+    renderSyncStatusChip();
+    renderCentralSyncSettingsSection();
+    renderFirstTimeSyncModal();
+    renderSyncConflictsModal();
+
+    if (SyncController?.isEnabled() && !state.currentMemoId && !state.numberTouchedByUser) {
+      const prevNum = state.memoNumber;
+      syncLiveNumberForNewDraft();
+      if (state.memoNumber !== prevNum && $('#editorMemoNumber')) {
+        $('#editorMemoNumber').value = state.memoNumber;
+        updateEditorHeader();
+        renderSlipPreview();
+      }
+    } else {
+      updateEditorNumberSyncRow();
+    }
+
+    if (state.currentView === 'history') {
+      renderHistoryView();
+    }
+  }
+
+  function handleRemoteBillEvent(ev) {
+    if (!ev || !ev.billId) return;
+    if (state.currentMemoId && String(ev.billId) === String(state.currentMemoId)) {
+      if (ev.kind === 'UPDATED' || ev.kind === 'DELETED') {
+        state.remoteEditorBanner = ev;
+        renderRemoteEditorBanner();
+      }
+    }
+  }
+
+  function handleSyncDataChanged() {
+    updateLedgerTabCounts();
+    updateNavbarShopInfo();
+    if (state.currentView === 'history') renderHistoryView();
+    else if (state.currentView === 'ledger' && state.ledgerTab === 'customers') renderCustomerList();
+    else if (state.currentView === 'ledger' && state.ledgerTab === 'rates') renderRatesList();
+    else if (state.currentView === 'notes') renderNotesView();
+  }
+
+  function setSettingsSectionOpen(secKey, open) {
+    const body = document.getElementById(SETTINGS_SECTION_BODIES[secKey]);
     const toggle = document.querySelector(`.settings-sec-toggle[data-sec="${secKey}"]`);
     const chev = toggle?.querySelector('.settings-sec-chevron');
     if (!body) return;
@@ -3906,14 +4453,14 @@
     }
   }
 
-  function openSettingsView() {
-    // Only "Shop & bill" open at first
-    ['shop', 'upi', 'ai', 'server', 'backup'].forEach(k => setSettingsSectionOpen(k, k === 'shop'));
+  function openSettingsView(focusSection = 'shop') {
+    Object.keys(SETTINGS_SECTION_BODIES).forEach(k => setSettingsSectionOpen(k, k === focusSection));
     state.settingsBaseline = captureSettingsSnapshot();
     state.settingsDraft = { ...state.settingsBaseline };
     applySettingsDraftToDom(state.settingsDraft);
     updateSettingsSaveBar();
     refreshSettingsServerInfo();
+    renderCentralSyncSettingsSection();
   }
 
   function discardSettingsDraft() {
@@ -4569,8 +5116,32 @@
 
     $('#editorMemoNumber')?.addEventListener('input', (e) => {
       state.memoNumber = e.target.value;
+      state.numberTouchedByUser = true;
       updateEditorHeader();
       renderSlipPreview();
+      scheduleCheckTakenNumberHint();
+    });
+    $('#btnSnapToLiveNumber')?.addEventListener('click', () => {
+      state.numberTouchedByUser = false;
+      syncLiveNumberForNewDraft();
+      if ($('#editorMemoNumber')) $('#editorMemoNumber').value = state.memoNumber;
+      if ($('#editorTakenNumberHint')) $('#editorTakenNumberHint').classList.add('hidden');
+      updateEditorHeader();
+      renderSlipPreview();
+    });
+    $('#btnRemoteBannerKeepMine')?.addEventListener('click', () => {
+      state.remoteEditorBanner = null;
+      renderRemoteEditorBanner();
+    });
+    $('#btnRemoteBannerLoad')?.addEventListener('click', () => {
+      const bid = state.remoteEditorBanner?.billId;
+      state.remoteEditorBanner = null;
+      const latest = bid ? DB.getMemoById(bid) : null;
+      if (latest) {
+        loadMemoIntoEditor(latest);
+      } else {
+        renderRemoteEditorBanner();
+      }
     });
     $('#editorDate')?.addEventListener('input', (e) => {
       state.date = e.target.value;
@@ -4731,21 +5302,25 @@
       $('#shareLayoutClassic').className = 'py-2 px-3 rounded-xl font-semibold border border-gray-300 bg-white text-gray-700';
       $('#shareLayoutModern').className = 'py-2 px-3 rounded-xl font-bold border border-[#8B1527] bg-[#8B1527] text-white';
     });
+    const withEditorShareGuard = (fn) => {
+      const snap = { ...buildCurrentMemoSnapshot(), id: state.currentMemoId };
+      guardUnconfirmedShare(snap, () => fn(snap));
+    };
     $('#btnSharePrintMemo')?.addEventListener('click', () => {
       closeModal('shareSheetModal');
-      printMemoDocument(buildCurrentMemoSnapshot());
+      withEditorShareGuard((snap) => printMemoDocument(snap));
     });
     $('#btnShareAsJpeg')?.addEventListener('click', () => {
       closeModal('shareSheetModal');
-      exportBillJpegWithToast(buildCurrentMemoSnapshot());
+      withEditorShareGuard((snap) => exportBillJpegWithToast(snap));
     });
     $('#btnShareAsPdf')?.addEventListener('click', () => {
       closeModal('shareSheetModal');
-      exportBillPdfWithToast(buildCurrentMemoSnapshot());
+      withEditorShareGuard((snap) => exportBillPdfWithToast(snap));
     });
-    $('#btnShareTextSummary')?.addEventListener('click', async () => {
-      await shareBillTextSummary(buildCurrentMemoSnapshot());
+    $('#btnShareTextSummary')?.addEventListener('click', () => {
       closeModal('shareSheetModal');
+      withEditorShareGuard((snap) => shareBillTextSummary(snap));
     });
     $('#btnShareUpiQr')?.addEventListener('click', () => {
       const calc = getCalculation();
@@ -5407,10 +5982,189 @@
     document.querySelectorAll('.settings-sec-toggle').forEach(btn => {
       btn.addEventListener('click', () => {
         const key = btn.dataset.sec;
-        const idMap = { shop: 'secShopBody', upi: 'secUpiBody', ai: 'secAiBody', server: 'secServerBody', backup: 'secBackupBody' };
-        const body = document.getElementById(idMap[key]);
+        const body = document.getElementById(SETTINGS_SECTION_BODIES[key]);
         if (body) setSettingsSectionOpen(key, body.classList.contains('hidden'));
       });
+    });
+
+    // Central Sync (Firebase) Navbar Chip, Settings Controls & Modals
+    $('#syncStatusChip')?.addEventListener('click', () => {
+      switchView('settings');
+      if (state.currentView === 'settings') {
+        setSettingsSectionOpen('shop', false);
+        setSettingsSectionOpen('centralSync', true);
+        $('#secCentralSyncBody')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+    });
+
+    $('#chkCentralSyncEnabled')?.addEventListener('change', async (e) => {
+      if (!SyncController) return;
+      await SyncController.setEnabled(Boolean(e.target.checked));
+      if (!state.currentMemoId && !state.numberTouchedByUser) {
+        syncLiveNumberForNewDraft();
+        if ($('#editorMemoNumber')) $('#editorMemoNumber').value = state.memoNumber;
+        updateEditorHeader();
+        renderSlipPreview();
+      }
+    });
+
+    $('#btnToggleFirebaseConfig')?.addEventListener('click', () => {
+      $('#firebaseConfigBox')?.classList.toggle('hidden');
+    });
+
+    $('#btnSaveFirebaseConfig')?.addEventListener('click', async () => {
+      if (!SyncController) return;
+      const raw = String($('#cfgFirebaseConfigInput')?.value || '').trim();
+      const errEl = $('#cfgFirebaseConfigError');
+      const res = await SyncController.saveFirebaseConfig(raw);
+      if (!res.ok) {
+        if (errEl) {
+          errEl.textContent = res.error || 'Invalid Firebase Web App Config.';
+          errEl.classList.remove('hidden');
+        }
+        return;
+      }
+      if (errEl) errEl.classList.add('hidden');
+      $('#firebaseConfigBox')?.classList.add('hidden');
+      showToast(`Firebase project ${res.config.projectId} saved`, 'success');
+    });
+
+    $('#btnClearFirebaseConfig')?.addEventListener('click', () => {
+      showConfirmDialog({
+        title: 'Clear Firebase Config?',
+        message: 'Turns off Central Sync and removes Firebase config from this browser. All your local bills, customers, rates & notes remain untouched.',
+        okLabel: 'Clear Config',
+        okClass: 'bg-red-700 text-white',
+        onConfirm: async () => {
+          await SyncController?.clearFirebaseConfig();
+          if ($('#cfgFirebaseConfigInput')) $('#cfgFirebaseConfigInput').value = '';
+          showToast('Cleared Firebase config (local data kept)', 'info');
+        }
+      });
+    });
+
+    $('#btnToggleSyncPassword')?.addEventListener('click', () => {
+      const inp = $('#syncSignInPassword');
+      const btn = $('#btnToggleSyncPassword');
+      if (!inp || !btn) return;
+      const show = inp.type === 'password';
+      inp.type = show ? 'text' : 'password';
+      btn.textContent = show ? 'Hide' : 'Show';
+    });
+
+    $('#btnCentralSyncSignIn')?.addEventListener('click', async () => {
+      if (!SyncController) return;
+      const email = String($('#syncSignInEmail')?.value || '').trim();
+      const pw = String($('#syncSignInPassword')?.value || '');
+      const res = await SyncController.signIn(email, pw);
+      if (res.ok) {
+        if ($('#syncSignInPassword')) $('#syncSignInPassword').value = '';
+        showToast(`Signed in as ${res.email}`, 'success');
+      }
+    });
+
+    $('#btnCentralSyncSignOut')?.addEventListener('click', async () => {
+      await SyncController?.signOut();
+      showToast('Signed out of Central Sync', 'info');
+    });
+
+    $('#btnCentralSyncNow')?.addEventListener('click', async () => {
+      if (!SyncController) return;
+      const res = await SyncController.syncNow();
+      if (res.ok) {
+        showToast(res.appliedCount > 0 ? `Synced (${res.appliedCount} remote updates)` : 'Up to date', 'success');
+      } else {
+        showToast(res.error || 'Sync failed', 'error');
+      }
+    });
+
+    $('#btnOpenFirstTimeSetup')?.addEventListener('click', () => {
+      SyncController?.openFirstTimeSetup();
+    });
+
+    $('#btnCloseFirstTimeModal')?.addEventListener('click', () => SyncController?.closeFirstTimeSetup());
+    $('#btnCancelFirstTimeSync')?.addEventListener('click', () => SyncController?.closeFirstTimeSetup());
+    $('#btnConfirmFirstTimeSync')?.addEventListener('click', async () => {
+      if (!SyncController) return;
+      const selected = document.querySelector('input[name="firstTimeSyncMode"]:checked')?.value || 'JOIN';
+      const res = await SyncController.runFirstTimeSetup(selected);
+      if (res.ok) {
+        SyncController.closeFirstTimeSetup();
+        handleSyncDataChanged();
+        showToast(res.summary?.message || 'Central sync connected!', 'success');
+      }
+    });
+
+    $('#btnViewSyncConflicts')?.addEventListener('click', () => {
+      openModal('syncConflictsModal');
+      renderSyncConflictsModal();
+    });
+
+    $('#btnUseSuggestedDupNumber')?.addEventListener('click', () => {
+      const sug = $('#btnUseSuggestedDupNumber')?.dataset.suggested;
+      if (sug && $('#syncDupResolveNumberInput')) {
+        $('#syncDupResolveNumberInput').value = sug;
+      }
+    });
+
+    $('#btnConfirmDupResolve')?.addEventListener('click', async () => {
+      if (!SyncController || !state.pendingResolveConflictId) return;
+      const raw = String($('#syncDupResolveNumberInput')?.value || '').trim();
+      const parsedNum = SyncModels ? SyncModels.parseNumericMemoNumber(raw) : (Number(raw.replace(/\D+/g, '')) || null);
+      const errEl = $('#syncDupResolveError');
+      if (!parsedNum) {
+        if (errEl) {
+          errEl.textContent = 'Enter a positive whole number.';
+          errEl.classList.remove('hidden');
+        }
+        return;
+      }
+      const res = await SyncController.resolveConflict(state.pendingResolveConflictId, parsedNum);
+      if (res.kind === 'TAKEN') {
+        if (errEl) {
+          errEl.textContent = `#${res.requested} is also taken. Suggested next free: #${res.suggestion}`;
+          errEl.classList.remove('hidden');
+        }
+        if ($('#btnUseSuggestedDupNumber')) {
+          $('#btnUseSuggestedDupNumber').textContent = `Use suggested next free: #${res.suggestion}`;
+          $('#btnUseSuggestedDupNumber').dataset.suggested = String(res.suggestion);
+        }
+        return;
+      }
+      if (res.kind === 'FAILED') {
+        if (errEl) {
+          errEl.textContent = res.reason || 'Could not update bill number.';
+          errEl.classList.remove('hidden');
+        }
+        return;
+      }
+      state.pendingResolveConflictId = null;
+      closeModal('syncDuplicateResolveModal');
+      renderHistoryView();
+      showToast(
+        res.kind === 'OFFLINE'
+          ? `Updated locally as provisional #${res.number}`
+          : `Resolved & saved as #${res.number}`,
+        'success'
+      );
+    });
+
+    $('#btnTakenUseNext')?.addEventListener('click', async () => {
+      const payload = state.pendingTakenPayload;
+      const deliveringId = state.pendingTakenDeliveringId;
+      const andPrint = state.pendingTakenAndPrint;
+      state.pendingTakenResult = null;
+      state.pendingTakenPayload = null;
+      closeModal('syncTakenNumberModal');
+      if (!payload || !SyncController) return;
+      await claimAndSaveWithSync(payload, deliveringId, andPrint, getCalculation(), { type: 'AUTO' });
+    });
+
+    $('#btnOfflineShareAnyway')?.addEventListener('click', () => {
+      const fn = state.pendingOfflineShareAction;
+      state.pendingOfflineShareAction = null;
+      closeModal('syncOfflineShareModal');
+      if (typeof fn === 'function') fn();
     });
 
     document.querySelectorAll('.cfg-draft-input, .cfg-draft-check').forEach(el => {
@@ -5695,6 +6449,15 @@
     resetBlankMemo();
     const conn = await DB.initDatabase();
     updateConnectionChip(conn);
+    if (SyncController) {
+      SyncController.subscribeUi(handleSyncUiChange);
+      SyncController.subscribeRemoteBillEvents(handleRemoteBillEvent);
+      SyncController.subscribeDataChanged(handleSyncDataChanged);
+      SyncController.initialize();
+      state.syncUiState = SyncController.getUiState();
+      renderSyncStatusChip();
+      renderCentralSyncSettingsSection();
+    }
     syncStickyHeaderOffset();
     syncSlipThemeFromProfile();
     updateNavbarShopInfo();

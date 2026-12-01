@@ -250,6 +250,7 @@ def save_settings():
         current = normalize_settings(read_json(data_path('settings.json'), dict(DEFAULT_SETTINGS)))
         merged_raw = {**current, **incoming}
         merged_raw.pop('geminiApiKey', None)
+        merged_raw.pop('firebaseConfig', None)
         normalized = normalize_settings(merged_raw)
         if not explicit_counters:
             normalized['nextMemoNumber'] = max(

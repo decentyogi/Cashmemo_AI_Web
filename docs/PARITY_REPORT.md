@@ -1,7 +1,7 @@
 # Cashmemo Web Parity Report (vs Android `Vishal_Nurshri_Cashmemo`)
 
 - **Android Spec Reference:** `https://github.com/decentyogi/Vishal_Nurshri_Cashmemo.git` (commit `13549c7`)
-- **Web App Target:** `Cashmemo_AI_Web` (branch `parity-v2`, Phases 10–17)
+- **Web App Target:** `Cashmemo_AI_Web` (branch `parity-v2`, Phases 10–18)
 - **Visual Design:** Preserved (`#8B1527` maroon, `#F8F5F0` cream, offline vendored `js/tailwind.js`, Classic & Modern slip layouts).
 
 ---
@@ -19,7 +19,7 @@
 | **Review Editor Polish & Rate Linking** | `ReviewEditorScreen.kt`, `CashmemoViewModel.kt`, `MainActivity.kt` | Complete | Compact nav order (`Review, Ledger, Scan, History, Notes` + compact `⚙️` Settings), pointer-capture in-place DOM drag reorder + edge auto-scroll + `Alt+Up`/`Alt+Down`, ID-based active accordion row surviving reorder/clone/delete, missing-tier hint (`No wholesale/retail rate saved yet`), tier-specific quick rate save, custom-price preservation across tier toggle, `history.replaceState` on Save. |
 | **Plant Rate Import Review & AI Scan** | `CatalogLedgerScreen.kt`, `ScannerScreen.kt`, `AiPasteSheet.kt`, `GeminiVisionService.kt` | Complete | `New` / `Will update` / `Duplicate in list` / `Name missing` / `Missing price` / `Check: wholesale higher than retail` badges, `new • update • need checking` summary, collapsible photo compare strip (`Tap photo to compare digits`), `Swap W <-> R`, `"More options"` -> `REPLACE_ALL` two-step `"Replace All Plant Rates?"` confirmation dialog, `"Save N plants"`. |
 | **Settings & Backup v7** | `SettingsScreen.kt`, `CashmemoRepository.kt`, `app.py` | Complete | Collapsible sections, dirty bottom draft bar (`Save` / `Discard`) & leave-guard dialog, strict GSTIN validation (`"NaN"` -> `""`), `upiDefaultNote`, Flash quick preset chips & `Detect`, LAN server URLs, atomic JSON Backup v7 (bills, customers, rates, payments, notes, todos, settings) with merge-by-ID & typed-`REPLACE` + automatic safety snapshots (`max_keep=10`). |
-| **Firebase Central Sync** | `domain/sync/*`, `data/sync/*`, `docs/SYNC.md` | Pending Phase 18 | Reserved DB hooks (`registerSyncHooks`, `applyRemoteStatePatch`) and legacy `isSynced` flag are in place; full offline-bundled Firestore multi-device sync is scheduled for Phase 18. |
+| **Firebase Central Sync** | `domain/sync/*`, `data/sync/*`, `docs/SYNC.md` | Complete | Offline-bundled `@firebase/app`/`auth`/`firestore` (`vendor/firebase-sync.bundle.js`, zero CDN), **OFF by default** (`syncEnabled = false`), browser-only config storage (never saved in `data/settings.json`), Email/Password auth, First-Time Setup dry-run + `UPLOAD_THIS_DEVICE` / `JOIN` + safety snapshot, atomic `meta/counters` & `claims/{series}_{number}` numbering transactions, LWW resolution (+24h future clamp), FIFO offline outbox, duplicate conflict resolution UI, and `SYNC_WEB.md` setup guide. |
 
 ---
 
