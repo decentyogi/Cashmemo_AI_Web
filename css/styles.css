@@ -82,87 +82,6 @@ body {
   background: #9d8f7e;
 }
 
-/* Authentic Paper Slip Styling */
-.cashmemo-slip {
-  background-color: var(--color-paper);
-  color: var(--color-maroon);
-  font-family: var(--font-sans);
-  box-shadow: 0 4px 20px -2px rgba(139, 21, 39, 0.12), 0 2px 6px -1px rgba(0, 0, 0, 0.08);
-  border-radius: 4px;
-  transition: transform 0.15s ease;
-}
-
-.cashmemo-slip-outer-border {
-  border: 2.5px solid var(--color-maroon);
-  border-radius: 3px;
-  padding: 3px;
-}
-
-.cashmemo-slip-inner-border {
-  border: 1px solid var(--color-maroon);
-  border-radius: 2px;
-  padding: 10px;
-}
-
-.slip-title-hindi {
-  font-family: var(--font-serif);
-  font-weight: 900;
-  color: var(--color-maroon);
-  letter-spacing: 0.5px;
-}
-
-.slip-table {
-  width: 100%;
-  border-collapse: collapse;
-  border: 1.5px solid var(--color-maroon);
-  font-size: 11px;
-}
-
-.slip-table th {
-  background-color: var(--color-maroon);
-  color: #FFFFFF;
-  font-weight: 700;
-  padding: 5px 4px;
-  border-right: 1px solid #FFFFFF;
-  text-align: center;
-}
-.slip-table th:last-child {
-  border-right: none;
-}
-
-.slip-table td {
-  border-top: 0.8px solid rgba(139, 21, 39, 0.35);
-  border-right: 0.8px solid rgba(139, 21, 39, 0.35);
-  padding: 4px 5px;
-  color: var(--color-maroon);
-  vertical-align: middle;
-}
-.slip-table td:last-child {
-  border-right: none;
-}
-
-.slip-table tr.total-row td {
-  border-top: 1.5px solid var(--color-maroon);
-  font-weight: 800;
-  background-color: rgba(139, 21, 39, 0.03);
-}
-
-.slip-words {
-  font-family: var(--font-serif);
-  font-style: italic;
-  font-weight: 600;
-  color: var(--color-maroon);
-}
-
-.digital-signature-badge {
-  border: 1px solid rgba(139, 21, 39, 0.6);
-  background-color: #FBF8F4;
-  border-radius: 4px;
-  padding: 6px 14px;
-  display: inline-block;
-  text-align: center;
-}
-
 /* Modals & Drawers Transition */
 .drawer-backdrop, .modal-backdrop {
   background-color: rgba(15, 23, 42, 0.6);
@@ -225,130 +144,64 @@ body {
   }
 }
 
-/* ========================================================================= */
-/* PIXEL-PERFECT PRINT ENGINE & HIGH-RESOLUTION VECTOR UPI QR CODE            */
-/* ========================================================================= */
+/* ---- Bill preview (on screen) ---- */
+#slipPreviewContainer {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+}
+
+#slipPreviewContainer .bill-page-canvas {
+  display: block;
+  width: 100%;
+  max-width: 900px;
+  height: auto;
+  aspect-ratio: 1800 / 2546;
+  background: #fff;
+  border-radius: 4px;
+  box-shadow: 0 4px 20px -2px rgba(139, 21, 39, 0.12), 0 2px 6px -1px rgba(0, 0, 0, 0.08);
+}
+
+/* ---- Printing: only the mounted bill sheet is printed, full-bleed A4 ---- */
+#billPrintSheet {
+  display: none;
+}
+
 @media print {
   @page {
     size: A4 portrait;
-    margin: 8mm 8mm;
+    margin: 0;
   }
 
   html, body {
-    background-color: #FFFFFF !important;
-    background: #FFFFFF !important;
     margin: 0 !important;
     padding: 0 !important;
-    color: #000000 !important;
-    font-size: 11pt !important;
-    -webkit-print-color-adjust: exact !important;
-    print-color-adjust: exact !important;
+    background: #fff !important;
   }
 
-  /* Hide entire UI chrome */
-  header,
-  nav,
-  #appNavbar,
-  #editorSection,
-  #previewControls,
-  #historyDrawer,
-  #customerModal,
-  #ratesModal,
-  #settingsModal,
-  #backupModal,
-  #shortcutsModal,
-  #paymentSettleModal,
-  #toastContainer,
-  .no-print,
-  button,
-  .btn,
-  .drawer-backdrop,
-  .modal-backdrop {
+  body.printing-bill > *:not(#billPrintSheet) {
     display: none !important;
-    visibility: hidden !important;
   }
 
-  /* Make Bill Print Area take 100% of printed sheet across multi-page layouts */
-  #viewReview,
-  #viewReview > section,
-  .bill-preview-scroll-wrap,
-  #billPrintArea,
-  #slipPreviewContainer {
+  body.printing-bill #billPrintSheet {
     display: block !important;
-    visibility: visible !important;
-    width: 100% !important;
-    max-width: 100% !important;
-    max-height: none !important;
-    height: auto !important;
-    overflow: visible !important;
-    margin: 0 auto !important;
-    padding: 0 !important;
-    box-shadow: none !important;
-    border-radius: 0 !important;
   }
 
-  #viewLedger,
-  #viewHistory,
-  #customerFormModal,
-  #customerProfileModal,
-  #plantRateDialogModal,
-  #ratePasteAiModal,
-  #rateImportReviewModal,
-  #shareSheetModal,
-  #upiQrModal,
-  #confirmDialogModal {
-    display: none !important;
-    visibility: hidden !important;
-  }
-
-  .slip-page-break {
-    page-break-after: always !important;
-    break-after: page !important;
-  }
-  .slip-page-break:last-child {
-    page-break-after: auto !important;
-    break-after: auto !important;
-  }
-
-  .cashmemo-slip {
-    box-shadow: none !important;
-    background-color: #FFFDF9 !important;
-    border: none !important;
-    width: 100% !important;
-  }
-
-  .cashmemo-slip-outer-border {
-    border: 2.5px solid #8B1527 !important;
-  }
-
-  .cashmemo-slip-inner-border {
-    border: 1px solid #8B1527 !important;
-  }
-
-  .slip-table th {
-    background-color: #8B1527 !important;
-    color: #FFFFFF !important;
-  }
-
-  .slip-table td {
-    color: #8B1527 !important;
-  }
-
-  /* High-Resolution Vector UPI QR Code for Crisp Paper Printing */
-  .upi-qr-image,
-  .upi-qr-container svg,
-  #slipQrBox svg,
-  .upi-qr-svg {
-    width: 150px !important;
-    height: 150px !important;
-    image-rendering: pixelated;
-    image-rendering: -moz-crisp-edges;
-    image-rendering: crisp-edges;
+  .bill-print-page {
+    display: block;
+    width: 210mm;
+    height: auto;
+    margin: 0;
+    padding: 0;
+    break-after: page;
+    page-break-after: always;
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
   }
 
-  tr {
-    page-break-inside: avoid !important;
+  .bill-print-page:last-child {
+    break-after: auto;
+    page-break-after: auto;
   }
 }

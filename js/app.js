@@ -1907,7 +1907,7 @@
         return await claimAndSaveWithSync(payload, deliveringId, andPrint, calc);
       }
       const saved = await DB.saveMemo(payload, deliveringId);
-      finalizeSavedMemo({ saved, isOrder, andPrint, calc });
+      await finalizeSavedMemo({ saved, isOrder, andPrint, calc });
       return saved;
     } catch (e) {
       showToast(`Failed to save ${isOrder ? 'order' : 'memo'}: ${e.message}`, 'error');
@@ -1915,7 +1915,7 @@
     }
   }
 
-  function finalizeSavedMemo({ saved, isOrder, andPrint, calc, customToast = '' }) {
+  async function finalizeSavedMemo({ saved, isOrder, andPrint, calc, customToast = '' }) {
     updateLedgerTabCounts();
     if (state.currentView === 'ledger' && state.ledgerTab === 'customers') {
       renderCustomerList();
@@ -1925,11 +1925,9 @@
       'success'
     );
     if (andPrint) {
-      renderSlipPreview(calc);
-      setTimeout(() => {
-        window.print();
-        resetBlankMemo();
-      }, 80);
+      const snap = saved || buildCurrentMemoSnapshot(calc);
+      await printMemoDocument(snap);
+      resetBlankMemo();
     } else {
       state.historyTab = isOrder ? 'orders' : 'sales';
       resetBlankMemo();
@@ -1987,7 +1985,7 @@
     }
 
     if (res.kind === 'OFFLINE') {
-      finalizeSavedMemo({
+      await finalizeSavedMemo({
         saved: res.bill,
         isOrder,
         andPrint,
@@ -2000,7 +1998,7 @@
     const toastMsg = res.wasBumped
       ? `#${expectedUiNumber} was taken — saved as #${res.number}`
       : `${isOrder ? 'Order' : 'Memo'} #${res.number} saved & synced`;
-    finalizeSavedMemo({
+    await finalizeSavedMemo({
       saved: res.bill,
       isOrder,
       andPrint,
@@ -3219,10 +3217,10 @@
           });
           card.querySelector('.btn-hist-edit').addEventListener('click', () => loadMemoIntoEditor(m));
           card.querySelector('.btn-hist-dup').addEventListener('click', () => duplicateMemoToEditor(m));
-          card.querySelector('.btn-hist-print').addEventListener('click', () => guardUnconfirmedShare(m, () => printMemoDocument(m)));
-          card.querySelector('.btn-hist-jpeg').addEventListener('click', () => guardUnconfirmedShare(m, () => exportBillJpegWithToast(m)));
-          card.querySelector('.btn-hist-pdf').addEventListener('click', () => guardUnconfirmedShare(m, () => exportBillPdfWithToast(m)));
-          card.querySelector('.btn-hist-text').addEventListener('click', () => guardUnconfirmedShare(m, () => shareBillTextSummary(m)));
+          card.querySelector('.btn-hist-print').addEventListener('click', () => guardUnconfirmedShare(m, () => printMemoDocument(eff)));
+          card.querySelector('.btn-hist-jpeg').addEventListener('click', () => guardUnconfirmedShare(m, () => exportBillJpegWithToast(eff)));
+          card.querySelector('.btn-hist-pdf').addEventListener('click', () => guardUnconfirmedShare(m, () => exportBillPdfWithToast(eff)));
+          card.querySelector('.btn-hist-text').addEventListener('click', () => guardUnconfirmedShare(m, () => shareBillTextSummary(eff)));
           card.querySelector('.btn-hist-del').addEventListener('click', () => confirmDeleteHistoryMemo(m));
           listBody.appendChild(card);
         });
@@ -4566,14 +4564,28 @@
     return state.slipTheme === 'modern' ? 'modern_receipt' : 'classic_nursery';
   }
 
-  function exportBillJpegWithToast(memo) {
+  function getBillProfileForRenderer() {
+    const p = DB.getBusinessProfile() || {};
+    return {
+      ...p,
+      phone: p.phone || p.phoneNumber || '',
+      signerName: p.signerName || p.authorizedSignatory || '',
+      termsNote: p.termsNote || p.termsAndFooter || ''
+    };
+  }
+
+  function billContext(memo) {
+    return {
+      memo: memo || buildCurrentMemoSnapshot(),
+      profile: getBillProfileForRenderer(),
+      layout: getActiveLayoutKey()
+    };
+  }
+
+  async function exportBillJpegWithToast(memo) {
     try {
-      const targetMemo = memo || buildCurrentMemoSnapshot();
-      const pages = window.CashmemoBillRenderer.exportBillAsJpegs(
-        targetMemo,
-        DB.getBusinessProfile(),
-        getActiveLayoutKey()
-      );
+      const c = billContext(memo);
+      const pages = await window.CashmemoBillRenderer.exportBillAsJpegs(c.memo, c.profile, c.layout);
       showToast(`Exported ${pages.length} JPEG ${pages.length === 1 ? 'page' : 'pages'}`, 'success');
       return pages;
     } catch (e) {
@@ -4582,14 +4594,10 @@
     }
   }
 
-  function exportBillPdfWithToast(memo) {
+  async function exportBillPdfWithToast(memo) {
     try {
-      const targetMemo = memo || buildCurrentMemoSnapshot();
-      const res = window.CashmemoBillRenderer.exportBillAsPdf(
-        targetMemo,
-        DB.getBusinessProfile(),
-        getActiveLayoutKey()
-      );
+      const c = billContext(memo);
+      const res = await window.CashmemoBillRenderer.exportBillAsPdf(c.memo, c.profile, c.layout);
       showToast(`Exported ${res.pagesCount}-page PDF`, 'success');
       return res;
     } catch (e) {
@@ -4598,22 +4606,44 @@
     }
   }
 
-  function printMemoDocument(memo) {
-    const container = $('#slipPreviewContainer');
-    const targetMemo = memo || buildCurrentMemoSnapshot();
-    window.CashmemoBillRenderer.renderBillIntoElement(
-      container,
-      targetMemo,
-      DB.getBusinessProfile(),
-      getActiveLayoutKey()
-    );
-    const onAfter = () => {
-      window.removeEventListener('afterprint', onAfter);
-      renderSlipPreview();
-    };
-    window.addEventListener('afterprint', onAfter);
-    setTimeout(() => window.print(), 80);
+  function mountPrintSheet(memo, profile, layout) {
+    unmountPrintSheet();
+    const R = window.CashmemoBillRenderer;
+    const sheet = document.createElement('div');
+    sheet.id = 'billPrintSheet';
+    R.renderBillCanvases(memo, profile, layout, { width: R.LOGICAL_W, height: R.LOGICAL_H }).forEach((p) => {
+      p.canvas.className = 'bill-print-page';
+      sheet.appendChild(p.canvas);
+    });
+    document.body.appendChild(sheet);
+    document.body.classList.add('printing-bill');
   }
+
+  function unmountPrintSheet() {
+    const old = document.getElementById('billPrintSheet');
+    if (old) old.remove();
+    document.body.classList.remove('printing-bill');
+  }
+
+  async function printMemoDocument(memo) {
+    try {
+      await window.CashmemoBillRenderer.ensureFontsLoaded();
+      const c = billContext(memo);
+      mountPrintSheet(c.memo, c.profile, c.layout);
+      window.print();
+    } catch (e) {
+      unmountPrintSheet();
+      showToast(`Print failed: ${e.message}`, 'error');
+    }
+  }
+
+  window.addEventListener('beforeprint', () => {
+    if (document.body.classList.contains('printing-bill')) return;
+    const review = $('#viewReview');
+    if (!review || review.classList.contains('hidden')) return;
+    mountPrintSheet(buildCurrentMemoSnapshot(), getBillProfileForRenderer(), getActiveLayoutKey());
+  });
+  window.addEventListener('afterprint', unmountPrintSheet);
 
   function updateUpiQrModalView() {
     const profile = DB.getBusinessProfile();
@@ -4662,16 +4692,20 @@
     openModal('upiQrModal');
   }
 
+  let slipPreviewTimer = 0;
   function renderSlipPreview(calcInput = null) {
     const container = $('#slipPreviewContainer');
     if (!container || !window.CashmemoBillRenderer) return;
-    const snapshot = buildCurrentMemoSnapshot(calcInput);
-    window.CashmemoBillRenderer.renderBillIntoElement(
-      container,
-      snapshot,
-      DB.getBusinessProfile(),
-      getActiveLayoutKey()
-    );
+    clearTimeout(slipPreviewTimer);
+    slipPreviewTimer = setTimeout(() => {
+      const snapshot = buildCurrentMemoSnapshot(calcInput);
+      window.CashmemoBillRenderer.renderBillIntoElement(
+        container,
+        snapshot,
+        getBillProfileForRenderer(),
+        getActiveLayoutKey()
+      );
+    }, 60);
   }
 
   // =========================================================================
@@ -5619,7 +5653,10 @@
     });
     $('#btnSaveTodoEditor')?.addEventListener('click', saveTodoFromModal);
 
-    // Theme selector
+    // Theme selector & preview print
+    $('#btnPrintPreview')?.addEventListener('click', () => {
+      printMemoDocument(buildCurrentMemoSnapshot());
+    });
     $('#themeSelectTraditional')?.addEventListener('click', () => {
       state.slipTheme = 'traditional';
       $('#themeSelectTraditional').className = 'px-2.5 py-1 text-xs font-bold rounded-l-md bg-[#8B1527] text-white transition-colors';
