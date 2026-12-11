@@ -113,6 +113,55 @@ test('duplicateMemoDraft and createDeliverOrderDraft preserve series and advance
   assert.equal(calc.balanceDue, 250);
 });
 
+function createRecordingCanvasDeps() {
+  const drawnTexts = [];
+  const qrUris = [];
+  const noop = () => {};
+  const makeCtx = () => ({
+    font: '',
+    fillStyle: '',
+    strokeStyle: '',
+    lineWidth: 1,
+    lineCap: 'butt',
+    lineJoin: 'miter',
+    textBaseline: 'alphabetic',
+    textAlign: 'left',
+    imageSmoothingEnabled: true,
+    imageSmoothingQuality: 'low',
+    setTransform: noop,
+    fillRect: noop,
+    strokeRect: noop,
+    beginPath: noop,
+    moveTo: noop,
+    lineTo: noop,
+    arcTo: noop,
+    arc: noop,
+    ellipse: noop,
+    bezierCurveTo: noop,
+    closePath: noop,
+    fill: noop,
+    stroke: noop,
+    save: noop,
+    restore: noop,
+    translate: noop,
+    rotate: noop,
+    drawImage: noop,
+    measureText: (txt) => ({ width: Array.from(String(txt || '')).length * 10 }),
+    fillText: (txt) => { drawnTexts.push(String(txt || '')); }
+  });
+  return {
+    drawnTexts,
+    qrUris,
+    deps: {
+      createCanvas: (w, h) => ({ width: w, height: h, getContext: () => makeCtx() }),
+      qr: (uri) => {
+        qrUris.push(uri);
+        return { count: 21, isDark: () => false };
+      }
+    }
+  };
+}
+
 test('buildShareSummaryText and BillRenderer Classic/Modern format Order Memos correctly', () => {
   const orderSnapshot = {
     memoType: 'ORDER',
@@ -138,21 +187,26 @@ test('buildShareSummaryText and BillRenderer Classic/Modern format Order Memos c
   assert.match(text, /Advance Paid:/);
   assert.match(text, /Balance:/);
 
-  assert.equal(BillRenderer.buildExportPrefix(orderSnapshot), 'OrderMemo_108');
-  assert.equal(BillRenderer.buildExportPrefix({ memoType: 'CASH', memoNumber: '1001' }), 'CashMemo_1001');
+  assert.equal(BillRenderer.filePrefixFor(orderSnapshot), 'OrderMemo_108');
+  assert.equal(BillRenderer.filePrefixFor({ memoType: 'CASH', memoNumber: '1001' }), 'CashMemo_1001');
 
-  const classic = BillRenderer.renderBillHtml(orderSnapshot, SETTINGS, 'classic_nursery');
-  assert.match(classic.html, /ऑर्डर:/);
-  assert.match(classic.html, /डिलीवरी:/);
-  assert.match(classic.html, /कुल ऑर्डर राशि \(Order Total\):-/);
-  assert.match(classic.html, /अग्रिम जमा \(Advance Paid\)/);
-  assert.doesNotMatch(classic.html, /पिछला बकाया \(Prev\. Dues\)/);
+  const classicRec = createRecordingCanvasDeps();
+  BillRenderer.renderBillCanvases(orderSnapshot, SETTINGS, 'classic_nursery', { deps: classicRec.deps });
+  const classicJoined = classicRec.drawnTexts.join('\n');
+  assert.match(classicJoined, /ORDER MEMO/);
+  assert.match(classicJoined, /ऑर्डर/);
+  assert.match(classicJoined, /डिलीवरी:/);
+  assert.match(classicJoined, /कुल ऑर्डर राशि \(Order Total\) :-/);
+  assert.match(classicJoined, /अग्रिम जमा \(Advance Paid\)/);
+  assert.doesNotMatch(classicJoined, /पिछला बकाया/);
 
-  const modern = BillRenderer.renderBillHtml(orderSnapshot, SETTINGS, 'modern_receipt');
-  assert.match(modern.html, /ORDER MEMO/);
-  assert.match(modern.html, /Order #:/);
-  assert.match(modern.html, /Delivery:/);
-  assert.match(modern.html, /Order Total:/);
-  assert.match(modern.html, /Advance Paid/);
-  assert.match(modern.html, />Balance:/);
+  const modernRec = createRecordingCanvasDeps();
+  BillRenderer.renderBillCanvases(orderSnapshot, SETTINGS, 'modern_receipt', { deps: modernRec.deps });
+  const modernJoined = modernRec.drawnTexts.join('\n');
+  assert.match(modernJoined, /ORDER MEMO/);
+  assert.match(modernJoined, /Order #: 108/);
+  assert.match(modernJoined, /Delivery: 09\/12\/2026/);
+  assert.match(modernJoined, /Order Total/);
+  assert.match(modernJoined, /Advance Paid/);
+  assert.match(modernJoined, /Balance/);
 });

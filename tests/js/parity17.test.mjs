@@ -53,7 +53,27 @@ test('Rate Import Review classifies new, update, duplicate, missing name/price, 
   assert.equal(swapped[0].retailPrice, 90);
 });
 
-test('BillRenderer uses settings.upiDefaultNote when present and falls back to doc label when blank', () => {
+function createRecordingQrDeps() {
+  const qrUris = [];
+  const noop = () => {};
+  const ctx = {
+    font: '', fillStyle: '', strokeStyle: '', lineWidth: 1, lineCap: 'butt', lineJoin: 'miter',
+    textBaseline: 'alphabetic', textAlign: 'left', imageSmoothingEnabled: true, imageSmoothingQuality: 'low',
+    setTransform: noop, fillRect: noop, strokeRect: noop, beginPath: noop, moveTo: noop, lineTo: noop,
+    arcTo: noop, arc: noop, ellipse: noop, bezierCurveTo: noop, closePath: noop, fill: noop, stroke: noop,
+    save: noop, restore: noop, translate: noop, rotate: noop, drawImage: noop, fillText: noop,
+    measureText: (txt) => ({ width: Array.from(String(txt || '')).length * 10 })
+  };
+  return {
+    qrUris,
+    deps: {
+      createCanvas: (w, h) => ({ width: w, height: h, getContext: () => ctx }),
+      qr: (uri) => { qrUris.push(uri); return { count: 21, isDark: () => false }; }
+    }
+  };
+}
+
+test('BillRenderer uses settings.upiDefaultNote when present and falls back to Bill <no> when blank', () => {
   const memo = {
     memoNumber: '1042',
     memoType: 'CASH',
@@ -66,19 +86,21 @@ test('BillRenderer uses settings.upiDefaultNote when present and falls back to d
     balanceDue: 0
   };
 
-  const withDefaultNote = BillRenderer.renderBillHtml(memo, {
+  const withDefault = createRecordingQrDeps();
+  BillRenderer.renderBillCanvases(memo, {
     shopNameEnglish: 'Test Nursery',
     upiVpa: 'nursery@sbi',
     upiDefaultNote: 'Counter QR Note'
-  }, 'classic_nursery');
-  assert.match(withDefaultNote.html, /Counter%20QR%20Note/);
-  assert.match(withDefaultNote.ctx.upiUri, /tn=Counter%20QR%20Note/);
+  }, 'classic_nursery', { deps: withDefault.deps });
+  assert.equal(withDefault.qrUris.length, 1);
+  assert.match(withDefault.qrUris[0], /tn=Counter%20QR%20Note/);
 
-  const withoutDefaultNote = BillRenderer.renderBillHtml(memo, {
+  const withoutDefault = createRecordingQrDeps();
+  BillRenderer.renderBillCanvases(memo, {
     shopNameEnglish: 'Test Nursery',
     upiVpa: 'nursery@sbi',
     upiDefaultNote: ''
-  }, 'classic_nursery');
-  assert.match(withoutDefaultNote.html, /Memo%20%231042/);
-  assert.match(withoutDefaultNote.ctx.upiUri, /tn=Memo%20%231042/);
+  }, 'classic_nursery', { deps: withoutDefault.deps });
+  assert.equal(withoutDefault.qrUris.length, 1);
+  assert.match(withoutDefault.qrUris[0], /tn=Bill%201042/);
 });
