@@ -9,8 +9,11 @@ import json
 import time
 import shutil
 import socket
+import mimetypes
 import threading
 from flask import Flask, request, jsonify, send_from_directory
+
+mimetypes.add_type('font/woff2', '.woff2')
 
 from cashmemo_domain import (
     DEFAULT_SETTINGS,

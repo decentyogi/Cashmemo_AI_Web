@@ -29,9 +29,11 @@ yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 
-# Build outputs
+# Build outputs & test render artifacts
 dist/
 build/
+node_modules/
+tests/render_out/
 .cache/
 .pytest_cache/
 data/snapshots/
