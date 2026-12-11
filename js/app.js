@@ -3848,17 +3848,17 @@
       shopNameHindi: String(profile.shopNameHindi || ''),
       shopNameEnglish: String(profile.shopNameEnglish || ''),
       tagline: String(profile.tagline || ''),
-      phoneNumber: String(profile.phoneNumber || ''),
+      phoneNumber: String(profile.phone !== undefined ? profile.phone : (profile.phoneNumber || '')),
       gstin: Domain.cleanGstin(profile.gstin),
       addressLine1: String(profile.addressLine1 || ''),
       addressLine2: String(profile.addressLine2 || ''),
       upiVpa: String(profile.upiVpa || ''),
       upiDefaultNote: String(profile.upiDefaultNote || ''),
-      authorizedSignatory: String(profile.authorizedSignatory || ''),
+      authorizedSignatory: String(profile.signerName || profile.authorizedSignatory || ''),
       nextMemoNumber: parseInt(profile.nextMemoNumber, 10) || 1001,
       enableTax: Boolean(profile.enableTax),
       taxPercentage: Number(profile.taxPercentage) || 0,
-      termsAndFooter: String(profile.termsAndFooter || ''),
+      termsAndFooter: String(profile.termsNote || profile.termsAndFooter || ''),
       billExportLayout: profile.billExportLayout === 'modern_receipt' ? 'modern_receipt' : 'classic_nursery',
       scanEngine: profile.scanEngine === 'other_ai' ? 'other_ai' : 'gemini',
       translationMode: profile.translationMode || 'english_with_hindi',
@@ -4483,7 +4483,11 @@
     const { geminiApiKey, ...serverFields } = d;
     const updated = await DB.saveBusinessProfile({
       ...p,
-      ...serverFields
+      ...serverFields,
+      phone: serverFields.phoneNumber,
+      signerName: serverFields.authorizedSignatory,
+      termsNote: serverFields.termsAndFooter,
+      defaultTaxPercentage: serverFields.taxPercentage
     });
     DB.setGeminiApiKey(geminiApiKey);
 
