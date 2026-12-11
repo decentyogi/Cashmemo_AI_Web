@@ -25,13 +25,42 @@
 
   const MILLIS_PER_DAY = 86400000;
 
+  const WEYL_STEP = 0x9E3779B9;
+  let _weylState = (() => {
+    try {
+      if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+        const buf = new Uint32Array(1);
+        crypto.getRandomValues(buf);
+        return buf[0] >>> 0;
+      }
+    } catch (_e) {}
+    return ((Date.now() ^ Math.floor(Math.random() * 0x100000000)) >>> 0);
+  })();
+
+  function hex8() {
+    _weylState = (_weylState + WEYL_STEP) >>> 0;
+    return _weylState.toString(16).padStart(8, '0');
+  }
+
+  function newId(prefix) {
+    const clean = String(prefix || 'id').replace(/_+$/, '');
+    return `${clean}_${Date.now()}_${hex8()}`;
+  }
+
+  function newItemId(index = 0) {
+    return `itm_${Number.isFinite(Number(index)) ? Math.trunc(Number(index)) : 0}_${hex8()}`;
+  }
+
+  function newAllocId() {
+    return `alloc_${hex8()}`;
+  }
+
   function round2(value) {
-    const num = Number(value);
-    if (!Number.isFinite(num)) return 0;
-    if (num >= 0) {
-      return Math.floor(num * 100.0 + 0.5 + 1e-9) / 100.0;
-    }
-    return -Math.floor(-num * 100.0 + 0.5 + 1e-9) / 100.0;
+    const n = Number(value);
+    if (!Number.isFinite(n) || n === 0) return 0;
+    const abs = Math.abs(n), s = String(abs);
+    const r = /e/i.test(s) ? Math.round(abs * 100) / 100 : Number(Math.round(Number(s + 'e2')) + 'e-2');
+    return r === 0 ? 0 : (n < 0 ? -r : r);
   }
 
   function parseMemoType(value) {
@@ -234,7 +263,10 @@
   }
 
   function formatInr(amount, symbol = '₹', includeDecimals = true) {
-    const num = Number.isFinite(Number(amount)) ? Number(amount) : 0;
+    const raw = Number(amount);
+    const base = (!Number.isFinite(raw) || raw === 0) ? 0 : raw;
+    const rounded = includeDecimals ? round2(base) : base;
+    const num = rounded === 0 ? 0 : rounded;
     const formatted = num.toLocaleString('en-IN', {
       minimumFractionDigits: includeDecimals ? 2 : 0,
       maximumFractionDigits: includeDecimals ? 2 : 0
@@ -243,7 +275,8 @@
   }
 
   function formatEditableNumber(value) {
-    const clean = Number.isFinite(Number(value)) ? Number(value) : 0;
+    const raw = Number(value);
+    const clean = (!Number.isFinite(raw) || raw === 0) ? 0 : raw;
     if (clean === 0) return '';
     return clean % 1 === 0 ? String(Math.trunc(clean)) : String(clean);
   }
@@ -263,7 +296,7 @@
     if (!isValidUpiVpa(cleanVpa)) return '';
     const cleanName = String(payeeName || '').trim() || 'Merchant';
     const cleanNote = String(note || '').trim();
-    const cleanAmount = Number.isFinite(Number(amount)) ? Number(amount) : 0;
+    const cleanAmount = round2(amount);
     let uri = `upi://pay?pa=${encodeURIComponent(cleanVpa)}&pn=${encodeURIComponent(cleanName)}`;
     if (cleanAmount > 0.009) {
       uri += `&am=${cleanAmount.toFixed(2)}`;
@@ -293,7 +326,7 @@
     const cleanTaxRate = Math.max(0, Number.isFinite(Number(taxPercentage)) ? Number(taxPercentage) : 0);
     const taxAmount = round2((taxableBase * cleanTaxRate) / 100.0);
     const grandTotal = round2(taxableBase + taxAmount);
-    const cleanPrevDues = Math.max(0, Number.isFinite(Number(previousDues)) ? Number(previousDues) : 0);
+    const cleanPrevDues = round2(Math.max(0, Number.isFinite(Number(previousDues)) ? Number(previousDues) : 0));
     const totalPayable = round2(grandTotal + cleanPrevDues);
 
     const cleanPaidInput = Math.max(0, Number.isFinite(Number(paidAmount)) ? Number(paidAmount) : 0);
@@ -340,15 +373,8 @@
   };
 
   function matchesCustomerRecord(rawName, rawPhone, customer) {
-    const name = String(rawName || '').trim();
-    const phone = String(rawPhone || '').trim();
-    const cName = String(customer?.name || '').trim();
-    const cPhone = String(customer?.phoneNumber || '').trim();
-    return (
-      CustomerMatcher.matches(name, phone, cName, cPhone) ||
-      (phone !== '' && phone === cPhone) ||
-      (name !== '' && name.toLowerCase() === cName.toLowerCase())
-    );
+    if (!customer) return false;
+    return CustomerMatcher.matches(rawName, rawPhone, customer.name, customer.phoneNumber);
   }
 
   function compareMemoSort(a, b) {
@@ -583,6 +609,10 @@
     parseOrderStatus,
     orderStatusLabel,
     parseTodoPriority,
+    hex8,
+    newId,
+    newItemId,
+    newAllocId,
     round2,
     effectivePaid,
     effectiveDue,

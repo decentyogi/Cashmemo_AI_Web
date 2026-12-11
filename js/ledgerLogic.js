@@ -50,12 +50,7 @@
     const cName = String(customer.name || '').trim();
     return (Array.isArray(memos) ? memos : [])
       .filter(m => Domain.parseMemoType(m?.memoType) !== 'ORDER')
-      .filter(m => {
-        if (Domain.CustomerMatcher.matches(m.customerName, m.customerMobile, cName, cPhone)) return true;
-        if (cPhone && String(m.customerMobile || '').trim() === cPhone) return true;
-        if (cName && String(m.customerName || '').trim().toLowerCase() === cName.toLowerCase()) return true;
-        return false;
-      })
+      .filter(m => Domain.CustomerMatcher.matches(m.customerName, m.customerMobile, cName, cPhone))
       .sort((a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0));
   }
 
@@ -67,10 +62,7 @@
     return (Array.isArray(payments) ? payments : [])
       .filter(p => {
         if (cId && String(p?.customerId || '') === cId) return true;
-        if (Domain.CustomerMatcher.matches(p?.customerName, p?.customerMobile, cName, cPhone)) return true;
-        if (cPhone && String(p?.customerMobile || '').trim() === cPhone) return true;
-        if (cName && String(p?.customerName || '').trim().toLowerCase() === cName.toLowerCase()) return true;
-        return false;
+        return Domain.CustomerMatcher.matches(p?.customerName, p?.customerMobile, cName, cPhone);
       })
       .sort((a, b) => (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0));
   }

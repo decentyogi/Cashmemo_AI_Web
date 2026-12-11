@@ -18,13 +18,50 @@
     return String(text || '').replace(/[०-९]/g, ch => DEVANAGARI_DIGITS[ch] || ch);
   }
 
+  function parseFiniteAiNumber(val) {
+    if (val === null || val === undefined || typeof val === 'boolean' || typeof val === 'object') return null;
+    if (typeof val === 'number') return Number.isFinite(val) ? val : null;
+    const raw = String(val).trim();
+    if (!raw) return null;
+    const ascii = toAsciiDigits(raw)
+      .replace(/₹|Rs\.?|INR|\/-|,/gi, '')
+      .replace(/\s+/g, '');
+    if (!ascii || !/^-?\d+(?:\.\d+)?$/.test(ascii)) return null;
+    const n = parseFloat(ascii);
+    return Number.isFinite(n) ? n : null;
+  }
+
+  function formatAiNum(n) {
+    if (!Number.isFinite(n)) return '';
+    const clean = Object.is(n, -0) || n === 0 ? 0 : n;
+    return clean % 1 === 0 ? String(Math.trunc(clean)) : String(clean);
+  }
+
+  function formatOptionalAiNumber(val) {
+    const n = parseFiniteAiNumber(val);
+    return n !== null && n > 0 ? formatAiNum(n) : '';
+  }
+
+  function formatAiQty(val) {
+    const n = parseFiniteAiNumber(val);
+    return n !== null && n > 0 ? formatAiNum(n) : '1';
+  }
+
+  function formatAiRate(val) {
+    const n = parseFiniteAiNumber(val);
+    return n !== null && n >= 0 ? formatAiNum(n) : '0';
+  }
+
   function cleanNumber(text) {
     if (typeof text === 'number') return Number.isFinite(text) ? text : 0;
     const raw = String(text || '').trim();
     if (!raw || raw === '?' || raw.toLowerCase() === 'n/a' || raw === '-') return 0;
+    const strict = parseFiniteAiNumber(raw);
+    if (strict !== null) return strict;
     const ascii = toAsciiDigits(raw)
       .replace(/₹|Rs\.?|INR|\/-|,/gi, '')
       .trim();
+    if (/^(?:nan|[+-]?infinity)$/i.test(ascii)) return 0;
     const match = ascii.match(/-?\d+(?:\.\d+)?/);
     if (!match) return 0;
     const n = parseFloat(match[0]);
@@ -80,8 +117,10 @@
     const rawName = String(obj.name || obj.plantName || obj.plant || obj.item || obj.description || '').trim();
     const name = rawName === '?' ? '' : rawName;
     const category = String(obj.category || obj.cat || obj.group || '').trim();
-    const retail = Math.max(0, cleanNumber(obj.retailPrice ?? obj.retail ?? obj.r ?? obj.price ?? 0));
-    const wholesale = Math.max(0, cleanNumber(obj.wholesalePrice ?? obj.wholesale ?? obj.w ?? 0));
+    const rawRetail = parseFiniteAiNumber(obj.retailPrice ?? obj.retail ?? obj.r ?? obj.price);
+    const rawWholesale = parseFiniteAiNumber(obj.wholesalePrice ?? obj.wholesale ?? obj.w);
+    const retail = rawRetail !== null && rawRetail > 0 ? rawRetail : 0;
+    const wholesale = rawWholesale !== null && rawWholesale > 0 ? rawWholesale : 0;
     const hasPrice = retail > 0 || wholesale > 0;
     if (!name && !hasPrice) return null;
     return { name, category, retailPrice: retail, wholesalePrice: wholesale, isValid: Boolean(name && hasPrice) };
@@ -222,23 +261,29 @@
     return results;
   }
 
-  function csvEscape(value) {
-    const s = String(value == null ? '' : value);
-    if (s.includes(',') || s.includes('"') || s.includes('\n') || s.includes('\r')) {
-      return `"${s.replace(/"/g, '""')}"`;
-    }
-    return s;
+  function escapeCsvCell(value) {
+    const v = String(value == null ? '' : value);
+    const starters = ['=', '+', '-', '@', '\t', '\r'];
+    const needsPrefix = starters.includes(v.charAt(0)) || starters.includes(v.replace(/^\s+/, '').charAt(0));
+    const safe = needsPrefix ? "'" + v : v;
+    return '"' + safe.replace(/"/g, '""') + '"';
+  }
+
+  function formatCsvNumber(val) {
+    const n = Number(val);
+    if (!Number.isFinite(n) || n === 0) return '0';
+    return String(Object.is(n, -0) ? 0 : n);
   }
 
   function exportPlantRatesCsv(rates) {
     const header = 'PlantName,Category,RetailPrice,WholesalePrice';
     const rows = (rates || []).map(r => [
-      csvEscape(r.name || ''),
-      csvEscape(r.category || ''),
-      csvEscape(Number(r.retailPrice) || 0),
-      csvEscape(Number(r.wholesalePrice) || 0)
+      escapeCsvCell(r?.name || ''),
+      escapeCsvCell(r?.category || ''),
+      formatCsvNumber(r?.retailPrice),
+      formatCsvNumber(r?.wholesalePrice)
     ].join(','));
-    return '\uFEFF' + [header, ...rows].join('\r\n');
+    return '\uFEFF' + [header, ...rows].join('\n') + '\n';
   }
 
   function exportMemosCsv(memos) {
@@ -246,31 +291,29 @@
     const cashOnly = (memos || []).filter(m =>
       Domain ? Domain.parseMemoType(m?.memoType) !== 'ORDER' : String(m?.memoType || 'CASH').toUpperCase() !== 'ORDER'
     );
-    const header = 'MemoNumber,Date,CustomerName,CustomerMobile,CustomerAddress,Tier,ItemsCount,Subtotal,Discount,TaxAmount,PreviousDues,GrandTotal,PaidAmount,BalanceDue,PaymentMethod,StatusNote';
+    const header = 'MemoNumber,Date,CustomerName,Mobile,Address,Subtotal,Discount,Tax,PreviousDues,GrandTotal,PaidAmount,BalanceDue,PaymentMethod,Status';
     const rows = cashOnly.map(raw => {
       const m = Domain ? Domain.withEffectiveAmounts(raw) : raw;
-      const hasDue = Domain ? Domain.hasEffectivePendingDue(m) : (Number(m.balanceDue) || 0) > 0.009;
-      const statusNote = hasDue ? (m.paymentStatusNote || 'Carry Forward') : 'Fully Paid';
+      const hasDue = Domain ? Domain.hasEffectivePendingDue(m) : (Number(m?.balanceDue) || 0) > 0.009;
+      const statusNote = hasDue ? (String(m?.paymentStatusNote || '').trim() || 'Carry Forward') : 'Fully Paid';
       return [
-        csvEscape(m.memoNumber || ''),
-        csvEscape(m.date || ''),
-        csvEscape(m.customerName || ''),
-        csvEscape(m.customerMobile || ''),
-        csvEscape(m.customerAddress || ''),
-        csvEscape(m.isWholesale ? 'Wholesale' : 'Retail'),
-        csvEscape(Array.isArray(m.items) ? m.items.length : 0),
-        csvEscape(Number(m.subtotal) || 0),
-        csvEscape(Number(m.discount) || 0),
-        csvEscape(Number(m.taxAmount) || 0),
-        csvEscape(Number(m.previousDues) || 0),
-        csvEscape(Number(m.grandTotal) || 0),
-        csvEscape(Number(m.paidAmount) || 0),
-        csvEscape(Number(m.balanceDue) || 0),
-        csvEscape(m.paymentMethod || ''),
-        csvEscape(statusNote)
+        escapeCsvCell(m?.memoNumber || ''),
+        escapeCsvCell(m?.date || ''),
+        escapeCsvCell(m?.customerName || ''),
+        escapeCsvCell(m?.customerMobile || ''),
+        escapeCsvCell(m?.customerAddress || ''),
+        formatCsvNumber(m?.subtotal),
+        formatCsvNumber(m?.discount),
+        formatCsvNumber(m?.taxAmount),
+        formatCsvNumber(m?.previousDues),
+        formatCsvNumber(m?.grandTotal),
+        formatCsvNumber(m?.paidAmount),
+        formatCsvNumber(m?.balanceDue),
+        escapeCsvCell(m?.paymentMethod || ''),
+        escapeCsvCell(statusNote)
       ].join(',');
     });
-    return '\uFEFF' + [header, ...rows].join('\r\n');
+    return '\uFEFF' + [header, ...rows].join('\n') + '\n';
   }
 
   function parseMemoText(rawText) {
@@ -282,9 +325,9 @@
         const obj = JSON.parse(cleaned);
         if (obj && typeof obj === 'object') {
           const items = Array.isArray(obj.items) ? obj.items.map(it => ({
-            description: String(it.description || it.name || it.plant || '').trim(),
-            quantity: cleanNumber(it.quantity ?? it.qty ?? 1) || 1,
-            rate: cleanNumber(it.rate ?? it.price ?? 0)
+            description: String(it?.description || it?.name || it?.plant || '').trim(),
+            quantity: formatAiQty(it?.quantity ?? it?.qty),
+            rate: formatAiRate(it?.rate ?? it?.price)
           })).filter(it => it.description) : [];
           return {
             customerName: String(obj.customerName || obj.customer || '').trim(),
@@ -292,9 +335,10 @@
             customerAddress: String(obj.customerAddress || obj.address || '').trim(),
             date: String(obj.date || '').trim(),
             memoNumber: String(obj.memoNumber || '').trim(),
-            discount: cleanNumber(obj.discount || 0),
-            previousDues: cleanNumber(obj.previousDues || 0),
-            paidAmount: obj.paidAmount != null ? cleanNumber(obj.paidAmount) : null,
+            discount: formatOptionalAiNumber(obj.discount),
+            taxPercentage: formatOptionalAiNumber(obj.taxPercentage),
+            previousDues: formatOptionalAiNumber(obj.previousDues),
+            paidAmount: formatOptionalAiNumber(obj.paidAmount),
             items
           };
         }
@@ -310,26 +354,28 @@
       customerAddress: '',
       date: '',
       memoNumber: '',
-      discount: 0,
-      previousDues: 0,
-      paidAmount: null,
+      discount: '',
+      taxPercentage: '',
+      previousDues: '',
+      paidAmount: '',
       items: []
     };
 
     lines.forEach(line => {
       if (/^[-=*_]+$/.test(line)) return;
-      const kv = line.match(/^(customer|name|mobile|phone|address|date|memo\s*no\.?|discount|previous\s*dues|paid)\s*:\s*(.+)$/i);
+      const kv = line.match(/^(customer|name|mobile|phone|address|date|memo\s*no\.?|discount|tax|tax\s*%?|previous\s*dues|paid)\s*:\s*(.+)$/i);
       if (kv) {
-        const key = kv[1].toLowerCase().replace(/\s+/g, '');
+        const key = kv[1].toLowerCase().replace(/[\s%]+/g, '');
         const val = kv[2].trim();
         if (key === 'customer' || key === 'name') result.customerName = val;
         else if (key === 'mobile' || key === 'phone') result.customerMobile = val;
         else if (key === 'address') result.customerAddress = val;
         else if (key === 'date') result.date = val;
         else if (key === 'memono.' || key === 'memono') result.memoNumber = val;
-        else if (key === 'discount') result.discount = cleanNumber(val);
-        else if (key === 'previousdues') result.previousDues = cleanNumber(val);
-        else if (key === 'paid') result.paidAmount = cleanNumber(val);
+        else if (key === 'discount') result.discount = formatOptionalAiNumber(val);
+        else if (key === 'tax') result.taxPercentage = formatOptionalAiNumber(val);
+        else if (key === 'previousdues') result.previousDues = formatOptionalAiNumber(val);
+        else if (key === 'paid') result.paidAmount = formatOptionalAiNumber(val);
         return;
       }
 
@@ -339,8 +385,8 @@
         if (desc && cols.length >= 3) {
           const qtyRaw = cols[1];
           const rateRaw = cols[2];
-          const qty = cleanNumber(qtyRaw) || 1;
-          const rate = cleanNumber(rateRaw);
+          const qty = formatAiQty(qtyRaw);
+          const rate = formatAiRate(rateRaw);
           const uncertain = qtyRaw.includes('?') || rateRaw.includes('?');
           result.items.push({ description: desc, quantity: qty, rate, uncertain });
           return;
@@ -351,8 +397,8 @@
       if (xMatch) {
         result.items.push({
           description: xMatch[1].replace(/^\d+[.)]\s+/, '').trim(),
-          quantity: cleanNumber(xMatch[2]) || 1,
-          rate: cleanNumber(xMatch[3]),
+          quantity: formatAiQty(xMatch[2]),
+          rate: formatAiRate(xMatch[3]),
           uncertain: xMatch[2].includes('?') || xMatch[3].includes('?')
         });
         return;
@@ -362,8 +408,8 @@
       if (atMatch) {
         result.items.push({
           description: atMatch[1].replace(/^\d+[.)]\s+/, '').trim(),
-          quantity: cleanNumber(atMatch[2]) || 1,
-          rate: cleanNumber(atMatch[3]),
+          quantity: formatAiQty(atMatch[2]),
+          rate: formatAiRate(atMatch[3]),
           uncertain: atMatch[2].includes('?') || atMatch[3].includes('?')
         });
       }
@@ -422,8 +468,11 @@
 
   const exported = {
     toAsciiDigits,
+    parseFiniteAiNumber,
+    formatAiNum,
     cleanNumber,
     stripCodeFences,
+    escapeCsvCell,
     parseRateList,
     exportPlantRatesCsv,
     exportMemosCsv,

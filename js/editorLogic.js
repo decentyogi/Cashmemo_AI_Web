@@ -7,9 +7,30 @@
 
   const Domain = root.CashmemoDomain || (typeof require === 'function' ? require('./domain.js') : null);
 
+  function makeItemId(index = 0) {
+    if (Domain && typeof Domain.newItemId === 'function') return Domain.newItemId(index);
+    return 'itm_' + Date.now() + '_' + index + '_' + Math.random().toString(36).substring(2, 10);
+  }
+
+  function createActionGuard() {
+    let busy = false;
+    return {
+      isBusy() { return busy; },
+      async run(fn) {
+        if (busy) return null;
+        busy = true;
+        try {
+          return await fn();
+        } finally {
+          busy = false;
+        }
+      }
+    };
+  }
+
   function createEmptyItem(serialNo = 1) {
     return {
-      id: 'itm_' + Date.now() + '_' + Math.random().toString(36).substring(2, 8),
+      id: makeItemId(serialNo - 1),
       serialNo,
       description: '',
       quantity: 1,
@@ -122,7 +143,7 @@
         const q = Number(it.quantity !== undefined ? it.quantity : it.qty) || 0;
         const r = Number(it.rate) || 0;
         return {
-          id: 'itm_' + Date.now() + '_' + idx + '_' + Math.random().toString(36).substring(2, 7),
+          id: makeItemId(idx),
           serialNo: idx + 1,
           description: String(it.description || ''),
           quantity: q,
@@ -175,7 +196,7 @@
         const q = Number(it.quantity !== undefined ? it.quantity : it.qty) || 0;
         const r = Number(it.rate) || 0;
         return {
-          id: 'itm_' + Date.now() + '_' + idx + '_' + Math.random().toString(36).substring(2, 7),
+          id: makeItemId(idx),
           serialNo: idx + 1,
           description: String(it.description || ''),
           quantity: q,
@@ -252,6 +273,7 @@
   }
 
   const exported = {
+    createActionGuard,
     createEmptyItem,
     createBlankDraft,
     computeEditorCalculation,

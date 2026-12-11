@@ -300,7 +300,7 @@
       ? cachedBills.findIndex(m => String(m.id) === String(memoData.id))
       : -1;
     const previousVersion = existingIdx !== -1 ? cachedBills[existingIdx] : null;
-    const id = memoData.id || ('memo_' + now + '_' + Math.random().toString(36).substring(2, 7));
+    const id = memoData.id || Domain.newId('memo');
 
     const memoType = Domain.parseMemoType(memoData.memoType);
     const defaultNo = Domain.defaultNewMemoNumber(profile, memoType);
@@ -586,7 +586,7 @@
 
     const now = Date.now();
     const entity = {
-      id: 'cust_' + now + '_' + Math.random().toString(36).substring(2, 6),
+      id: Domain.newId('cust'),
       name: cleanName || `Customer (${cleanPhone})`,
       phoneNumber: cleanPhone,
       address: cleanAddress,
@@ -604,7 +604,7 @@
   async function saveCustomer(customerData) {
     const now = Date.now();
     const isEdit = Boolean(customerData.id);
-    const id = isEdit ? customerData.id : ('cust_' + now + '_' + Math.random().toString(36).substring(2, 6));
+    const id = isEdit ? customerData.id : Domain.newId('cust');
 
     const entity = {
       id: id,
@@ -717,8 +717,7 @@
     const targetBills = selectedSet ? openBills.filter(b => selectedSet.has(String(b.id))) : openBills;
     const allocRes = Domain.PaymentAllocator.allocate(targetBills, amt);
 
-    const rand6 = () => Math.random().toString(36).substring(2, 8);
-    const payId = `pay_${now}_${rand6()}`;
+    const payId = Domain.newId('pay');
     const payment = {
       id: payId,
       customerId: cust.id,
@@ -730,7 +729,7 @@
       date: cleanDate,
       createdAt: now,
       allocations: allocRes.allocations.map((share, idx) => ({
-        id: `alloc_${now}_${idx}_${rand6()}`,
+        id: Domain.newAllocId(),
         paymentId: payId,
         memoId: share.memoId,
         amount: share.amount
@@ -855,7 +854,7 @@
   async function saveRate(rateData) {
     const now = Date.now();
     const isEdit = Boolean(rateData.id);
-    const id = isEdit ? rateData.id : ('pr_' + now + '_' + Math.random().toString(36).substring(2, 6));
+    const id = isEdit ? rateData.id : Domain.newId('pr');
 
     const entity = {
       id: id,
@@ -923,7 +922,7 @@
 
     if (cleanPolicy === 'REPLACE_ALL') {
       const next = valid.map((e, idx) => ({
-        id: e.id || ('pr_' + (now + idx) + '_' + Math.random().toString(36).substring(2, 6)),
+        id: e.id || Domain.newId('pr'),
         name: String(e.name).trim(),
         category: String(e.category || '').trim(),
         retailPrice: Domain.round2(Math.max(0, Number(e.retailPrice) || 0)),
@@ -971,7 +970,7 @@
         updated++;
       } else {
         result.push({
-          id: e.id || ('pr_' + (now + idx) + '_' + Math.random().toString(36).substring(2, 6)),
+          id: e.id || Domain.newId('pr'),
           name: cleanName,
           category: cleanCat,
           retailPrice: retail,
@@ -1029,7 +1028,7 @@
 
   async function saveNote(noteData) {
     const now = Date.now();
-    const id = noteData.id || (`note_${now}_${Math.random().toString(36).substring(2, 7)}`);
+    const id = noteData.id || Domain.newId('note');
     const prev = cachedNotes.find(n => String(n.id) === String(id));
     const entity = {
       id,
@@ -1100,7 +1099,7 @@
 
   async function saveTodo(todoData) {
     const now = Date.now();
-    const id = todoData.id || (`todo_${now}_${Math.random().toString(36).substring(2, 7)}`);
+    const id = todoData.id || Domain.newId('todo');
     const prev = cachedTodos.find(t => String(t.id) === String(id));
     const isDone = Boolean(todoData.isDone);
     const entity = {
@@ -1189,28 +1188,157 @@
     }, null, 2);
   }
 
-  async function importFullBackup(jsonString, mode = 'merge') {
+  function validateBackupJson(jsonString) {
+    const raw = String(jsonString == null ? '' : jsonString);
+    if (!raw.trim()) {
+      throw new Error('Backup file is empty');
+    }
+    let data;
     try {
-      const data = JSON.parse(jsonString);
-      if (!data || typeof data !== 'object' || Array.isArray(data)) {
-        throw new Error('Backup JSON must be an object');
+      data = JSON.parse(raw);
+    } catch (_e) {
+      throw new Error('Invalid backup JSON format');
+    }
+    if (!data || typeof data !== 'object' || Array.isArray(data)) {
+      throw new Error('Invalid backup JSON: expected a JSON object');
+    }
+    const knownSections = ['settings', 'bills', 'customers', 'rates', 'payments', 'notes', 'todos'];
+    if (!knownSections.some(k => Object.prototype.hasOwnProperty.call(data, k))) {
+      throw new Error('Unrecognized backup file: missing data sections');
+    }
+    for (const arrKey of ['bills', 'memos', 'customers', 'rates', 'payments', 'notes', 'todos']) {
+      if (data[arrKey] !== undefined && data[arrKey] !== null && !Array.isArray(data[arrKey])) {
+        throw new Error(`Invalid backup field '${arrKey}': expected list`);
       }
-      for (const arrKey of ['bills', 'memos', 'customers', 'rates', 'payments', 'notes', 'todos']) {
-        if (data[arrKey] !== undefined && data[arrKey] !== null && !Array.isArray(data[arrKey])) {
-          throw new Error(`Invalid backup field '${arrKey}': expected list`);
+    }
+    const incomingSettings = data.settings || data.businessProfile;
+    if (incomingSettings !== undefined && incomingSettings !== null && (typeof incomingSettings !== 'object' || Array.isArray(incomingSettings))) {
+      throw new Error("Invalid backup field 'settings': expected object");
+    }
+
+    const cleanDictList = (arr, label) => {
+      if (!Array.isArray(arr)) return null;
+      const out = [];
+      for (let idx = 0; idx < arr.length; idx++) {
+        const el = arr[idx];
+        if (el === null || el === undefined) continue;
+        if (typeof el !== 'object' || Array.isArray(el)) {
+          throw new Error(`Invalid backup entry in '${label}' at index ${idx}: expected object`);
         }
+        out.push(el);
       }
+      return out;
+    };
 
-      const incomingSettings = data.settings || data.businessProfile;
-      const incomingBills = Array.isArray(data.bills)
-        ? data.bills
-        : (Array.isArray(data.memos) ? data.memos : []);
-      const incomingCustomers = Array.isArray(data.customers) ? data.customers : [];
-      const incomingRates = Array.isArray(data.rates) ? data.rates : [];
-      const incomingPayments = Array.isArray(data.payments) ? data.payments : [];
-      const incomingNotes = Array.isArray(data.notes) ? data.notes : [];
-      const incomingTodos = Array.isArray(data.todos) ? data.todos : [];
+    const checkFinite = (val, label) => {
+      if (val === null || val === undefined || typeof val === 'boolean') return 0;
+      const n = Number(val);
+      if (!Number.isFinite(n)) {
+        throw new Error(`Non-finite number in '${label}'`);
+      }
+      return n;
+    };
 
+    const rawBills = Array.isArray(data.bills) ? data.bills : (Array.isArray(data.memos) ? data.memos : null);
+    const billsList = cleanDictList(rawBills, 'bills');
+    const incomingBills = billsList ? billsList.map((b) => {
+      for (const nf of ['subtotal', 'discount', 'taxPercentage', 'taxAmount', 'previousDues', 'grandTotal', 'paidAmount', 'balanceDue']) {
+        if (b[nf] !== undefined && b[nf] !== null) checkFinite(b[nf], `bills.${nf}`);
+      }
+      const items = Array.isArray(b.items)
+        ? b.items.filter(it => it !== null && it !== undefined).map((it, idx) => {
+          if (typeof it !== 'object' || Array.isArray(it)) {
+            throw new Error(`Invalid item in bills.items at index ${idx}`);
+          }
+          for (const inf of ['quantity', 'qty', 'rate', 'amount']) {
+            if (it[inf] !== undefined && it[inf] !== null) checkFinite(it[inf], `bills.items.${inf}`);
+          }
+          return { ...it, id: String(it.id || '').trim() || Domain.newItemId(idx) };
+        })
+        : [];
+      const cleanId = String(b.id || '').trim() || Domain.newId('memo');
+      return Domain.stripDerivedBillFields({ ...b, id: cleanId, items });
+    }) : [];
+
+    const custList = cleanDictList(data.customers, 'customers');
+    const incomingCustomers = custList ? custList.map((c) => {
+      for (const nf of ['outstandingBalance', 'totalPurchased', 'totalPaid']) {
+        if (c[nf] !== undefined && c[nf] !== null) checkFinite(c[nf], `customers.${nf}`);
+      }
+      return { ...c, id: String(c.id || '').trim() || Domain.newId('cust') };
+    }) : [];
+
+    const rateList = cleanDictList(data.rates, 'rates');
+    const incomingRates = rateList ? rateList.map((r) => {
+      for (const nf of ['retailPrice', 'wholesalePrice']) {
+        if (r[nf] !== undefined && r[nf] !== null) checkFinite(r[nf], `rates.${nf}`);
+      }
+      return { ...r, id: String(r.id || '').trim() || Domain.newId('pr') };
+    }) : [];
+
+    const payList = cleanDictList(data.payments, 'payments');
+    const incomingPayments = payList ? payList.map((p) => {
+      if (p.amount !== undefined && p.amount !== null) checkFinite(p.amount, 'payments.amount');
+      const payId = String(p.id || '').trim() || Domain.newId('pay');
+      const allocs = Array.isArray(p.allocations)
+        ? p.allocations.filter(a => a !== null && a !== undefined).map((a, idx) => {
+          if (typeof a !== 'object' || Array.isArray(a)) {
+            throw new Error(`Invalid allocation in payments.allocations at index ${idx}`);
+          }
+          if (a.amount !== undefined && a.amount !== null) checkFinite(a.amount, 'payments.allocations.amount');
+          return { ...a, paymentId: payId, id: String(a.id || '').trim() || Domain.newAllocId() };
+        })
+        : [];
+      return { ...p, id: payId, allocations: allocs };
+    }) : [];
+
+    const noteList = cleanDictList(data.notes, 'notes');
+    const incomingNotes = noteList ? noteList.map((n) => ({
+      ...n,
+      id: String(n.id || '').trim() || Domain.newId('note')
+    })) : [];
+
+    const todoList = cleanDictList(data.todos, 'todos');
+    const incomingTodos = todoList ? todoList.map((t) => ({
+      ...t,
+      id: String(t.id || '').trim() || Domain.newId('todo')
+    })) : [];
+
+    return {
+      incomingSettings: incomingSettings || null,
+      incomingBills,
+      incomingCustomers,
+      incomingRates,
+      incomingPayments,
+      incomingNotes,
+      incomingTodos
+    };
+  }
+
+  function memoNumberDigits(memoNo) {
+    const digits = String(memoNo || '').replace(/\D/g, '');
+    return digits ? (parseInt(digits, 10) || 0) : 0;
+  }
+
+  async function importFullBackup(jsonString, mode = 'merge') {
+    let parsed;
+    try {
+      parsed = validateBackupJson(jsonString);
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+
+    const {
+      incomingSettings,
+      incomingBills,
+      incomingCustomers,
+      incomingRates,
+      incomingPayments,
+      incomingNotes,
+      incomingTodos
+    } = parsed;
+
+    try {
       if (isBackendOnline) {
         const endpoint = mode === 'replace' ? '/api/backup?mode=replace' : '/api/backup';
         const res = await fetch(endpoint, {
@@ -1236,40 +1364,121 @@
         };
       }
 
-      if (mode === 'replace') {
-        if (incomingSettings) await saveBusinessProfile(incomingSettings, { setCountersExplicitly: true, silentRemote: true });
-        cachedBills = incomingBills.map(b => Domain.stripDerivedBillFields(b));
-        cachedCustomers = incomingCustomers;
-        cachedRates = incomingRates;
-        cachedPayments = incomingPayments;
-        cachedNotes = incomingNotes;
-        cachedTodos = incomingTodos;
-      } else {
-        if (incomingSettings) await saveBusinessProfile(incomingSettings, { setCountersExplicitly: false, silentRemote: true });
-        const mergeById = (existing, incoming, tsKey, mapFn = x => x) => {
-          const map = new Map((existing || []).map(x => [String(x.id), x]));
-          for (const item of incoming) {
-            if (!item || !item.id) continue;
-            const prev = map.get(String(item.id));
-            if (!prev || (Number(item[tsKey]) || 0) >= (Number(prev[tsKey]) || 0)) {
-              map.set(String(item.id), mapFn(item));
-            }
-          }
-          return Array.from(map.values());
-        };
-        cachedBills = mergeById(cachedBills, incomingBills, 'updatedAt', b => Domain.stripDerivedBillFields(b));
-        cachedCustomers = mergeById(cachedCustomers, incomingCustomers, 'lastTransactionAt');
-        cachedRates = mergeById(cachedRates, incomingRates, 'updatedAt');
-        cachedPayments = mergeById(cachedPayments, incomingPayments, 'createdAt');
-        cachedNotes = mergeById(cachedNotes, incomingNotes, 'updatedAt');
-        cachedTodos = mergeById(cachedTodos, incomingTodos, 'updatedAt');
+      // All-or-nothing localStorage restore with full snapshot rollback on failure
+      const storage = typeof localStorage !== 'undefined' ? localStorage : null;
+      const snapKeys = Object.values(STORAGE_KEYS);
+      const prevStorage = new Map();
+      if (storage) {
+        for (const k of snapKeys) prevStorage.set(k, storage.getItem(k));
       }
+      const prevCaches = {
+        settings: cachedSettings ? { ...cachedSettings } : null,
+        bills: [...(cachedBills || [])],
+        customers: [...(cachedCustomers || [])],
+        rates: [...(cachedRates || [])],
+        payments: [...(cachedPayments || [])],
+        notes: [...(cachedNotes || [])],
+        todos: [...(cachedTodos || [])]
+      };
 
-      const now = Date.now();
-      for (const c of cachedCustomers) {
-        Domain.reconcileMatchedCustomer(c, cachedBills, c.name, c.phoneNumber, c.address, now, cachedPayments);
+      try {
+        const currentSettings = getBusinessProfile();
+        const geminiSecret = currentSettings.geminiApiKey;
+        let nextBills;
+        let nextCustomers;
+        let nextRates;
+        let nextPayments;
+        let nextNotes;
+        let nextTodos;
+
+        if (mode === 'replace') {
+          nextBills = incomingBills.map(b => Domain.stripDerivedBillFields(b));
+          nextCustomers = incomingCustomers.map(c => ({ ...c }));
+          nextRates = incomingRates.map(r => ({ ...r }));
+          nextPayments = incomingPayments.map(p => ({ ...p }));
+          nextNotes = incomingNotes.map(n => ({ ...n }));
+          nextTodos = incomingTodos.map(t => ({ ...t }));
+        } else {
+          const mergeById = (existing, incoming, tsKey, mapFn = x => x) => {
+            const map = new Map((existing || []).map(x => [String(x.id), x]));
+            for (const item of incoming) {
+              if (!item || !item.id) continue;
+              const prev = map.get(String(item.id));
+              if (!prev || (Number(item[tsKey]) || 0) >= (Number(prev[tsKey]) || 0)) {
+                map.set(String(item.id), mapFn(item));
+              }
+            }
+            return Array.from(map.values());
+          };
+          nextBills = mergeById(cachedBills, incomingBills, 'updatedAt', b => Domain.stripDerivedBillFields(b));
+          nextCustomers = mergeById(cachedCustomers, incomingCustomers, 'lastTransactionAt');
+          nextRates = mergeById(cachedRates, incomingRates, 'updatedAt');
+          nextPayments = mergeById(cachedPayments, incomingPayments, 'createdAt');
+          nextNotes = mergeById(cachedNotes, incomingNotes, 'updatedAt');
+          nextTodos = mergeById(cachedTodos, incomingTodos, 'updatedAt');
+        }
+
+        const mergedSettings = normalizeSettingsLocal({
+          ...currentSettings,
+          ...(incomingSettings || {})
+        });
+        if (geminiSecret !== undefined) mergedSettings.geminiApiKey = geminiSecret;
+
+        let maxCashImported = 0;
+        let maxOrderImported = 0;
+        const counterSource = mode === 'replace' ? nextBills : incomingBills;
+        for (const b of counterSource) {
+          const num = memoNumberDigits(b.memoNumber);
+          if (Domain.parseMemoType(b.memoType) === 'ORDER') {
+            if (num > maxOrderImported) maxOrderImported = num;
+          } else if (num > maxCashImported) {
+            maxCashImported = num;
+          }
+        }
+        mergedSettings.nextMemoNumber = Math.max(
+          Number(currentSettings.nextMemoNumber) || 1001,
+          Number(mergedSettings.nextMemoNumber) || 1001,
+          maxCashImported > 0 ? maxCashImported + 1 : 0
+        );
+        mergedSettings.nextOrderNumber = Math.max(
+          Number(currentSettings.nextOrderNumber) || 101,
+          Number(mergedSettings.nextOrderNumber) || 101,
+          maxOrderImported > 0 ? maxOrderImported + 1 : 0
+        );
+
+        const now = Date.now();
+        for (const c of nextCustomers) {
+          Domain.reconcileMatchedCustomer(c, nextBills, c.name, c.phoneNumber, c.address, now, nextPayments);
+        }
+
+        cachedSettings = mergedSettings;
+        cachedBills = nextBills;
+        cachedCustomers = nextCustomers;
+        cachedRates = nextRates;
+        cachedPayments = nextPayments;
+        cachedNotes = nextNotes;
+        cachedTodos = nextTodos;
+
+        setLocal(STORAGE_KEYS.BUSINESS_PROFILE, cachedSettings);
+        persistAllLocal();
+      } catch (innerErr) {
+        cachedSettings = prevCaches.settings;
+        cachedBills = prevCaches.bills;
+        cachedCustomers = prevCaches.customers;
+        cachedRates = prevCaches.rates;
+        cachedPayments = prevCaches.payments;
+        cachedNotes = prevCaches.notes;
+        cachedTodos = prevCaches.todos;
+        if (storage) {
+          for (const [k, v] of prevStorage.entries()) {
+            try {
+              if (v === null) storage.removeItem(k);
+              else storage.setItem(k, v);
+            } catch (_restoreErr) {}
+          }
+        }
+        throw innerErr;
       }
-      persistAllLocal();
 
       return {
         success: true,
@@ -1443,6 +1652,7 @@
     toggleTodoDone,
     deleteTodo,
     exportFullBackup,
+    validateBackupJson,
     importFullBackup,
     applyRemoteStatePatch,
     markBillSyncedState

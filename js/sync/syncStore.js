@@ -5,6 +5,7 @@
 (function (root) {
   'use strict';
 
+  const Domain = root.CashmemoDomain || (typeof require === 'function' ? require('../domain.js') : null);
   const Models = root.CashmemoSyncModels || (typeof require === 'function' ? require('./syncModels.js') : null);
 
   const SYNC_STORAGE_KEYS = {
@@ -16,6 +17,9 @@
   function generateDeviceId() {
     if (typeof crypto !== 'undefined' && crypto.randomUUID) {
       return crypto.randomUUID();
+    }
+    if (Domain && typeof Domain.newId === 'function') {
+      return Domain.newId('web');
     }
     return 'web_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 10);
   }
@@ -216,7 +220,9 @@
       }
 
       const item = {
-        id: 'ob_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7),
+        id: (Domain && typeof Domain.newId === 'function')
+          ? Domain.newId('ob')
+          : ('ob_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 10)),
         entityType: et,
         entityId: eid,
         op: op || Models.SYNC_OP.UPSERT,

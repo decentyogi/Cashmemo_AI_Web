@@ -419,56 +419,180 @@
       const deletedBillIds = [];
       const deletedCustomerIds = [];
       const deletedRateIds = [];
+      const deletedPaymentIds = [];
+      const deletedNoteIds = [];
+      const deletedTodoIds = [];
+      const localWinnerPatch = {
+        bills: [],
+        customers: [],
+        rates: [],
+        payments: [],
+        notes: [],
+        todos: []
+      };
+      const skipRemoteIds = {
+        BILL: new Set(),
+        CUSTOMER: new Set(),
+        PLANT_RATE: new Set(),
+        PAYMENT: new Set(),
+        NOTE: new Set(),
+        TODO: new Set()
+      };
+      const localWinnerUpserts = [];
       let mergedDuplicatesCount = 0;
+
+      const entityLocalTimestamp = (entity, meta, includeLastTx = false) => Math.max(
+        Number(meta?.localUpdatedAt) || 0,
+        Number(entity?.updatedAt) || 0,
+        Number(entity?.createdAt) || 0,
+        includeLastTx ? (Number(entity?.lastTransactionAt) || 0) : 0
+      );
+
+      const handleJoinMatched = ({ env, match, entityType, matchedIdSet, deletedIdList, winnerList, skipSet, includeLastTx = false, mapWinner }) => {
+        matchedIdSet.add(String(match.id));
+        const meta = this.store.getMeta(entityType, String(match.id));
+        const localTs = entityLocalTimestamp(match, meta, includeLastTx);
+        const remoteTs = Number(env.updatedAt) || 0;
+        const remoteWins = Lww.shouldRemoteWin(localTs, localDeviceId, remoteTs, env.deviceId);
+        const adoptedDifferentId = String(match.id) !== String(env.id);
+        if (adoptedDifferentId) {
+          deletedIdList.push(String(match.id));
+          mergedDuplicatesCount++;
+        }
+        if (!remoteWins && localTs > remoteTs) {
+          const nextUpdatedAt = Math.max(localTs, now);
+          skipSet.add(String(env.id));
+          winnerList.push(mapWinner(match, String(env.id), nextUpdatedAt));
+          localWinnerUpserts.push({
+            entityType,
+            entityId: String(env.id),
+            op: Models.SYNC_OP.UPSERT,
+            updatedAt: nextUpdatedAt,
+            serverUpdatedAt: remoteTs,
+            numberState: Models.NUMBER_STATE.CONFIRMED,
+            deleted: false
+          });
+        }
+      };
+
+      const localDeviceId = this.store.getOrCreateDeviceId();
 
       remoteBills.filter(e => !e.deleted && e.data).forEach(env => {
         const match = Lww.LegacyRecordMatcher.findMatchingBill(env.data, localBills);
         if (match) {
-          matchedLocalBillIds.add(String(match.id));
-          if (String(match.id) !== String(env.id)) {
-            deletedBillIds.push(String(match.id));
-            mergedDuplicatesCount++;
-          }
+          handleJoinMatched({
+            env,
+            match,
+            entityType: 'BILL',
+            matchedIdSet: matchedLocalBillIds,
+            deletedIdList: deletedBillIds,
+            winnerList: localWinnerPatch.bills,
+            skipSet: skipRemoteIds.BILL,
+            mapWinner: (m, newId, nextTs) => ({ ...m, id: newId, updatedAt: nextTs })
+          });
         }
       });
 
       remoteCustomers.filter(e => !e.deleted && e.data).forEach(env => {
         const match = Lww.LegacyRecordMatcher.findMatchingCustomer(env.data, localCustomers);
         if (match) {
-          matchedLocalCustomerIds.add(String(match.id));
-          if (String(match.id) !== String(env.id)) {
-            deletedCustomerIds.push(String(match.id));
-            mergedDuplicatesCount++;
-          }
+          handleJoinMatched({
+            env,
+            match,
+            entityType: 'CUSTOMER',
+            matchedIdSet: matchedLocalCustomerIds,
+            deletedIdList: deletedCustomerIds,
+            winnerList: localWinnerPatch.customers,
+            skipSet: skipRemoteIds.CUSTOMER,
+            includeLastTx: true,
+            mapWinner: (c, newId, nextTs) => ({ ...c, id: newId, updatedAt: nextTs })
+          });
         }
       });
 
       remoteRates.filter(e => !e.deleted && e.data).forEach(env => {
         const match = Lww.LegacyRecordMatcher.findMatchingPlantRate(env.data, localRates);
         if (match) {
-          matchedLocalRateIds.add(String(match.id));
-          if (String(match.id) !== String(env.id)) {
-            deletedRateIds.push(String(match.id));
-            mergedDuplicatesCount++;
-          }
+          handleJoinMatched({
+            env,
+            match,
+            entityType: 'PLANT_RATE',
+            matchedIdSet: matchedLocalRateIds,
+            deletedIdList: deletedRateIds,
+            winnerList: localWinnerPatch.rates,
+            skipSet: skipRemoteIds.PLANT_RATE,
+            mapWinner: (r, newId, nextTs) => ({ ...r, id: newId, updatedAt: nextTs })
+          });
         }
       });
 
       remotePayments.filter(e => !e.deleted && e.data).forEach(env => {
-        if (localPayments.some(p => String(p.id) === String(env.id))) matchedLocalPaymentIds.add(String(env.id));
-      });
-      remoteNotes.filter(e => !e.deleted && e.data).forEach(env => {
-        if (localNotes.some(n => String(n.id) === String(env.id))) matchedLocalNoteIds.add(String(env.id));
-      });
-      remoteTodos.filter(e => !e.deleted && e.data).forEach(env => {
-        if (localTodos.some(t => String(t.id) === String(env.id))) matchedLocalTodoIds.add(String(env.id));
+        const match = localPayments.find(p => String(p.id) === String(env.id));
+        if (match) {
+          handleJoinMatched({
+            env,
+            match,
+            entityType: 'PAYMENT',
+            matchedIdSet: matchedLocalPaymentIds,
+            deletedIdList: deletedPaymentIds,
+            winnerList: localWinnerPatch.payments,
+            skipSet: skipRemoteIds.PAYMENT,
+            mapWinner: (p, newId) => ({ ...p, id: newId })
+          });
+        }
       });
 
-      if (deletedBillIds.length || deletedCustomerIds.length || deletedRateIds.length) {
+      remoteNotes.filter(e => !e.deleted && e.data).forEach(env => {
+        const match = localNotes.find(n => String(n.id) === String(env.id));
+        if (match) {
+          handleJoinMatched({
+            env,
+            match,
+            entityType: 'NOTE',
+            matchedIdSet: matchedLocalNoteIds,
+            deletedIdList: deletedNoteIds,
+            winnerList: localWinnerPatch.notes,
+            skipSet: skipRemoteIds.NOTE,
+            mapWinner: (n, newId, nextTs) => ({ ...n, id: newId, updatedAt: nextTs })
+          });
+        }
+      });
+
+      remoteTodos.filter(e => !e.deleted && e.data).forEach(env => {
+        const match = localTodos.find(t => String(t.id) === String(env.id));
+        if (match) {
+          handleJoinMatched({
+            env,
+            match,
+            entityType: 'TODO',
+            matchedIdSet: matchedLocalTodoIds,
+            deletedIdList: deletedTodoIds,
+            winnerList: localWinnerPatch.todos,
+            skipSet: skipRemoteIds.TODO,
+            mapWinner: (t, newId, nextTs) => ({ ...t, id: newId, updatedAt: nextTs })
+          });
+        }
+      });
+
+      if (
+        deletedBillIds.length || deletedCustomerIds.length || deletedRateIds.length ||
+        deletedPaymentIds.length || deletedNoteIds.length || deletedTodoIds.length ||
+        localWinnerPatch.bills.length || localWinnerPatch.customers.length || localWinnerPatch.rates.length ||
+        localWinnerPatch.payments.length || localWinnerPatch.notes.length || localWinnerPatch.todos.length
+      ) {
         this.adapter.applyRemotePatch({
           deletedBillIds,
           deletedCustomerIds,
-          deletedRateIds
+          deletedRateIds,
+          deletedPaymentIds,
+          deletedNoteIds,
+          deletedTodoIds,
+          bills: localWinnerPatch.bills,
+          customers: localWinnerPatch.customers,
+          rates: localWinnerPatch.rates,
+          payments: localWinnerPatch.payments,
+          notes: localWinnerPatch.notes,
+          todos: localWinnerPatch.todos
         });
       }
 
@@ -480,11 +604,25 @@
         notes: remoteNotes,
         todos: remoteTodos,
         shopSettings: remoteSettings,
-        counters: remoteCounters
+        counters: remoteCounters,
+        skipIdsByType: skipRemoteIds
       });
 
       let conflictsCount = 0;
       let queuedLocalCount = 0;
+
+      for (const up of localWinnerUpserts) {
+        this.store.enqueueOutboxAndBumpMeta({
+          entityType: up.entityType,
+          entityId: up.entityId,
+          op: up.op,
+          updatedAt: up.updatedAt,
+          serverUpdatedAt: up.serverUpdatedAt,
+          numberState: up.numberState,
+          deleted: false
+        });
+        queuedLocalCount++;
+      }
 
       localBills.filter(b => !matchedLocalBillIds.has(String(b.id))).forEach(b => {
         const series = Models.seriesForMemo(b);
@@ -608,8 +746,15 @@
       notes = [],
       todos = [],
       shopSettings = null,
-      counters = null
+      counters = null,
+      skipIdsByType = null
     } = {}) {
+      const entityLocalTimestamp = (entity, meta, includeLastTx = false) => Math.max(
+        Number(meta?.localUpdatedAt) || 0,
+        Number(entity?.updatedAt) || 0,
+        Number(entity?.createdAt) || 0,
+        includeLastTx ? (Number(entity?.lastTransactionAt) || 0) : 0
+      );
       const localDeviceId = this.store.getOrCreateDeviceId();
       const snap = this.adapter.getSnapshot();
       const billById = new Map((snap.bills || []).map(x => [String(x.id), x]));
@@ -643,9 +788,10 @@
 
       // 1. Bills & Orders
       for (const env of (bills || [])) {
+        if (skipIdsByType?.BILL?.has(String(env.id))) continue;
         const existing = billById.get(String(env.id));
         const meta = this.store.getMeta('BILL', String(env.id));
-        const localUpdatedAt = Number(meta?.localUpdatedAt) || Number(existing?.updatedAt) || 0;
+        const localUpdatedAt = entityLocalTimestamp(existing, meta);
         const shouldApply = Lww.shouldApplyPull(
           localUpdatedAt,
           localDeviceId,
@@ -717,11 +863,10 @@
 
       // 2. Customers (never trust remote derived ledger totals)
       for (const env of (customers || [])) {
+        if (skipIdsByType?.CUSTOMER?.has(String(env.id))) continue;
         const existing = custById.get(String(env.id));
         const meta = this.store.getMeta('CUSTOMER', String(env.id));
-        const localUpdatedAt = Number(meta?.localUpdatedAt) ||
-          (Number(existing?.lastTransactionAt) > 0 ? Number(existing.lastTransactionAt) : 0) ||
-          Number(existing?.createdAt) || 0;
+        const localUpdatedAt = entityLocalTimestamp(existing, meta, true);
         const shouldApply = Lww.shouldApplyPull(
           localUpdatedAt,
           localDeviceId,
@@ -766,9 +911,10 @@
 
       // 3. Plant Rates
       for (const env of (plantRates || [])) {
+        if (skipIdsByType?.PLANT_RATE?.has(String(env.id))) continue;
         const existing = rateById.get(String(env.id));
         const meta = this.store.getMeta('PLANT_RATE', String(env.id));
-        const localUpdatedAt = Number(meta?.localUpdatedAt) || Number(existing?.updatedAt) || 0;
+        const localUpdatedAt = entityLocalTimestamp(existing, meta);
         const shouldApply = Lww.shouldApplyPull(
           localUpdatedAt,
           localDeviceId,
@@ -812,9 +958,10 @@
 
       // 4. Payments
       for (const env of (payments || [])) {
+        if (skipIdsByType?.PAYMENT?.has(String(env.id))) continue;
         const existing = payById.get(String(env.id));
         const meta = this.store.getMeta('PAYMENT', String(env.id));
-        const localUpdatedAt = Number(meta?.localUpdatedAt) || Number(existing?.createdAt) || 0;
+        const localUpdatedAt = entityLocalTimestamp(existing, meta);
         const shouldApply = Lww.shouldApplyPull(
           localUpdatedAt,
           localDeviceId,
@@ -857,9 +1004,10 @@
 
       // 5. Notes
       for (const env of (notes || [])) {
+        if (skipIdsByType?.NOTE?.has(String(env.id))) continue;
         const existing = noteById.get(String(env.id));
         const meta = this.store.getMeta('NOTE', String(env.id));
-        const localUpdatedAt = Number(meta?.localUpdatedAt) || Number(existing?.updatedAt) || 0;
+        const localUpdatedAt = entityLocalTimestamp(existing, meta);
         const shouldApply = Lww.shouldApplyPull(
           localUpdatedAt,
           localDeviceId,
@@ -903,9 +1051,10 @@
 
       // 6. Todos
       for (const env of (todos || [])) {
+        if (skipIdsByType?.TODO?.has(String(env.id))) continue;
         const existing = todoById.get(String(env.id));
         const meta = this.store.getMeta('TODO', String(env.id));
-        const localUpdatedAt = Number(meta?.localUpdatedAt) || Number(existing?.updatedAt) || 0;
+        const localUpdatedAt = entityLocalTimestamp(existing, meta);
         const shouldApply = Lww.shouldApplyPull(
           localUpdatedAt,
           localDeviceId,

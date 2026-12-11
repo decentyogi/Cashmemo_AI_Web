@@ -4,9 +4,37 @@ Shared domain rules for Cashmemo Web matching Vishal_Nurshri_Cashmemo (Kotlin).
 
 import calendar
 import datetime
+from decimal import Decimal, ROUND_HALF_UP
 import math
+import os
 import re
+import threading
 import time
+
+_ID_LOCK = threading.Lock()
+_WEYL_STEP = 0x9E3779B9
+_weyl_state = int.from_bytes(os.urandom(4), "big")
+
+
+def new_hex8():
+    """Return 8 lowercase hex chars from a randomly seeded 32-bit Weyl sequence (zero same-ms collisions)."""
+    global _weyl_state
+    with _ID_LOCK:
+        _weyl_state = (_weyl_state + _WEYL_STEP) & 0xFFFFFFFF
+        return f"{_weyl_state:08x}"
+
+
+def new_id(prefix):
+    p = str(prefix or "id").rstrip("_")
+    return f"{p}_{int(time.time() * 1000)}_{new_hex8()}"
+
+
+def new_item_id(index=0):
+    return f"itm_{int(index)}_{new_hex8()}"
+
+
+def new_alloc_id():
+    return f"alloc_{new_hex8()}"
 
 
 MEMO_TYPE_CASH = "CASH"
@@ -24,16 +52,20 @@ MILLIS_PER_DAY = 86_400_000
 
 
 def round2(value):
-    """Round finite numeric value to 2 decimal places (half-up like Kotlin roundToInt)."""
+    """Round finite numeric value to 2 decimal places (symmetric half-up, never -0.0)."""
+    if isinstance(value, bool):
+        return 0.0
     try:
         v = float(value)
     except (TypeError, ValueError):
         return 0.0
-    if not math.isfinite(v):
+    if not math.isfinite(v) or v == 0.0:
         return 0.0
-    if v >= 0:
-        return math.floor(v * 100.0 + 0.5 + 1e-9) / 100.0
-    return -math.floor(-v * 100.0 + 0.5 + 1e-9) / 100.0
+    q = Decimal(repr(abs(v))).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    if q == 0:
+        return 0.0
+    r = float(q)
+    return -r if v < 0 else r
 
 
 def parse_memo_type(value):
@@ -316,15 +348,14 @@ def customer_matches(name_a, phone_a, name_b, phone_b):
 
 
 def matches_customer_record(raw_name, raw_phone, customer):
-    """Port of CashmemoRepository.matchesCustomer."""
-    name = str(raw_name or "").strip()
-    phone = str(raw_phone or "").strip()
-    c_name = str(customer.get("name") or "").strip()
-    c_phone = str(customer.get("phoneNumber") or "").strip()
-    return (
-        customer_matches(name, phone, c_name, c_phone)
-        or (bool(phone) and phone == c_phone)
-        or (bool(name) and name.lower() == c_name.lower())
+    """Port of CashmemoRepository.matchesCustomer (strict CustomerMatcher delegation)."""
+    if not customer:
+        return False
+    return customer_matches(
+        raw_name,
+        raw_phone,
+        customer.get("name") or "",
+        customer.get("phoneNumber") or "",
     )
 
 

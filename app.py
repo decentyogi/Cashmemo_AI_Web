@@ -6,6 +6,7 @@ Compatible with the native Android app (Vishal_Nurshri_Cashmemo) REST API.
 
 import os
 import json
+import math
 import time
 import shutil
 import socket
@@ -18,6 +19,9 @@ mimetypes.add_type('font/woff2', '.woff2')
 from cashmemo_domain import (
     DEFAULT_SETTINGS,
     normalize_settings,
+    new_id,
+    new_item_id,
+    new_alloc_id,
     round2,
     parse_memo_type,
     parse_order_status,
@@ -281,8 +285,21 @@ def normalize_bill_payload(bill_data, existing_bill=None, now_ms=None):
 
     bill_id = str(bill.get('id') or '').strip()
     if not bill_id:
-        bill_id = f"memo_{now_ms}_{os.urandom(2).hex()}"
+        bill_id = new_id('memo')
     bill['id'] = bill_id
+
+    if isinstance(bill.get('items'), list):
+        clean_items = []
+        for idx, it in enumerate(bill['items']):
+            if it is None:
+                continue
+            if not isinstance(it, dict):
+                raise ValueError(f"Malformed item at index {idx}")
+            it_copy = dict(it)
+            if not str(it_copy.get('id') or '').strip():
+                it_copy['id'] = new_item_id(idx)
+            clean_items.append(it_copy)
+        bill['items'] = clean_items
 
     existing_created = int((existing_bill or {}).get('createdAt') or 0)
     incoming_created = int(bill.get('createdAt') or 0)
@@ -640,7 +657,7 @@ def save_customer():
             return jsonify({"success": True, "customer": updated})
 
         # New customer (or synced from phone with existing phone-side ID)
-        new_id = cust_id or f"cust_{now_ms}_{os.urandom(2).hex()}"
+        new_id_val = cust_id or new_id('cust')
         clean_name = str(data.get('name') or '').strip()
         clean_phone = str(data.get('phoneNumber') or '').strip()
         clean_addr = str(data.get('address') or '').strip()
@@ -651,7 +668,7 @@ def save_customer():
         has_last_tx = 'lastTransactionAt' in data and data.get('lastTransactionAt') is not None
         last_tx_val = int(data.get('lastTransactionAt') or 0) if has_last_tx else now_ms
         new_c = {
-            "id": new_id,
+            "id": new_id_val,
             "name": clean_name,
             "phoneNumber": clean_phone,
             "address": clean_addr,
@@ -687,18 +704,20 @@ def _normalize_payment_payload(data, existing=None, now_ms=None):
         now_ms = int(time.time() * 1000)
     pay_id = str(data.get('id') or (existing or {}).get('id') or '').strip()
     if not pay_id:
-        pay_id = f"pay_{now_ms}_{os.urandom(3).hex()}"
+        pay_id = new_id('pay')
     created_at = int(data.get('createdAt') or (existing or {}).get('createdAt') or now_ms)
     raw_allocs = data.get('allocations') if isinstance(data.get('allocations'), list) else []
     clean_allocs = []
     for idx, a in enumerate(raw_allocs):
-        if not isinstance(a, dict):
+        if a is None:
             continue
+        if not isinstance(a, dict):
+            raise ValueError(f"Malformed payment allocation at index {idx}")
         memo_id = str(a.get('memoId') or '').strip()
         amt = round2(max(0.0, float(a.get('amount') or 0.0)))
         if not memo_id or amt <= 0.009:
             continue
-        alloc_id = str(a.get('id') or '').strip() or f"alloc_{now_ms}_{idx}_{os.urandom(3).hex()}"
+        alloc_id = str(a.get('id') or '').strip() or new_alloc_id()
         clean_allocs.append({
             "id": alloc_id,
             "paymentId": pay_id,
@@ -841,7 +860,7 @@ def record_customer_payment(cust_id):
         target_bills = [b for b in open_bills if str(b.get('id')) in selected_ids] if selected_ids is not None else open_bills
         alloc_result = allocate_payment(target_bills, amount_paid)
 
-        pay_id = f"pay_{now_ms}_{os.urandom(3).hex()}"
+        pay_id = new_id('pay')
         new_payment = {
             "id": pay_id,
             "customerId": cust['id'],
@@ -854,7 +873,7 @@ def record_customer_payment(cust_id):
             "createdAt": now_ms,
             "allocations": [
                 {
-                    "id": f"alloc_{now_ms}_{idx}_{os.urandom(3).hex()}",
+                    "id": new_alloc_id(),
                     "paymentId": pay_id,
                     "memoId": share['memoId'],
                     "amount": share['amount'],
@@ -926,7 +945,7 @@ def _normalize_note_payload(data, existing=None, now_ms=None):
         now_ms = int(time.time() * 1000)
     note_id = str(data.get('id') or (existing or {}).get('id') or '').strip()
     if not note_id:
-        note_id = f"note_{now_ms}_{os.urandom(3).hex()[:5]}"
+        note_id = new_id('note')
     created_at = int(data.get('createdAt') or (existing or {}).get('createdAt') or now_ms)
     updated_at = int(data.get('updatedAt') or 0) or now_ms
     return {
@@ -946,7 +965,7 @@ def _normalize_todo_payload(data, existing=None, now_ms=None):
         now_ms = int(time.time() * 1000)
     todo_id = str(data.get('id') or (existing or {}).get('id') or '').strip()
     if not todo_id:
-        todo_id = f"todo_{now_ms}_{os.urandom(3).hex()[:5]}"
+        todo_id = new_id('todo')
     created_at = int(data.get('createdAt') or (existing or {}).get('createdAt') or now_ms)
     updated_at = int(data.get('updatedAt') or 0) or now_ms
     is_done = bool(data.get('isDone', False))
@@ -1073,7 +1092,7 @@ def save_rate():
                     return jsonify({"success": True, "rate": merged})
 
         new_rate = {
-            "id": rate_id or f"pr_{now_ms}_{os.urandom(2).hex()}",
+            "id": rate_id or new_id('pr'),
             "name": str(data.get('name') or '').strip(),
             "category": str(data.get('category') or '').strip(),
             "retailPrice": round2(float(data.get('retailPrice') or 0.0)),
@@ -1133,7 +1152,7 @@ def import_rates():
             result_rates = []
             for idx, entry in enumerate(clean_entries):
                 result_rates.append({
-                    "id": entry["id"] or f"pr_{now_ms + idx}_{os.urandom(2).hex()}",
+                    "id": entry["id"] or new_id('pr'),
                     "name": entry["name"],
                     "category": entry["category"],
                     "retailPrice": entry["retailPrice"],
@@ -1181,7 +1200,7 @@ def import_rates():
                 updated += 1
             else:
                 result_rates.append({
-                    "id": entry["id"] or f"pr_{now_ms + idx}_{os.urandom(2).hex()}",
+                    "id": entry["id"] or new_id('pr'),
                     "name": entry["name"],
                     "category": entry["category"],
                     "retailPrice": entry["retailPrice"],
@@ -1255,66 +1274,201 @@ def _merge_by_id(existing_list, incoming_list, ts_field='updatedAt'):
     return [by_id[i] for i in order], added, updated
 
 
-@app.route('/api/backup', methods=['POST'])
-def restore_backup():
-    """
-    Restore/merge backup payload (v1-v7). Validates payload first before modifying disk.
-    Default mode merges by ID; full replacement requires ?mode=replace and creates a snapshot first.
-    Recomputes customer ledger balances after any restore.
-    """
-    raw_body = request.get_data(as_text=True) or ''
-    if not raw_body.strip():
-        return jsonify({"success": False, "error": "Empty backup payload"}), 400
+def _memo_digits_int(memo_number):
+    digits = ''.join(ch for ch in str(memo_number or '') if ch.isdigit())
+    return int(digits) if digits else 0
+
+
+def _write_bundle_atomically(file_data_map):
+    """Stage all JSON writes to temp files and atomically swap; rollback previous bytes on failure."""
+    tid = threading.get_ident()
+    staged = []
+    prev_bytes = {}
+    for target_path in file_data_map:
+        if os.path.exists(target_path):
+            with open(target_path, 'rb') as pf:
+                prev_bytes[target_path] = pf.read()
+        else:
+            prev_bytes[target_path] = None
+    try:
+        serialized = [
+            (path, json.dumps(payload, ensure_ascii=False, indent=2))
+            for path, payload in file_data_map.items()
+        ]
+        for target_path, text in serialized:
+            parent = os.path.dirname(target_path)
+            if parent:
+                os.makedirs(parent, exist_ok=True)
+            tmp_path = f"{target_path}.tmp.{tid}"
+            with open(tmp_path, 'w', encoding='utf-8') as f:
+                f.write(text)
+                f.flush()
+                os.fsync(f.fileno())
+            staged.append((tmp_path, target_path))
+        for tmp_path, target_path in staged:
+            os.replace(tmp_path, target_path)
+    except Exception:
+        for tmp_path, _ in staged:
+            try:
+                if os.path.exists(tmp_path):
+                    os.remove(tmp_path)
+            except Exception:
+                pass
+        for target_path, raw in prev_bytes.items():
+            try:
+                if raw is None:
+                    if os.path.exists(target_path):
+                        os.remove(target_path)
+                else:
+                    rollback_tmp = f"{target_path}.rb.{tid}"
+                    with open(rollback_tmp, 'wb') as rf:
+                        rf.write(raw)
+                        rf.flush()
+                        os.fsync(rf.fileno())
+                    os.replace(rollback_tmp, target_path)
+            except Exception:
+                pass
+        raise
+
+
+def _validate_and_normalize_backup(raw_body, now_ms):
+    if not raw_body or not raw_body.strip():
+        raise ValueError("Backup file is empty")
     try:
         data = json.loads(raw_body)
-    except Exception as e:
-        return jsonify({"success": False, "error": f"Malformed backup JSON: {e}"}), 400
+    except Exception:
+        raise ValueError("Invalid backup JSON format")
     if not isinstance(data, dict):
-        return jsonify({"success": False, "error": "Backup JSON root must be an object"}), 400
+        raise ValueError("Invalid backup JSON: expected a JSON object")
+
+    known_sections = ("settings", "bills", "customers", "rates", "payments", "notes", "todos")
+    if not any(k in data for k in known_sections):
+        raise ValueError("Unrecognized backup file: missing data sections")
 
     for arr_key in ('bills', 'memos', 'customers', 'rates', 'payments', 'notes', 'todos'):
         if arr_key in data and data[arr_key] is not None and not isinstance(data[arr_key], list):
-            return jsonify({"success": False, "error": f"Invalid backup field '{arr_key}': expected list"}), 400
-
-    mode = request.args.get('mode', 'merge').strip().lower()
-    now_ms = int(time.time() * 1000)
+            raise ValueError(f"Invalid backup field '{arr_key}': expected list")
 
     incoming_settings = data.get('settings') or data.get('businessProfile')
     if incoming_settings is not None and not isinstance(incoming_settings, dict):
-        return jsonify({"success": False, "error": "Invalid backup field 'settings': expected object"}), 400
+        raise ValueError("Invalid backup field 'settings': expected object")
+
+    def clean_dict_list(arr, label):
+        if arr is None:
+            return None
+        out = []
+        for idx, elem in enumerate(arr):
+            if elem is None:
+                continue
+            if not isinstance(elem, dict):
+                raise ValueError(f"Invalid backup entry in '{label}' at index {idx}: expected object")
+            out.append(elem)
+        return out
+
+    def check_finite(val, field_name):
+        if val is None or isinstance(val, bool):
+            return 0.0
+        f = float(val)
+        if not math.isfinite(f):
+            raise ValueError(f"Non-finite number in '{field_name}'")
+        return f
 
     raw_bills = data.get('bills') if isinstance(data.get('bills'), list) else (
         data.get('memos') if isinstance(data.get('memos'), list) else None
     )
-    incoming_bills = [normalize_bill_payload(b, now_ms=now_ms) for b in raw_bills if isinstance(b, dict)] if raw_bills is not None else None
-    incoming_customers = [c for c in data['customers'] if isinstance(c, dict)] if isinstance(data.get('customers'), list) else None
-    incoming_rates = [r for r in data['rates'] if isinstance(r, dict)] if isinstance(data.get('rates'), list) else None
-    incoming_payments = [_normalize_payment_payload(p, now_ms=now_ms) for p in data['payments'] if isinstance(p, dict)] if isinstance(data.get('payments'), list) else None
-    incoming_notes = [_normalize_note_payload(n, now_ms=now_ms) for n in data['notes'] if isinstance(n, dict)] if isinstance(data.get('notes'), list) else None
-    incoming_todos = [_normalize_todo_payload(t, now_ms=now_ms) for t in data['todos'] if isinstance(t, dict)] if isinstance(data.get('todos'), list) else None
+    bills_dicts = clean_dict_list(raw_bills, 'bills')
+    incoming_bills = None
+    if bills_dicts is not None:
+        incoming_bills = []
+        for b in bills_dicts:
+            for nf in ('subtotal', 'discount', 'taxPercentage', 'taxAmount', 'previousDues', 'grandTotal', 'paidAmount', 'balanceDue'):
+                if nf in b and b[nf] is not None:
+                    check_finite(b[nf], f'bills.{nf}')
+            if isinstance(b.get('items'), list):
+                for it in b['items']:
+                    if isinstance(it, dict):
+                        for inf in ('quantity', 'qty', 'rate', 'amount'):
+                            if inf in it and it[inf] is not None:
+                                check_finite(it[inf], f'bills.items.{inf}')
+            incoming_bills.append(normalize_bill_payload(b, now_ms=now_ms))
+
+    cust_dicts = clean_dict_list(data.get('customers'), 'customers')
+    incoming_customers = None
+    if cust_dicts is not None:
+        incoming_customers = []
+        for c in cust_dicts:
+            c_copy = dict(c)
+            if not str(c_copy.get('id') or '').strip():
+                c_copy['id'] = new_id('cust')
+            for nf in ('outstandingBalance', 'totalPurchased', 'totalPaid'):
+                if nf in c_copy and c_copy[nf] is not None:
+                    c_copy[nf] = round2(check_finite(c_copy[nf], f'customers.{nf}'))
+            incoming_customers.append(c_copy)
+
+    rate_dicts = clean_dict_list(data.get('rates'), 'rates')
+    incoming_rates = None
+    if rate_dicts is not None:
+        incoming_rates = []
+        for r in rate_dicts:
+            r_copy = dict(r)
+            if not str(r_copy.get('id') or '').strip():
+                r_copy['id'] = new_id('pr')
+            for nf in ('retailPrice', 'wholesalePrice'):
+                if nf in r_copy and r_copy[nf] is not None:
+                    r_copy[nf] = round2(max(0.0, check_finite(r_copy[nf], f'rates.{nf}')))
+            incoming_rates.append(r_copy)
+
+    pay_dicts = clean_dict_list(data.get('payments'), 'payments')
+    incoming_payments = None
+    if pay_dicts is not None:
+        incoming_payments = []
+        for p in pay_dicts:
+            if 'amount' in p and p['amount'] is not None:
+                check_finite(p['amount'], 'payments.amount')
+            incoming_payments.append(_normalize_payment_payload(p, now_ms=now_ms))
+
+    note_dicts = clean_dict_list(data.get('notes'), 'notes')
+    incoming_notes = [_normalize_note_payload(n, now_ms=now_ms) for n in note_dicts] if note_dicts is not None else None
+
+    todo_dicts = clean_dict_list(data.get('todos'), 'todos')
+    incoming_todos = [_normalize_todo_payload(t, now_ms=now_ms) for t in todo_dicts] if todo_dicts is not None else None
+
+    return {
+        "settings": incoming_settings,
+        "bills": incoming_bills,
+        "customers": incoming_customers,
+        "rates": incoming_rates,
+        "payments": incoming_payments,
+        "notes": incoming_notes,
+        "todos": incoming_todos,
+    }
+
+
+@app.route('/api/backup', methods=['POST'])
+def restore_backup():
+    """
+    Restore/merge backup payload (v1-v7). Validates all records in memory first,
+    then commits all data files atomically with snapshot rollback on failure.
+    Recomputes customer ledger balances and bumps memo/order counters.
+    """
+    raw_body = request.get_data(as_text=True) or ''
+    now_ms = int(time.time() * 1000)
+    try:
+        parsed = _validate_and_normalize_backup(raw_body, now_ms=now_ms)
+    except (ValueError, TypeError) as err:
+        return jsonify({"success": False, "error": str(err)}), 400
+
+    mode = request.args.get('mode', 'merge').strip().lower()
+    incoming_settings = parsed['settings']
+    incoming_bills = parsed['bills']
+    incoming_customers = parsed['customers']
+    incoming_rates = parsed['rates']
+    incoming_payments = parsed['payments']
+    incoming_notes = parsed['notes']
+    incoming_todos = parsed['todos']
 
     with file_lock:
-        if mode == 'replace':
-            create_data_snapshot(max_keep=10)
-            if isinstance(incoming_settings, dict):
-                write_json(data_path('settings.json'), normalize_settings(incoming_settings))
-            bills_final = incoming_bills if incoming_bills is not None else []
-            customers_final = list(incoming_customers) if incoming_customers is not None else []
-            rates_final = incoming_rates if incoming_rates is not None else []
-            payments_final = incoming_payments if incoming_payments is not None else []
-            notes_final = incoming_notes if incoming_notes is not None else []
-            todos_final = incoming_todos if incoming_todos is not None else []
-
-            reconcile_all_customers(customers_final, bills_final, now_ms=now_ms, payments=payments_final)
-            write_json(data_path('bills.json'), bills_final)
-            write_json(data_path('customers.json'), customers_final)
-            write_json(data_path('rates.json'), rates_final)
-            write_json(data_path('payments.json'), payments_final)
-            write_json(data_path('notes.json'), notes_final)
-            write_json(data_path('todos.json'), todos_final)
-            return jsonify({"success": True, "mode": "replace", "message": "Backup replaced successfully"})
-
-        # Default: safe merge by ID
+        current_settings = normalize_settings(read_json(data_path('settings.json'), dict(DEFAULT_SETTINGS)))
         counts = {
             "billsAdded": 0, "billsUpdated": 0,
             "customersAdded": 0, "customersUpdated": 0,
@@ -1323,57 +1477,100 @@ def restore_backup():
             "notesAdded": 0, "notesUpdated": 0,
             "todosAdded": 0, "todosUpdated": 0,
         }
-        if isinstance(incoming_settings, dict):
-            current_settings = normalize_settings(read_json(data_path('settings.json'), dict(DEFAULT_SETTINGS)))
-            merged = normalize_settings({**current_settings, **incoming_settings})
-            merged['nextMemoNumber'] = max(
-                int(current_settings.get('nextMemoNumber') or 1001),
-                int(merged.get('nextMemoNumber') or 1001),
-            )
-            merged['nextOrderNumber'] = max(
-                int(current_settings.get('nextOrderNumber') or 101),
-                int(merged.get('nextOrderNumber') or 101),
-            )
-            write_json(data_path('settings.json'), merged)
 
-        bills_final = read_json(data_path('bills.json'), [])
-        if incoming_bills is not None:
-            bills_final, ba, bu = _merge_by_id(bills_final, incoming_bills, ts_field='updatedAt')
-            counts['billsAdded'], counts['billsUpdated'] = ba, bu
-            write_json(data_path('bills.json'), bills_final)
+        if mode == 'replace':
+            bills_final = incoming_bills if incoming_bills is not None else []
+            customers_final = list(incoming_customers) if incoming_customers is not None else []
+            rates_final = incoming_rates if incoming_rates is not None else []
+            payments_final = incoming_payments if incoming_payments is not None else []
+            notes_final = incoming_notes if incoming_notes is not None else []
+            todos_final = incoming_todos if incoming_todos is not None else []
+            base_settings = normalize_settings({**current_settings, **incoming_settings}) if isinstance(incoming_settings, dict) else dict(current_settings)
+        else:
+            bills_final = read_json(data_path('bills.json'), [])
+            if incoming_bills is not None:
+                bills_final, counts['billsAdded'], counts['billsUpdated'] = _merge_by_id(
+                    bills_final, incoming_bills, ts_field='updatedAt'
+                )
 
-        customers_final = read_json(data_path('customers.json'), [])
-        if incoming_customers is not None:
-            customers_final, ca, cu = _merge_by_id(customers_final, incoming_customers, ts_field='lastTransactionAt')
-            counts['customersAdded'], counts['customersUpdated'] = ca, cu
+            customers_final = read_json(data_path('customers.json'), [])
+            if incoming_customers is not None:
+                customers_final, counts['customersAdded'], counts['customersUpdated'] = _merge_by_id(
+                    customers_final, incoming_customers, ts_field='lastTransactionAt'
+                )
 
-        if incoming_rates is not None:
-            existing_rates = read_json(data_path('rates.json'), [])
-            merged_rates, ra, ru = _merge_by_id(existing_rates, incoming_rates, ts_field='updatedAt')
-            counts['ratesAdded'], counts['ratesUpdated'] = ra, ru
-            write_json(data_path('rates.json'), merged_rates)
+            rates_final = read_json(data_path('rates.json'), [])
+            if incoming_rates is not None:
+                rates_final, counts['ratesAdded'], counts['ratesUpdated'] = _merge_by_id(
+                    rates_final, incoming_rates, ts_field='updatedAt'
+                )
 
-        payments_final = read_json(data_path('payments.json'), [])
-        if incoming_payments is not None:
-            payments_final, pa, pu = _merge_by_id(payments_final, incoming_payments, ts_field='createdAt')
-            counts['paymentsAdded'], counts['paymentsUpdated'] = pa, pu
-            write_json(data_path('payments.json'), payments_final)
+            payments_final = read_json(data_path('payments.json'), [])
+            if incoming_payments is not None:
+                payments_final, counts['paymentsAdded'], counts['paymentsUpdated'] = _merge_by_id(
+                    payments_final, incoming_payments, ts_field='createdAt'
+                )
 
-        if incoming_notes is not None:
-            existing_notes = read_json(data_path('notes.json'), [])
-            merged_notes, na, nu = _merge_by_id(existing_notes, incoming_notes, ts_field='updatedAt')
-            counts['notesAdded'], counts['notesUpdated'] = na, nu
-            write_json(data_path('notes.json'), merged_notes)
+            notes_final = read_json(data_path('notes.json'), [])
+            if incoming_notes is not None:
+                notes_final, counts['notesAdded'], counts['notesUpdated'] = _merge_by_id(
+                    notes_final, incoming_notes, ts_field='updatedAt'
+                )
 
-        if incoming_todos is not None:
-            existing_todos = read_json(data_path('todos.json'), [])
-            merged_todos, ta, tu = _merge_by_id(existing_todos, incoming_todos, ts_field='updatedAt')
-            counts['todosAdded'], counts['todosUpdated'] = ta, tu
-            write_json(data_path('todos.json'), merged_todos)
+            todos_final = read_json(data_path('todos.json'), [])
+            if incoming_todos is not None:
+                todos_final, counts['todosAdded'], counts['todosUpdated'] = _merge_by_id(
+                    todos_final, incoming_todos, ts_field='updatedAt'
+                )
+
+            base_settings = normalize_settings({**current_settings, **(incoming_settings or {})})
+
+        base_settings.pop('geminiApiKey', None)
+        base_settings.pop('firebaseConfig', None)
+
+        max_cash_imported = 0
+        max_order_imported = 0
+        counter_source = bills_final if mode == 'replace' else (incoming_bills if incoming_bills is not None else [])
+        for b in counter_source:
+            num = _memo_digits_int(b.get('memoNumber'))
+            if parse_memo_type(b.get('memoType')) == 'ORDER':
+                if num > max_order_imported:
+                    max_order_imported = num
+            else:
+                if num > max_cash_imported:
+                    max_cash_imported = num
+
+        base_settings['nextMemoNumber'] = max(
+            int(current_settings.get('nextMemoNumber') or 1001),
+            int(base_settings.get('nextMemoNumber') or 1001),
+            (max_cash_imported + 1) if max_cash_imported > 0 else 0,
+        )
+        base_settings['nextOrderNumber'] = max(
+            int(current_settings.get('nextOrderNumber') or 101),
+            int(base_settings.get('nextOrderNumber') or 101),
+            (max_order_imported + 1) if max_order_imported > 0 else 0,
+        )
 
         reconcile_all_customers(customers_final, bills_final, now_ms=now_ms, payments=payments_final)
-        write_json(data_path('customers.json'), customers_final)
 
+        if mode == 'replace':
+            create_data_snapshot(max_keep=10)
+        bundle = {
+            data_path('settings.json'): base_settings,
+            data_path('bills.json'): bills_final,
+            data_path('customers.json'): customers_final,
+            data_path('rates.json'): rates_final,
+            data_path('payments.json'): payments_final,
+            data_path('notes.json'): notes_final,
+            data_path('todos.json'): todos_final,
+        }
+        try:
+            _write_bundle_atomically(bundle)
+        except Exception as err:
+            return jsonify({"success": False, "error": f"Failed to commit backup restore: {err}"}), 500
+
+        if mode == 'replace':
+            return jsonify({"success": True, "mode": "replace", "message": "Backup replaced successfully"})
         return jsonify({"success": True, "mode": "merge", "counts": counts, "message": "Backup merged successfully"})
 
 

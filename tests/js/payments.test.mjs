@@ -107,5 +107,12 @@ test('exportMemosCsv excludes Order Memos and exports effectivePaid / effectiveD
   const csv = AiParser.exportMemosCsv(memos);
   const lines = csv.trim().split(/\r?\n/);
   assert.equal(lines.length, 2); // header + 1 cash memo (order excluded)
-  assert.match(lines[1], /^1001,01\/12\/2026,Raju Farm,.*?,1000,1000,0,Cash,Fully Paid$/);
+  assert.equal(
+    lines[0],
+    'MemoNumber,Date,CustomerName,Mobile,Address,Subtotal,Discount,Tax,PreviousDues,GrandTotal,PaidAmount,BalanceDue,PaymentMethod,Status'
+  );
+  assert.equal(
+    lines[1],
+    '"1001","01/12/2026","Raju Farm","","",0,0,0,0,1000,1000,0,"Cash","Fully Paid"'
+  );
 });

@@ -124,7 +124,7 @@
   function createEmptyItem() {
     if (EditorLogic) return EditorLogic.createEmptyItem(1);
     return {
-      id: 'itm_' + Date.now() + '_' + Math.random().toString(36).substring(2, 8),
+      id: Domain.newItemId(0),
       description: '',
       quantity: 1,
       rate: '',
@@ -761,7 +761,7 @@
   function ensureItemIds() {
     state.items.forEach((it, idx) => {
       if (!it.id) {
-        it.id = 'itm_' + Date.now() + '_' + idx + '_' + Math.random().toString(36).substring(2, 7);
+        it.id = Domain.newItemId(idx);
       }
     });
   }
@@ -1087,7 +1087,7 @@
     if (!src) return;
     const copy = {
       ...src,
-      id: 'itm_' + Date.now() + '_' + Math.random().toString(36).substring(2, 8)
+      id: Domain.newItemId(idx + 1)
     };
     state.items.splice(idx + 1, 0, copy);
     state.activeItemId = copy.id;
@@ -1794,7 +1794,7 @@
         const q = Number(it.quantity !== undefined ? it.quantity : it.qty) || 0;
         const r = Number(it.rate) || 0;
         return {
-          id: it.id || ('itm_' + Date.now() + '_' + idx + '_' + Math.random().toString(36).substring(2, 7)),
+          id: it.id || Domain.newItemId(idx),
           description: String(it.description || ''),
           quantity: q,
           rate: r,
@@ -1841,7 +1841,22 @@
     showToast(`Loaded ${isOrder ? 'Order' : 'Memo'} #${memo.memoNumber}`, 'info');
   }
 
+  const saveMemoGuard = EditorLogic ? EditorLogic.createActionGuard() : null;
+  const saveCustomerGuard = EditorLogic ? EditorLogic.createActionGuard() : null;
+  const settlePaymentGuard = EditorLogic ? EditorLogic.createActionGuard() : null;
+
+  function setButtonsBusy(selectors, busy) {
+    for (const sel of selectors) {
+      const btn = $(sel);
+      if (!btn) continue;
+      btn.disabled = Boolean(busy);
+      if (busy) btn.setAttribute('aria-busy', 'true');
+      else btn.removeAttribute('aria-busy');
+    }
+  }
+
   async function handleSaveMemo(andPrint = false) {
+    if (state.isSavingMemo || (saveMemoGuard && saveMemoGuard.isBusy())) return null;
     const isOrder = state.memoType === 'ORDER';
     const calc = getCalculation();
     const validItems = state.items
@@ -1901,18 +1916,26 @@
       updatedAt: now
     };
 
-    try {
-      const deliveringId = !isOrder ? state.deliveringOrderId : null;
-      if (SyncController && SyncController.isEnabled()) {
-        return await claimAndSaveWithSync(payload, deliveringId, andPrint, calc);
+    const runSave = async () => {
+      state.isSavingMemo = true;
+      setButtonsBusy(['#btnSaveMemo', '#btnPrintMemo', '#btnBottomSave'], true);
+      try {
+        const deliveringId = !isOrder ? state.deliveringOrderId : null;
+        if (SyncController && SyncController.isEnabled()) {
+          return await claimAndSaveWithSync(payload, deliveringId, andPrint, calc);
+        }
+        const saved = await DB.saveMemo(payload, deliveringId);
+        await finalizeSavedMemo({ saved, isOrder, andPrint, calc });
+        return saved;
+      } catch (e) {
+        showToast(`Failed to save ${isOrder ? 'order' : 'memo'}: ${e.message}`, 'error');
+        return null;
+      } finally {
+        state.isSavingMemo = false;
+        setButtonsBusy(['#btnSaveMemo', '#btnPrintMemo', '#btnBottomSave'], false);
       }
-      const saved = await DB.saveMemo(payload, deliveringId);
-      await finalizeSavedMemo({ saved, isOrder, andPrint, calc });
-      return saved;
-    } catch (e) {
-      showToast(`Failed to save ${isOrder ? 'order' : 'memo'}: ${e.message}`, 'error');
-      return null;
-    }
+    };
+    return saveMemoGuard ? saveMemoGuard.run(runSave) : runSave();
   }
 
   async function finalizeSavedMemo({ saved, isOrder, andPrint, calc, customToast = '' }) {
@@ -2157,6 +2180,7 @@
   }
 
   async function submitCustomerForm() {
+    if (state.isSubmittingCustomer || (saveCustomerGuard && saveCustomerGuard.isBusy())) return;
     const name = String($('#custFormName').value || '').trim();
     const phone = String($('#custFormPhone').value || '').trim();
     const address = String($('#custFormAddress').value || '').trim();
@@ -2165,34 +2189,44 @@
       return;
     }
 
-    if (state.editingCustomerId) {
-      const existing = DB.getAllCustomers().find(c => String(c.id) === String(state.editingCustomerId));
-      if (existing) {
-        await DB.saveCustomer({
-          ...existing,
-          name,
-          phoneNumber: phone,
-          address,
-          lastTransactionAt: Date.now()
-        });
-        showToast(`Updated "${name}"`, 'success');
-      }
-    } else {
-      const existingMatch = Domain.CustomerMatcher.findMatch(DB.getAllCustomers(), name, phone);
-      if (existingMatch) {
-        showToast(`"${existingMatch.name}" is already in Ledger`, 'info');
-      } else {
-        await DB.addRegularCustomer(name, phone, address);
-        showToast(`Added "${name}" to Ledger`, 'success');
-      }
-    }
+    const runSubmit = async () => {
+      state.isSubmittingCustomer = true;
+      setButtonsBusy(['#btnSaveCustomerForm'], true);
+      try {
+        if (state.editingCustomerId) {
+          const existing = DB.getAllCustomers().find(c => String(c.id) === String(state.editingCustomerId));
+          if (existing) {
+            await DB.saveCustomer({
+              ...existing,
+              name,
+              phoneNumber: phone,
+              address,
+              lastTransactionAt: Date.now()
+            });
+            showToast(`Updated "${name}"`, 'success');
+          }
+        } else {
+          const existingMatch = Domain.CustomerMatcher.findMatch(DB.getAllCustomers(), name, phone);
+          if (existingMatch) {
+            showToast(`"${existingMatch.name}" is already in Ledger`, 'info');
+          } else {
+            await DB.addRegularCustomer(name, phone, address);
+            showToast(`Added "${name}" to Ledger`, 'success');
+          }
+        }
 
-    closeModal('customerFormModal');
-    renderCustomerList();
-    refreshCustomerLedgerIndicator();
-    if (state.activeProfileCustomerId) {
-      openCustomerProfileModal(state.activeProfileCustomerId);
-    }
+        closeModal('customerFormModal');
+        renderCustomerList();
+        refreshCustomerLedgerIndicator();
+        if (state.activeProfileCustomerId) {
+          openCustomerProfileModal(state.activeProfileCustomerId);
+        }
+      } finally {
+        state.isSubmittingCustomer = false;
+        setButtonsBusy(['#btnSaveCustomerForm'], false);
+      }
+    };
+    return saveCustomerGuard ? saveCustomerGuard.run(runSubmit) : runSubmit();
   }
 
   function getPaymentsForCustomer(cust) {
@@ -2468,6 +2502,7 @@
   }
 
   async function submitSettleDue() {
+    if (state.isSubmittingPayment || (settlePaymentGuard && settlePaymentGuard.isBusy())) return;
     const custId = state.settlingCustomerId;
     const cust = DB.getAllCustomers().find(c => String(c.id) === String(custId));
     const s = state.settleState;
@@ -2490,27 +2525,35 @@
     const dateText = s.date || getTodayFormatted();
     const selectedArg = s.openBills.length === 0 ? null : s.selectedIds;
 
-    try {
-      const res = await DB.recordCustomerPayment(custId, preview.enteredAmount, note, method, dateText, selectedArg);
-      const updatedCust = res?.customer || res;
-      closeModal('paymentSettleModal');
-      state.settlingCustomerId = null;
-      state.settleState = null;
+    const runPay = async () => {
+      state.isSubmittingPayment = true;
+      setButtonsBusy(['#btnConfirmSettle'], true);
+      try {
+        const res = await DB.recordCustomerPayment(custId, preview.enteredAmount, note, method, dateText, selectedArg);
+        const updatedCust = res?.customer || res;
+        closeModal('paymentSettleModal');
+        state.settlingCustomerId = null;
+        state.settleState = null;
 
-      showToast(`Recorded ${formatInr(preview.enteredAmount, false)} payment for ${updatedCust?.name || cust.name}`, 'success');
-      renderCustomerList();
-      refreshCustomerLedgerIndicator();
-      if (state.activeProfileCustomerId === custId && !$('#customerProfileModal').classList.contains('hidden')) {
-        openCustomerProfileModal(custId, false);
+        showToast(`Recorded ${formatInr(preview.enteredAmount, false)} payment for ${updatedCust?.name || cust.name}`, 'success');
+        renderCustomerList();
+        refreshCustomerLedgerIndicator();
+        if (state.activeProfileCustomerId === custId && !$('#customerProfileModal').classList.contains('hidden')) {
+          openCustomerProfileModal(custId, false);
+        }
+      } catch (e) {
+        const errEl = $('#settleAmountError');
+        if (errEl) {
+          errEl.textContent = e.message || 'Payment failed';
+          errEl.classList.remove('hidden');
+        }
+        showToast(`Payment failed: ${e.message}`, 'error');
+      } finally {
+        state.isSubmittingPayment = false;
+        setButtonsBusy(['#btnConfirmSettle'], false);
       }
-    } catch (e) {
-      const errEl = $('#settleAmountError');
-      if (errEl) {
-        errEl.textContent = e.message || 'Payment failed';
-        errEl.classList.remove('hidden');
-      }
-      showToast(`Payment failed: ${e.message}`, 'error');
-    }
+    };
+    return settlePaymentGuard ? settlePaymentGuard.run(runPay) : runPay();
   }
 
   // =========================================================================
@@ -4915,6 +4958,7 @@
       date: parsed.date || getTodayFormatted(),
       memoNumber: parsed.memoNumber || '',
       discount: Number(parsed.discount) || 0,
+      taxPercentage: Number(parsed.taxPercentage) || 0,
       previousDues: Number(parsed.previousDues) || 0,
       paidAmount: parsed.paidAmount,
       items: (parsed.items || []).map(it => ({ ...it }))
@@ -4948,6 +4992,9 @@
     state.customerAddress = String($('#aiRevCustAddress').value || '').trim();
     state.discount = Math.max(0, Number($('#aiRevDiscount').value) || 0);
     state.discountType = 'amount';
+    if (Number(state.aiReviewDraft.taxPercentage) > 0) {
+      state.taxPercentage = Number(state.aiReviewDraft.taxPercentage);
+    }
     state.previousDues = Math.max(0, Number($('#aiRevPrevDues').value) || 0);
     state.userOverrodeTier = false;
     state.lastAutoAppliedTierKey = '';
@@ -4973,9 +5020,10 @@
     state.items = extracted.length > 0 ? extracted : [createEmptyItem()];
     state.activeItemId = state.items[0] ? state.items[0].id : null;
 
-    if (state.aiReviewDraft.paidAmount != null && Number.isFinite(Number(state.aiReviewDraft.paidAmount))) {
+    const paidRaw = String(state.aiReviewDraft.paidAmount ?? '').trim();
+    if (paidRaw !== '' && Number.isFinite(Number(paidRaw)) && Number(paidRaw) > 0) {
       state.hasCustomPayment = true;
-      state.paidAmount = Math.max(0, Number(state.aiReviewDraft.paidAmount));
+      state.paidAmount = Math.max(0, Number(paidRaw));
     } else {
       state.hasCustomPayment = false;
       state.paidAmount = 0;
@@ -6320,12 +6368,14 @@
       e.target.value = '';
       if (!file) return;
       try {
-        state.pendingReplaceBackupJson = await file.text();
+        const text = await file.text();
+        DB.validateBackupJson(text);
+        state.pendingReplaceBackupJson = text;
         $('#replaceConfirmInput').value = '';
         $('#btnConfirmReplaceOk').disabled = true;
         openModal('replaceConfirmModal');
       } catch (err) {
-        showToast(`Failed reading file: ${err.message}`, 'error');
+        showToast(err.message || 'Invalid backup file', 'error');
       }
     });
     $('#replaceConfirmInput')?.addEventListener('input', (e) => {
