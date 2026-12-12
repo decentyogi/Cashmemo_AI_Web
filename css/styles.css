@@ -102,6 +102,26 @@ body {
   transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
+/* Collapsible Filter Panel Toggle Button & Chevron */
+.panel-toggle-btn {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.panel-toggle-chevron {
+  transition: transform 200ms ease;
+}
+
+.panel-toggle-btn[aria-expanded="true"] .panel-toggle-chevron {
+  transform: rotate(180deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .panel-toggle-chevron {
+    transition-duration: 0ms !important;
+  }
+}
+
 /* Live Toast Notifications (pinned at top so bottom bars are never covered) */
 #toastContainer {
   position: fixed;

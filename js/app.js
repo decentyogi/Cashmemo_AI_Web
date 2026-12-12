@@ -18,6 +18,7 @@
   const SyncUiHelpers = window.CashmemoSyncUiHelpers;
   const DraftStore = window.CashmemoDraftStore;
   const Appearance = window.CashmemoAppearance;
+  const PanelsLogic = window.CashmemoPanelsLogic;
 
   // =========================================================================
   // Application State
@@ -101,7 +102,10 @@
     plantRateFormBaseline: null,
     settleDueBaseline: null,
     todoEditorBaseline: null,
-    fontFilterKey: 'ALL'
+    fontFilterKey: 'ALL',
+    customersPanelExpanded: false,
+    ratesPanelExpanded: false,
+    historyFiltersExpanded: false
   };
 
   let confirmCallback = null;
@@ -2375,6 +2379,69 @@
     );
   }
 
+  function applyPanelToggleUi(btnSel, dotSel, panelSels, meta) {
+    const btn = $(btnSel);
+    const dot = $(dotSel);
+    if (btn) {
+      btn.setAttribute('aria-expanded', meta.ariaExpanded);
+      btn.setAttribute('aria-label', meta.ariaLabel);
+      btn.title = meta.ariaLabel;
+    }
+    if (dot) {
+      dot.classList.toggle('hidden', !meta.showBadgeDot);
+    }
+    (Array.isArray(panelSels) ? panelSels : [panelSels]).forEach(sel => {
+      const panel = $(sel);
+      if (panel) panel.classList.toggle('hidden', !meta.expanded);
+    });
+  }
+
+  function updateCustomersPanelUi() {
+    const q = $('#customerSearchInput')?.value || '';
+    const hasActive = PanelsLogic
+      ? PanelsLogic.isCustomersFilterActive(q, state.customerFilterMode)
+      : (String(q).trim().length > 0 || state.customerFilterMode === 'DUE');
+    const meta = PanelsLogic
+      ? PanelsLogic.resolveToggleMeta({
+        expanded: state.customersPanelExpanded,
+        hasActiveFilter: hasActive,
+        expandLabel: 'Show Customer Filters',
+        collapseLabel: 'Hide Customer Filters'
+      })
+      : { expanded: Boolean(state.customersPanelExpanded), showBadgeDot: hasActive && !state.customersPanelExpanded, ariaLabel: state.customersPanelExpanded ? 'Hide Customer Filters' : 'Show Customer Filters', ariaExpanded: state.customersPanelExpanded ? 'true' : 'false' };
+    applyPanelToggleUi('#btnCustomersFiltersToggle', '#customersFiltersDot', '#customersFiltersPanel', meta);
+  }
+
+  function updatePlantRatesPanelUi() {
+    const hasActive = PanelsLogic
+      ? PanelsLogic.isPlantRatesCategoryActive(state.ratesSelectedCategory)
+      : (String(state.ratesSelectedCategory || 'ALL').toUpperCase() !== 'ALL');
+    const meta = PanelsLogic
+      ? PanelsLogic.resolveToggleMeta({
+        expanded: state.ratesPanelExpanded,
+        hasActiveFilter: hasActive,
+        expandLabel: 'Show Plant Rate Tools',
+        collapseLabel: 'Hide Plant Rate Tools'
+      })
+      : { expanded: Boolean(state.ratesPanelExpanded), showBadgeDot: hasActive && !state.ratesPanelExpanded, ariaLabel: state.ratesPanelExpanded ? 'Hide Plant Rate Tools' : 'Show Plant Rate Tools', ariaExpanded: state.ratesPanelExpanded ? 'true' : 'false' };
+    applyPanelToggleUi('#btnPlantRatesToolsToggle', '#plantRatesToolsDot', '#plantRatesToolsPanel', meta);
+  }
+
+  function updateHistoryPanelUi() {
+    const hasActive = PanelsLogic
+      ? PanelsLogic.isHistoryFilterActive(state.historyTab, state.historyFilter, state.orderFilter)
+      : (state.historyTab === 'orders' ? state.orderFilter !== 'ALL' : state.historyFilter !== 'ALL');
+    const meta = PanelsLogic
+      ? PanelsLogic.resolveToggleMeta({
+        expanded: state.historyFiltersExpanded,
+        hasActiveFilter: hasActive,
+        expandLabel: 'Show Filters',
+        collapseLabel: 'Hide Filters'
+      })
+      : { expanded: Boolean(state.historyFiltersExpanded), showBadgeDot: hasActive && !state.historyFiltersExpanded, ariaLabel: state.historyFiltersExpanded ? 'Hide Filters' : 'Show Filters', ariaExpanded: state.historyFiltersExpanded ? 'true' : 'false' };
+    applyPanelToggleUi('#btnHistoryFiltersToggle', '#historyFiltersDot', ['#historySalesFiltersPanel', '#historyOrdersFiltersPanel'], meta);
+  }
+
   function renderCustomerFilterChipsUi(summary) {
     const allBtn = $('#btnCustFilterAll');
     const dueBtn = $('#btnCustFilterDue');
@@ -2405,6 +2472,7 @@
     if ($('#custKpiBilled')) $('#custKpiBilled').textContent = formatInr(summary.totalBilled);
     if ($('#custKpiBalanceDue')) $('#custKpiBalanceDue').textContent = formatInr(summary.totalDue);
     renderCustomerFilterChipsUi(summary);
+    updateCustomersPanelUi();
 
     const q = String($('#customerSearchInput')?.value || '').trim();
     const list = LedgerLogic
@@ -2984,6 +3052,7 @@
         chipsBox.appendChild(chip);
       });
     }
+    updatePlantRatesPanelUi();
 
     if (allRates.length === 0) {
       if (emptyState) emptyState.classList.remove('hidden');
@@ -3743,6 +3812,7 @@
       : { totalOrders: orders.length, pendingCount: 0, advanceCollected: 0, pendingBalance: 0 };
 
     updateHistoryTabUi(stats, orderStats);
+    updateHistoryPanelUi();
 
     if ($('#historyKpiTotalSales')) $('#historyKpiTotalSales').textContent = formatInr(stats.totalSales, false);
     if ($('#historyKpiCollected')) $('#historyKpiCollected').textContent = formatInr(stats.totalCollected, false);
@@ -6306,6 +6376,11 @@
     });
 
     // Ledger -> Customers actions
+    $('#btnCustomersFiltersToggle')?.addEventListener('click', () => {
+      state.customersPanelExpanded = !state.customersPanelExpanded;
+      if (PanelsLogic) PanelsLogic.writePanelExpanded(PanelsLogic.PANEL_KEYS.CUSTOMERS_FILTERS, state.customersPanelExpanded);
+      updateCustomersPanelUi();
+    });
     $('#btnAddCustomerProfile')?.addEventListener('click', () => openCustomerFormModal(null));
     $('#customerSearchInput')?.addEventListener('input', renderCustomerList);
     document.querySelectorAll('.cust-filter-chip').forEach(btn => {
@@ -6380,6 +6455,11 @@
     $('#btnConfirmSettle')?.addEventListener('click', submitSettleDue);
 
     // Ledger -> Plant Rates Tab, CRUD Dialog, Export CSV/JSON & Paste/Import Review
+    $('#btnPlantRatesToolsToggle')?.addEventListener('click', () => {
+      state.ratesPanelExpanded = !state.ratesPanelExpanded;
+      if (PanelsLogic) PanelsLogic.writePanelExpanded(PanelsLogic.PANEL_KEYS.PLANT_RATES_TOOLS, state.ratesPanelExpanded);
+      updatePlantRatesPanelUi();
+    });
     $('#ratesSearchInput')?.addEventListener('input', renderRatesList);
     $('#ratesSortSelect')?.addEventListener('change', renderRatesList);
     $('#btnAddNewRateModal')?.addEventListener('click', () => openPlantRateDialog(null));
@@ -6579,6 +6659,11 @@
     $('#btnConfirmRateImport')?.addEventListener('click', confirmRateImportReview);
 
     // History view tabs, swipe pager, filters & exports
+    $('#btnHistoryFiltersToggle')?.addEventListener('click', () => {
+      state.historyFiltersExpanded = !state.historyFiltersExpanded;
+      if (PanelsLogic) PanelsLogic.writePanelExpanded(PanelsLogic.PANEL_KEYS.HISTORY_FILTERS, state.historyFiltersExpanded);
+      updateHistoryPanelUi();
+    });
     $('#tabHistorySales')?.addEventListener('click', () => {
       state.historyTab = 'sales';
       renderHistoryView();
@@ -7380,6 +7465,14 @@
     if (Appearance) {
       await Appearance.applyToDocument();
     }
+    if (PanelsLogic) {
+      state.customersPanelExpanded = PanelsLogic.readPanelExpanded(PanelsLogic.PANEL_KEYS.CUSTOMERS_FILTERS);
+      state.ratesPanelExpanded = PanelsLogic.readPanelExpanded(PanelsLogic.PANEL_KEYS.PLANT_RATES_TOOLS);
+      state.historyFiltersExpanded = PanelsLogic.readPanelExpanded(PanelsLogic.PANEL_KEYS.HISTORY_FILTERS);
+    }
+    updateCustomersPanelUi();
+    updatePlantRatesPanelUi();
+    updateHistoryPanelUi();
     DB.onConnectionStatusChange(updateConnectionChip);
     bindEvents();
     const flushAllDrafts = () => {

@@ -440,34 +440,42 @@
 
       <!-- Customers Tab Content -->
       <div id="ledgerCustomersPane" class="p-4 space-y-3">
-        <!-- Customers KPI Summary Strip + Search + All/Due Filter + Add Customer -->
+        <!-- Customers KPI Summary Strip + Toggle + Collapsible Filter Panel -->
         <div class="bg-[#FFFDF9] border border-[#E2D9D0] rounded-xl p-3 space-y-2.5">
-          <div class="grid grid-cols-3 gap-2 text-center">
-            <div class="rounded-lg bg-[#FDF2F4] border border-[#8B1527]/15 px-2 py-1.5">
-              <div id="custKpiCountLabel" class="text-[10px] font-bold text-[#6B5F63]">Customers (0)</div>
-              <div id="custKpiDueCount" class="text-xs font-black font-mono text-[#8B1527]">0 Due</div>
+          <div class="flex items-stretch gap-2">
+            <div class="flex-1 grid grid-cols-3 gap-2 text-center">
+              <div class="rounded-lg bg-[#FDF2F4] border border-[#8B1527]/15 px-2 py-1.5">
+                <div id="custKpiCountLabel" class="text-[10px] font-bold text-[#6B5F63]">Customers (0)</div>
+                <div id="custKpiDueCount" class="text-xs font-black font-mono text-[#8B1527]">0 Due</div>
+              </div>
+              <div class="rounded-lg bg-[#E6F4EA] border border-[#1B6B3A]/15 px-2 py-1.5">
+                <div class="text-[10px] font-bold text-[#6B5F63]">Billed</div>
+                <div id="custKpiBilled" class="text-xs font-black font-mono text-[#1B6B3A]">₹ 0.00</div>
+              </div>
+              <div class="rounded-lg bg-[#FFF1F2] border border-[#C62828]/15 px-2 py-1.5">
+                <div class="text-[10px] font-bold text-[#6B5F63]">Balance Due</div>
+                <div id="custKpiBalanceDue" class="text-xs font-black font-mono text-[#C62828]">₹ 0.00</div>
+              </div>
             </div>
-            <div class="rounded-lg bg-[#E6F4EA] border border-[#1B6B3A]/15 px-2 py-1.5">
-              <div class="text-[10px] font-bold text-[#6B5F63]">Billed</div>
-              <div id="custKpiBilled" class="text-xs font-black font-mono text-[#1B6B3A]">₹ 0.00</div>
-            </div>
-            <div class="rounded-lg bg-[#FFF1F2] border border-[#C62828]/15 px-2 py-1.5">
-              <div class="text-[10px] font-bold text-[#6B5F63]">Balance Due</div>
-              <div id="custKpiBalanceDue" class="text-xs font-black font-mono text-[#C62828]">₹ 0.00</div>
-            </div>
+            <button type="button" id="btnCustomersFiltersToggle" class="panel-toggle-btn relative shrink-0 px-2.5 rounded-xl border border-[#E2D9D0] bg-[#F8F5F0] hover:bg-[#FDF2F4] flex items-center justify-center text-[#1F1A1C] transition-colors" aria-expanded="false" aria-label="Show Customer Filters" title="Show Customer Filters">
+              <svg class="panel-toggle-chevron w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+              <span id="customersFiltersDot" class="hidden absolute top-1.5 right-1.5 w-[7px] h-[7px] rounded-full bg-[#8B1527]" aria-hidden="true"></span>
+            </button>
           </div>
 
-          <input type="text" id="customerSearchInput" class="w-full text-xs border border-gray-300 rounded-xl px-3.5 py-2 bg-white focus:outline-none focus:ring-1 focus:ring-[#8B1527]" placeholder="Search customer, phone or village..." />
+          <div id="customersFiltersPanel" class="hidden pt-2.5 border-t border-gray-100 space-y-2.5">
+            <input type="text" id="customerSearchInput" class="w-full text-xs border border-gray-300 rounded-xl px-3.5 py-2 bg-white focus:outline-none focus:ring-1 focus:ring-[#8B1527]" placeholder="Search customer, phone or village..." />
 
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="flex items-center gap-1.5" role="group" aria-label="Customer Filter">
-              <button type="button" id="btnCustFilterAll" data-filter="ALL" class="cust-filter-chip px-3 py-1 rounded-full text-xs font-bold bg-[#8B1527] text-white">All (0)</button>
-              <button type="button" id="btnCustFilterDue" data-filter="DUE" class="cust-filter-chip px-3 py-1 rounded-full text-xs font-semibold bg-gray-100 text-gray-700 hover:bg-gray-200">Due (0)</button>
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-1.5" role="group" aria-label="Customer Filter">
+                <button type="button" id="btnCustFilterAll" data-filter="ALL" class="cust-filter-chip px-3 py-1 rounded-full text-xs font-bold bg-[#8B1527] text-white">All (0)</button>
+                <button type="button" id="btnCustFilterDue" data-filter="DUE" class="cust-filter-chip px-3 py-1 rounded-full text-xs font-semibold bg-gray-100 text-gray-700 hover:bg-gray-200">Due (0)</button>
+              </div>
+              <button id="btnAddCustomerProfile" class="px-4 py-2 bg-[#8B1527] hover:bg-[#5E0B19] text-white font-bold rounded-full text-xs flex items-center justify-center space-x-1.5 shadow-sm">
+                <span>+</span>
+                <span>Add Customer</span>
+              </button>
             </div>
-            <button id="btnAddCustomerProfile" class="px-4 py-2 bg-[#8B1527] hover:bg-[#5E0B19] text-white font-bold rounded-full text-xs flex items-center justify-center space-x-1.5 shadow-sm">
-              <span>+</span>
-              <span>Add Customer</span>
-            </button>
           </div>
         </div>
 
@@ -476,74 +484,84 @@
 
       <!-- Plant Rates Tab Content -->
       <div id="ledgerRatesPane" class="p-4 space-y-3 hidden">
-        <!-- Top Actions Toolbar -->
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div class="flex flex-wrap items-center gap-2">
-            <button type="button" id="btnAddNewRateModal" class="px-4 py-2 bg-[#8B1527] hover:bg-[#5E0B19] text-white font-bold rounded-full text-xs flex items-center space-x-1.5 shadow-sm">
-              <span>+</span>
-              <span>Add Plant</span>
-            </button>
-
-            <div class="relative">
-              <button type="button" id="btnRatesScanList" class="px-3.5 py-2 border border-[#8B1527] text-[#8B1527] hover:bg-[#FDF2F4] font-bold rounded-full text-xs flex items-center space-x-1.5">
-                <span>📷</span>
-                <span>Scan List</span>
-              </button>
-              <div id="ratesScanMenu" class="hidden absolute left-0 mt-1 w-44 bg-white rounded-xl shadow-xl border border-gray-200 z-30 py-1 text-xs">
-                <button type="button" id="btnRatesScanCamera" class="w-full text-left px-3 py-2 hover:bg-[#FDF2F4] font-semibold">📷 Take Photo</button>
-                <button type="button" id="btnRatesScanGallery" class="w-full text-left px-3 py-2 hover:bg-[#FDF2F4] font-semibold">🖼️ Choose Image</button>
-              </div>
-              <input type="file" id="ratesScanFileInput" accept="image/*" class="hidden" />
-            </div>
-          </div>
-
-          <div class="relative">
-            <button type="button" id="btnRatesOverflowMenu" class="w-9 h-9 rounded-full border border-gray-300 hover:bg-gray-100 text-gray-700 font-black text-base flex items-center justify-center" title="Import / Export Rates">
-              ⋮
-            </button>
-            <div id="ratesOverflowDropdown" class="hidden absolute right-0 mt-1 w-48 bg-white rounded-xl shadow-xl border border-gray-200 z-30 py-1 text-xs">
-              <button type="button" id="btnImportRatesFile" class="w-full text-left px-3 py-2 hover:bg-[#FDF2F4] font-semibold">📥 Import JSON / CSV</button>
-              <button type="button" id="btnExportRatesCsv" class="w-full text-left px-3 py-2 hover:bg-[#FDF2F4] font-semibold">📄 Export CSV</button>
-              <button type="button" id="btnExportRatesJson" class="w-full text-left px-3 py-2 hover:bg-[#FDF2F4] font-semibold">📦 Export JSON</button>
-            </div>
-            <input type="file" id="ratesImportFileInput" accept=".json,.csv,.txt" class="hidden" />
-          </div>
-        </div>
-
-        <!-- Engine + Paste AI + Plant Name Style Strip -->
-        <div class="bg-[#FFFDF9] border border-[#E2D9D0] rounded-xl p-3 space-y-2.5">
-          <div class="flex flex-wrap items-center justify-between gap-2">
-            <div class="inline-flex rounded-full border border-[#8B1527]/40 overflow-hidden text-xs font-bold">
-              <button type="button" id="btnRatesEngineGemini" class="px-3 py-1 bg-[#8B1527] text-white transition-colors">Gemini</button>
-              <button type="button" id="btnRatesEngineOther" class="px-3 py-1 bg-white text-gray-700 hover:bg-gray-50 transition-colors">Other AI</button>
-            </div>
-            <button type="button" id="btnPasteAiRates" class="px-3 py-1.5 bg-[#FDF2F4] hover:bg-[#f9e1e6] text-[#8B1527] border border-[#8B1527]/30 rounded-full text-xs font-bold flex items-center space-x-1">
-              <span>📋</span>
-              <span>Paste AI Text</span>
-            </button>
-          </div>
-          <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
-            <span class="text-[#6B5F63] font-semibold mr-1">Name Style:</span>
-            <button type="button" data-style="roman_with_hindi" class="rate-style-chip px-2.5 py-1 rounded-full font-bold border border-[#8B1527] bg-[#8B1527] text-white">Roman + Hindi</button>
-            <button type="button" data-style="english_with_hindi" class="rate-style-chip px-2.5 py-1 rounded-full font-semibold border border-gray-300 bg-white text-gray-700">English + Hindi</button>
-            <button type="button" data-style="as_written" class="rate-style-chip px-2.5 py-1 rounded-full font-semibold border border-gray-300 bg-white text-gray-700">As Written</button>
-          </div>
-        </div>
-
-        <!-- Sticky Search, Sort & Category Filter Bar -->
-        <div class="sticky top-[62px] z-10 bg-white/95 backdrop-blur py-2 space-y-2 border-b border-gray-100">
-          <div class="flex flex-col sm:flex-row gap-2">
-            <input type="text" id="ratesSearchInput" class="flex-1 text-xs border border-gray-300 rounded-xl px-3.5 py-2 focus:outline-none focus:ring-1 focus:ring-[#8B1527]" placeholder="Search plants by name or category..." />
-            <div class="flex items-center gap-2 shrink-0">
-              <select id="ratesSortSelect" class="text-xs border border-gray-300 rounded-xl px-2.5 py-2 bg-white font-semibold text-gray-700">
+        <!-- Row 1 (Always visible): Search, Sort, Count & Tools Panel Toggle -->
+        <div class="bg-white/95 backdrop-blur pb-2 space-y-2 border-b border-gray-100">
+          <div class="flex flex-wrap sm:flex-nowrap items-center gap-2">
+            <input type="text" id="ratesSearchInput" class="flex-1 min-w-[140px] text-xs border border-gray-300 rounded-xl px-3.5 py-2 focus:outline-none focus:ring-1 focus:ring-[#8B1527]" placeholder="Search plants by name or category..." />
+            <div class="flex items-center gap-1.5 shrink-0">
+              <select id="ratesSortSelect" class="text-xs border border-gray-300 rounded-xl px-2.5 py-2 bg-white font-semibold text-gray-700 min-h-[40px]">
                 <option value="az">Sort: A To Z</option>
                 <option value="recent">Sort: Recently Updated</option>
                 <option value="price_asc">Sort: Price Low To High</option>
                 <option value="price_desc">Sort: Price High To Low</option>
               </select>
-              <span id="ratesCountLabel" class="text-[11px] font-bold text-[#6B5F63] px-1">0 plants</span>
+              <button type="button" id="btnPlantRatesToolsToggle" class="panel-toggle-btn relative shrink-0 px-2.5 rounded-xl border border-[#E2D9D0] bg-[#F8F5F0] hover:bg-[#FDF2F4] flex items-center justify-center text-[#1F1A1C] transition-colors" aria-expanded="false" aria-label="Show Plant Rate Tools" title="Show Plant Rate Tools">
+                <svg class="panel-toggle-chevron w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+                <span id="plantRatesToolsDot" class="hidden absolute top-1.5 right-1.5 w-[7px] h-[7px] rounded-full bg-[#8B1527]" aria-hidden="true"></span>
+              </button>
             </div>
           </div>
+          <div class="flex items-center justify-between px-0.5">
+            <span id="ratesCountLabel" class="text-[11px] font-bold text-[#6B5F63]">0 plants</span>
+          </div>
+        </div>
+
+        <!-- Collapsible Plant Rate Tools Panel -->
+        <div id="plantRatesToolsPanel" class="hidden space-y-2.5">
+          <!-- Top Actions Toolbar -->
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-2">
+              <button type="button" id="btnAddNewRateModal" class="px-4 py-2 bg-[#8B1527] hover:bg-[#5E0B19] text-white font-bold rounded-full text-xs flex items-center space-x-1.5 shadow-sm">
+                <span>+</span>
+                <span>Add Plant</span>
+              </button>
+
+              <div class="relative">
+                <button type="button" id="btnRatesScanList" class="px-3.5 py-2 border border-[#8B1527] text-[#8B1527] hover:bg-[#FDF2F4] font-bold rounded-full text-xs flex items-center space-x-1.5">
+                  <span>📷</span>
+                  <span>Scan List</span>
+                </button>
+                <div id="ratesScanMenu" class="hidden absolute left-0 mt-1 w-44 bg-white rounded-xl shadow-xl border border-gray-200 z-30 py-1 text-xs">
+                  <button type="button" id="btnRatesScanCamera" class="w-full text-left px-3 py-2 hover:bg-[#FDF2F4] font-semibold">📷 Take Photo</button>
+                  <button type="button" id="btnRatesScanGallery" class="w-full text-left px-3 py-2 hover:bg-[#FDF2F4] font-semibold">🖼️ Choose Image</button>
+                </div>
+                <input type="file" id="ratesScanFileInput" accept="image/*" class="hidden" />
+              </div>
+            </div>
+
+            <div class="relative">
+              <button type="button" id="btnRatesOverflowMenu" class="w-9 h-9 rounded-full border border-gray-300 hover:bg-gray-100 text-gray-700 font-black text-base flex items-center justify-center" title="Import / Export Rates">
+                ⋮
+              </button>
+              <div id="ratesOverflowDropdown" class="hidden absolute right-0 mt-1 w-48 bg-white rounded-xl shadow-xl border border-gray-200 z-30 py-1 text-xs">
+                <button type="button" id="btnImportRatesFile" class="w-full text-left px-3 py-2 hover:bg-[#FDF2F4] font-semibold">📥 Import JSON / CSV</button>
+                <button type="button" id="btnExportRatesCsv" class="w-full text-left px-3 py-2 hover:bg-[#FDF2F4] font-semibold">📄 Export CSV</button>
+                <button type="button" id="btnExportRatesJson" class="w-full text-left px-3 py-2 hover:bg-[#FDF2F4] font-semibold">📦 Export JSON</button>
+              </div>
+              <input type="file" id="ratesImportFileInput" accept=".json,.csv,.txt" class="hidden" />
+            </div>
+          </div>
+
+          <!-- Engine + Paste AI + Plant Name Style Strip -->
+          <div class="bg-[#FFFDF9] border border-[#E2D9D0] rounded-xl p-3 space-y-2.5">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div class="inline-flex rounded-full border border-[#8B1527]/40 overflow-hidden text-xs font-bold">
+                <button type="button" id="btnRatesEngineGemini" class="px-3 py-1 bg-[#8B1527] text-white transition-colors">Gemini</button>
+                <button type="button" id="btnRatesEngineOther" class="px-3 py-1 bg-white text-gray-700 hover:bg-gray-50 transition-colors">Other AI</button>
+              </div>
+              <button type="button" id="btnPasteAiRates" class="px-3 py-1.5 bg-[#FDF2F4] hover:bg-[#f9e1e6] text-[#8B1527] border border-[#8B1527]/30 rounded-full text-xs font-bold flex items-center space-x-1">
+                <span>📋</span>
+                <span>Paste AI Text</span>
+              </button>
+            </div>
+            <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+              <span class="text-[#6B5F63] font-semibold mr-1">Name Style:</span>
+              <button type="button" data-style="roman_with_hindi" class="rate-style-chip px-2.5 py-1 rounded-full font-bold border border-[#8B1527] bg-[#8B1527] text-white">Roman + Hindi</button>
+              <button type="button" data-style="english_with_hindi" class="rate-style-chip px-2.5 py-1 rounded-full font-semibold border border-gray-300 bg-white text-gray-700">English + Hindi</button>
+              <button type="button" data-style="as_written" class="rate-style-chip px-2.5 py-1 rounded-full font-semibold border border-gray-300 bg-white text-gray-700">As Written</button>
+            </div>
+          </div>
+
           <div id="ratesCategoryChips" class="hidden flex flex-wrap gap-1.5"></div>
         </div>
 
@@ -580,12 +598,16 @@
       </div>
 
       <div class="px-2.5 py-2 flex items-center gap-2 bg-[#FFFDF9]">
-        <div class="flex-1 flex items-center gap-1.5 bg-[#F8F5F0] border border-[#E2D9D0] rounded-lg px-2.5 min-h-[38px]">
+        <div class="flex-1 flex items-center gap-1.5 bg-[#F8F5F0] border border-[#E2D9D0] rounded-lg px-2.5 min-h-[42px]">
           <span class="text-[#6B5F63] text-xs">🔍</span>
           <input type="text" id="historySearchInput" class="flex-1 bg-transparent text-xs focus:outline-none text-[#1F1A1C]" placeholder="Search bills, customer, item..." />
           <button type="button" id="btnClearHistorySearch" class="hidden p-1 text-gray-500 hover:text-gray-800 text-xs font-bold" aria-label="Clear Search">✕</button>
         </div>
-        <input type="date" id="historyDateInput" class="text-xs border border-[#E2D9D0] rounded-lg px-2 py-1.5 bg-[#F8F5F0] font-mono text-gray-700 max-w-[138px]" title="Filter By Calendar Date" aria-label="Filter By Calendar Date" />
+        <input type="date" id="historyDateInput" class="text-xs border border-[#E2D9D0] rounded-lg px-2 py-2 bg-[#F8F5F0] font-mono text-gray-700 max-w-[132px] min-h-[42px]" title="Filter By Calendar Date" aria-label="Filter By Calendar Date" />
+        <button type="button" id="btnHistoryFiltersToggle" class="panel-toggle-btn relative shrink-0 px-2.5 rounded-xl border border-[#E2D9D0] bg-[#F8F5F0] hover:bg-[#FDF2F4] flex items-center justify-center text-[#1F1A1C] transition-colors" aria-expanded="false" aria-label="Show Filters" title="Show Filters">
+          <svg class="panel-toggle-chevron w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+          <span id="historyFiltersDot" class="hidden absolute top-1.5 right-1.5 w-[7px] h-[7px] rounded-full bg-[#8B1527]" aria-hidden="true"></span>
+        </button>
       </div>
     </div>
 
@@ -593,42 +615,44 @@
     <div id="historyPagerContainer" class="space-y-3">
       <!-- Page 0: Sales (Cash Memos) -->
       <div id="historySalesPane" class="space-y-3">
-        <div class="grid grid-cols-3 gap-2 text-center">
-          <div class="bg-[#FDF2F4] p-2.5 rounded-xl border border-[#8B1527]/20">
-            <div class="text-[10px] text-[#6B5F63] font-bold">Total Sales</div>
-            <div id="historyKpiTotalSales" class="font-mono text-xs sm:text-sm font-black text-[#8B1527] mt-0.5">₹ 0</div>
+        <div id="historySalesFiltersPanel" class="hidden space-y-3">
+          <div class="grid grid-cols-3 gap-2 text-center">
+            <div class="bg-[#FDF2F4] p-2.5 rounded-xl border border-[#8B1527]/20">
+              <div class="text-[10px] text-[#6B5F63] font-bold">Total Sales</div>
+              <div id="historyKpiTotalSales" class="font-mono text-xs sm:text-sm font-black text-[#8B1527] mt-0.5">₹ 0</div>
+            </div>
+            <div class="bg-[#E6F4EA] p-2.5 rounded-xl border border-[#1B6B3A]/20">
+              <div class="text-[10px] text-[#1B6B3A] font-bold">Collected</div>
+              <div id="historyKpiCollected" class="font-mono text-xs sm:text-sm font-black text-[#1B6B3A] mt-0.5">₹ 0</div>
+            </div>
+            <div class="bg-[#FFF1F2] p-2.5 rounded-xl border border-[#C62828]/20">
+              <div class="text-[10px] text-[#C62828] font-bold">Carry Forward</div>
+              <div id="historyKpiPendingDues" class="font-mono text-xs sm:text-sm font-black text-[#C62828] mt-0.5">₹ 0</div>
+            </div>
           </div>
-          <div class="bg-[#E6F4EA] p-2.5 rounded-xl border border-[#1B6B3A]/20">
-            <div class="text-[10px] text-[#1B6B3A] font-bold">Collected</div>
-            <div id="historyKpiCollected" class="font-mono text-xs sm:text-sm font-black text-[#1B6B3A] mt-0.5">₹ 0</div>
-          </div>
-          <div class="bg-[#FFF1F2] p-2.5 rounded-xl border border-[#C62828]/20">
-            <div class="text-[10px] text-[#C62828] font-bold">Carry Forward</div>
-            <div id="historyKpiPendingDues" class="font-mono text-xs sm:text-sm font-black text-[#C62828] mt-0.5">₹ 0</div>
-          </div>
-        </div>
 
-        <div id="historySalesDateChipRow" class="hidden flex items-center gap-2 text-xs">
-          <button type="button" id="btnClearSalesDateChip" class="px-3 py-1 rounded-full font-bold bg-[#8B1527] text-white inline-flex items-center gap-1.5">
-            <span id="salesSelectedDateLabel">Date:</span>
-            <span>✕</span>
-          </button>
-          <button type="button" id="btnChangeSalesDate" class="text-[#8B1527] font-bold hover:underline">Change Date</button>
-        </div>
-
-        <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Sales Filter">
-            <button type="button" data-filter="ALL" class="history-filter-chip px-3 py-1 rounded-full font-bold bg-[#8B1527] text-white">All</button>
-            <button type="button" data-filter="PENDING_DUE" class="history-filter-chip px-3 py-1 rounded-full font-semibold bg-gray-100 text-gray-700 hover:bg-gray-200">Pending Due</button>
-            <button type="button" data-filter="PAID" class="history-filter-chip px-3 py-1 rounded-full font-semibold bg-gray-100 text-gray-700 hover:bg-gray-200">Paid</button>
+          <div id="historySalesDateChipRow" class="hidden flex items-center gap-2 text-xs">
+            <button type="button" id="btnClearSalesDateChip" class="px-3 py-1 rounded-full font-bold bg-[#8B1527] text-white inline-flex items-center gap-1.5">
+              <span id="salesSelectedDateLabel">Date:</span>
+              <span>✕</span>
+            </button>
+            <button type="button" id="btnChangeSalesDate" class="text-[#8B1527] font-bold hover:underline">Change Date</button>
           </div>
-          <div class="flex items-center gap-1.5">
-            <button type="button" id="btnExportHistoryCsv" class="px-3 py-1.5 border border-[#8B1527] text-[#8B1527] hover:bg-[#FDF2F4] rounded-full text-[11px] font-bold">
-              ⬇️ Export CSV
-            </button>
-            <button type="button" id="btnExportHistoryBackupJson" class="px-3 py-1.5 border border-[#E2D9D0] bg-white hover:bg-gray-50 text-[#1F1A1C] rounded-full text-[11px] font-bold">
-              ⬇️ Backup JSON
-            </button>
+
+          <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div class="flex flex-wrap items-center gap-1.5" role="group" aria-label="Sales Filter">
+              <button type="button" data-filter="ALL" class="history-filter-chip px-3 py-1 rounded-full font-bold bg-[#8B1527] text-white">All</button>
+              <button type="button" data-filter="PENDING_DUE" class="history-filter-chip px-3 py-1 rounded-full font-semibold bg-gray-100 text-gray-700 hover:bg-gray-200">Pending Due</button>
+              <button type="button" data-filter="PAID" class="history-filter-chip px-3 py-1 rounded-full font-semibold bg-gray-100 text-gray-700 hover:bg-gray-200">Paid</button>
+            </div>
+            <div class="flex items-center gap-1.5">
+              <button type="button" id="btnExportHistoryCsv" class="px-3 py-1.5 border border-[#8B1527] text-[#8B1527] hover:bg-[#FDF2F4] rounded-full text-[11px] font-bold">
+                ⬇️ Export CSV
+              </button>
+              <button type="button" id="btnExportHistoryBackupJson" class="px-3 py-1.5 border border-[#E2D9D0] bg-white hover:bg-gray-50 text-[#1F1A1C] rounded-full text-[11px] font-bold">
+                ⬇️ Backup JSON
+              </button>
+            </div>
           </div>
         </div>
 
@@ -637,34 +661,36 @@
 
       <!-- Page 1: Orders -->
       <div id="historyOrdersPane" class="space-y-3 hidden">
-        <div class="grid grid-cols-3 gap-2 text-center">
-          <div class="bg-[#FDF2F4] p-2.5 rounded-xl border border-[#8B1527]/20">
-            <div class="text-[10px] text-[#6B5F63] font-bold">Pending Orders</div>
-            <div id="ordersKpiPendingCount" class="font-mono text-xs sm:text-sm font-black text-[#8B1527] mt-0.5">0</div>
+        <div id="historyOrdersFiltersPanel" class="hidden space-y-3">
+          <div class="grid grid-cols-3 gap-2 text-center">
+            <div class="bg-[#FDF2F4] p-2.5 rounded-xl border border-[#8B1527]/20">
+              <div class="text-[10px] text-[#6B5F63] font-bold">Pending Orders</div>
+              <div id="ordersKpiPendingCount" class="font-mono text-xs sm:text-sm font-black text-[#8B1527] mt-0.5">0</div>
+            </div>
+            <div class="bg-[#E6F4EA] p-2.5 rounded-xl border border-[#1B6B3A]/20">
+              <div class="text-[10px] text-[#1B6B3A] font-bold">Advance</div>
+              <div id="ordersKpiAdvance" class="font-mono text-xs sm:text-sm font-black text-[#1B6B3A] mt-0.5">₹ 0</div>
+            </div>
+            <div class="bg-[#FFF1F2] p-2.5 rounded-xl border border-[#C62828]/20">
+              <div class="text-[10px] text-[#C62828] font-bold">Balance Due</div>
+              <div id="ordersKpiBalanceDue" class="font-mono text-xs sm:text-sm font-black text-[#C62828] mt-0.5">₹ 0</div>
+            </div>
           </div>
-          <div class="bg-[#E6F4EA] p-2.5 rounded-xl border border-[#1B6B3A]/20">
-            <div class="text-[10px] text-[#1B6B3A] font-bold">Advance</div>
-            <div id="ordersKpiAdvance" class="font-mono text-xs sm:text-sm font-black text-[#1B6B3A] mt-0.5">₹ 0</div>
-          </div>
-          <div class="bg-[#FFF1F2] p-2.5 rounded-xl border border-[#C62828]/20">
-            <div class="text-[10px] text-[#C62828] font-bold">Balance Due</div>
-            <div id="ordersKpiBalanceDue" class="font-mono text-xs sm:text-sm font-black text-[#C62828] mt-0.5">₹ 0</div>
-          </div>
-        </div>
 
-        <div id="historyOrdersDateChipRow" class="hidden flex items-center gap-2 text-xs">
-          <button type="button" id="btnClearOrdersDateChip" class="px-3 py-1 rounded-full font-bold bg-[#8B1527] text-white inline-flex items-center gap-1.5">
-            <span id="ordersSelectedDateLabel">Date:</span>
-            <span>✕</span>
-          </button>
-          <button type="button" id="btnChangeOrdersDate" class="text-[#8B1527] font-bold hover:underline">Change Date</button>
-        </div>
+          <div id="historyOrdersDateChipRow" class="hidden flex items-center gap-2 text-xs">
+            <button type="button" id="btnClearOrdersDateChip" class="px-3 py-1 rounded-full font-bold bg-[#8B1527] text-white inline-flex items-center gap-1.5">
+              <span id="ordersSelectedDateLabel">Date:</span>
+              <span>✕</span>
+            </button>
+            <button type="button" id="btnChangeOrdersDate" class="text-[#8B1527] font-bold hover:underline">Change Date</button>
+          </div>
 
-        <div class="flex flex-wrap items-center gap-1.5 text-xs" role="group" aria-label="Order Filter">
-          <button type="button" data-order-filter="ALL" class="order-filter-chip px-3 py-1 rounded-full font-bold bg-[#8B1527] text-white">All</button>
-          <button type="button" data-order-filter="PENDING" class="order-filter-chip px-3 py-1 rounded-full font-semibold bg-gray-100 text-gray-700 hover:bg-gray-200">Pending</button>
-          <button type="button" data-order-filter="DELIVERED" class="order-filter-chip px-3 py-1 rounded-full font-semibold bg-gray-100 text-gray-700 hover:bg-gray-200">Delivered</button>
-          <button type="button" data-order-filter="CANCELLED" class="order-filter-chip px-3 py-1 rounded-full font-semibold bg-gray-100 text-gray-700 hover:bg-gray-200">Cancelled</button>
+          <div class="flex flex-wrap items-center gap-1.5 text-xs" role="group" aria-label="Order Filter">
+            <button type="button" data-order-filter="ALL" class="order-filter-chip px-3 py-1 rounded-full font-bold bg-[#8B1527] text-white">All</button>
+            <button type="button" data-order-filter="PENDING" class="order-filter-chip px-3 py-1 rounded-full font-semibold bg-gray-100 text-gray-700 hover:bg-gray-200">Pending</button>
+            <button type="button" data-order-filter="DELIVERED" class="order-filter-chip px-3 py-1 rounded-full font-semibold bg-gray-100 text-gray-700 hover:bg-gray-200">Delivered</button>
+            <button type="button" data-order-filter="CANCELLED" class="order-filter-chip px-3 py-1 rounded-full font-semibold bg-gray-100 text-gray-700 hover:bg-gray-200">Cancelled</button>
+          </div>
         </div>
 
         <div id="historyOrdersListContainer" class="space-y-2"></div>
@@ -2117,6 +2143,7 @@
   <script src="js/uiText.js"></script>
   <script src="js/appearance.js"></script>
   <script src="js/draftStore.js"></script>
+  <script src="js/panelsLogic.js"></script>
   <script src="js/app.js"></script>
 
 </body>
