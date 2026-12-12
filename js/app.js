@@ -16,6 +16,7 @@
   const SyncController = window.CashmemoSyncController;
   const SyncModels = window.CashmemoSyncModels;
   const SyncUiHelpers = window.CashmemoSyncUiHelpers;
+  const DraftStore = window.CashmemoDraftStore;
 
   // =========================================================================
   // Application State
@@ -91,10 +92,18 @@
     pendingTakenPayload: null,
     pendingTakenDeliveringId: null,
     pendingTakenAndPrint: false,
-    pendingOfflineShareAction: null
+    pendingOfflineShareAction: null,
+    isRestoringDrafts: false,
+    editorDraftRestored: false,
+    settingsDraftRestored: false,
+    customerFormBaseline: null,
+    plantRateFormBaseline: null,
+    settleDueBaseline: null,
+    todoEditorBaseline: null
   };
 
   let confirmCallback = null;
+  let discardConfirmHandlers = null;
 
   // =========================================================================
   // Helpers
@@ -186,6 +195,310 @@
     confirmCallback = null;
   }
 
+  function showDiscardChangesDialog({ onDiscard, onKeep } = {}) {
+    const modal = $('#discardChangesModal');
+    if (!modal) {
+      if (typeof onDiscard === 'function') onDiscard();
+      return;
+    }
+    discardConfirmHandlers = { onDiscard, onKeep };
+    modal.classList.remove('hidden');
+  }
+
+  function closeDiscardChangesDialog(confirmed = false) {
+    const modal = $('#discardChangesModal');
+    if (modal) modal.classList.add('hidden');
+    const handlers = discardConfirmHandlers;
+    discardConfirmHandlers = null;
+    if (confirmed && typeof handlers?.onDiscard === 'function') {
+      handlers.onDiscard();
+    } else if (!confirmed && typeof handlers?.onKeep === 'function') {
+      handlers.onKeep();
+    }
+  }
+
+  function getDefaultEditorTaxBaseline() {
+    const profile = DB.getBusinessProfile();
+    return (profile?.enableTax && Number(profile?.taxPercentage || profile?.defaultTaxPercentage) > 0)
+      ? Number(profile.taxPercentage || profile.defaultTaxPercentage)
+      : 0;
+  }
+
+  function renderEditorDraftRestoredChip() {
+    const chip = $('#editorDraftRestoredChip');
+    if (!chip) return;
+    const show = Boolean(
+      state.editorDraftRestored &&
+      DraftStore &&
+      DraftStore.hasEditorUserContent(state, getDefaultEditorTaxBaseline())
+    );
+    chip.classList.toggle('hidden', !show);
+  }
+
+  function renderSettingsDraftRestoredChip() {
+    const chip = $('#settingsDraftRestoredChip');
+    if (!chip) return;
+    const show = Boolean(state.settingsDraftRestored && isSettingsDirty());
+    chip.classList.toggle('hidden', !show);
+  }
+
+  function scheduleSaveNavDraft() {
+    if (!DraftStore || state.isRestoringDrafts) return;
+    DraftStore.scheduleSave(DraftStore.KEYS.NAVIGATION, {
+      activeView: state.currentView || 'review',
+      historyTab: state.historyTab || 'sales',
+      ledgerTab: state.ledgerTab || 'customers',
+      notesTab: state.notesTab || 'notes',
+      selectedCustomerId: state.activeProfileCustomerId || null
+    });
+  }
+
+  function buildEditorDraftPayload() {
+    return {
+      currentMemoId: state.currentMemoId || null,
+      createdAt: state.createdAt || null,
+      memoType: state.memoType || 'CASH',
+      orderStatus: state.orderStatus || 'PENDING',
+      linkedMemoId: String(state.linkedMemoId || ''),
+      deliveringOrderId: state.deliveringOrderId || null,
+      memoNumber: String($('#editorMemoNumber')?.value ?? state.memoNumber ?? ''),
+      numberTouchedByUser: Boolean(state.numberTouchedByUser),
+      date: String($('#editorDate')?.value ?? state.date ?? getTodayFormatted()),
+      dueDate: String(state.dueDate || ''),
+      isWholesale: Boolean(state.isWholesale),
+      userOverrodeTier: Boolean(state.userOverrodeTier),
+      lastAutoAppliedTierKey: String(state.lastAutoAppliedTierKey || ''),
+      activeItemIndex: Number(state.activeItemIndex) || 0,
+      customerName: String($('#editorCustomerName')?.value ?? state.customerName ?? ''),
+      customerMobile: String($('#editorCustomerMobile')?.value ?? state.customerMobile ?? ''),
+      customerAddress: String($('#editorCustomerAddress')?.value ?? state.customerAddress ?? ''),
+      items: (state.items || []).map(it => ({ ...it })),
+      discount: Number(state.discount) || 0,
+      discountType: state.discountType === '%' ? '%' : 'amount',
+      taxPercentage: Number(state.taxPercentage) || 0,
+      previousDues: Number(state.previousDues) || 0,
+      paymentMethod: String(state.paymentMethod || 'Cash'),
+      hasCustomPayment: Boolean(state.hasCustomPayment),
+      paidAmount: Number(state.paidAmount) || 0,
+      dueNote: String(state.dueNote ?? ''),
+      notes: String(state.notes || '')
+    };
+  }
+
+  function scheduleSaveEditorDraft() {
+    if (!DraftStore || state.isRestoringDrafts) return;
+    const snap = buildEditorDraftPayload();
+    if (!DraftStore.hasEditorUserContent(snap, getDefaultEditorTaxBaseline())) {
+      DraftStore.clear(DraftStore.KEYS.EDITOR);
+      state.editorDraftRestored = false;
+      renderEditorDraftRestoredChip();
+      return;
+    }
+    DraftStore.scheduleSave(DraftStore.KEYS.EDITOR, snap);
+    renderEditorDraftRestoredChip();
+  }
+
+  function getCustomerFormCurrentValues() {
+    return {
+      editingCustomerId: state.editingCustomerId || null,
+      name: String($('#custFormName')?.value || ''),
+      phone: String($('#custFormPhone')?.value || ''),
+      address: String($('#custFormAddress')?.value || '')
+    };
+  }
+
+  function scheduleSaveCustomerFormDraft() {
+    if (!DraftStore || state.isRestoringDrafts || $('#customerFormModal')?.classList.contains('hidden')) return;
+    const cur = getCustomerFormCurrentValues();
+    if (!cur.name.trim() && !cur.phone.trim() && !cur.address.trim() && !cur.editingCustomerId) {
+      DraftStore.clear(DraftStore.KEYS.CUSTOMER_FORM);
+      return;
+    }
+    DraftStore.scheduleSave(DraftStore.KEYS.CUSTOMER_FORM, cur);
+  }
+
+  function isCustomerFormDirty() {
+    const b = state.customerFormBaseline;
+    if (!b) return false;
+    return JSON.stringify(getCustomerFormCurrentValues()) !== JSON.stringify(b);
+  }
+
+  function getPlantRateFormCurrentValues() {
+    return {
+      editingRateId: state.editingRateId || null,
+      name: String($('#rateFormName')?.value || ''),
+      category: String($('#rateFormCategory')?.value || ''),
+      retailPrice: String($('#rateFormRetail')?.value || ''),
+      wholesalePrice: String($('#rateFormWholesale')?.value || '')
+    };
+  }
+
+  function scheduleSavePlantRateFormDraft() {
+    if (!DraftStore || state.isRestoringDrafts || $('#plantRateDialogModal')?.classList.contains('hidden')) return;
+    const cur = getPlantRateFormCurrentValues();
+    if (!cur.name.trim() && !cur.category.trim() && !cur.retailPrice.trim() && !cur.wholesalePrice.trim() && !cur.editingRateId) {
+      DraftStore.clear(DraftStore.KEYS.PLANT_RATE_FORM);
+      return;
+    }
+    DraftStore.scheduleSave(DraftStore.KEYS.PLANT_RATE_FORM, cur);
+  }
+
+  function isPlantRateFormDirty() {
+    const b = state.plantRateFormBaseline;
+    if (!b) return false;
+    return JSON.stringify(getPlantRateFormCurrentValues()) !== JSON.stringify(b);
+  }
+
+  function getSettleDueCurrentValues() {
+    return {
+      customerId: String(state.settlingCustomerId || ''),
+      amountText: String($('#settleAmountInput')?.value || ''),
+      method: state.settleState?.method || 'Cash',
+      date: state.settleState?.date || getTodayFormatted(),
+      note: String($('#settleNoteInput')?.value || ''),
+      selectedIds: Array.isArray(state.settleState?.selectedIds) ? [...state.settleState.selectedIds] : []
+    };
+  }
+
+  function scheduleSaveSettleDueDraft() {
+    if (!DraftStore || state.isRestoringDrafts || $('#paymentSettleModal')?.classList.contains('hidden')) return;
+    const cur = getSettleDueCurrentValues();
+    if (!cur.customerId) return;
+    DraftStore.scheduleSave(DraftStore.KEYS.SETTLE_DUE, cur);
+  }
+
+  function isSettleDueDirty() {
+    const b = state.settleDueBaseline;
+    if (!b) return false;
+    return JSON.stringify(getSettleDueCurrentValues()) !== JSON.stringify(b);
+  }
+
+  function scheduleSaveNoteFormDraft() {
+    if (!DraftStore || state.isRestoringDrafts || !state.noteEditorDraft || $('#noteEditorModal')?.classList.contains('hidden')) return;
+    const d = state.noteEditorDraft;
+    if (!String(d.title || '').trim() && !String(d.body || '').trim() && !String(d.customerName || '').trim() && !d.id) {
+      DraftStore.clear(DraftStore.KEYS.NOTE_FORM);
+      return;
+    }
+    DraftStore.scheduleSave(DraftStore.KEYS.NOTE_FORM, { ...d });
+  }
+
+  function scheduleSaveTodoFormDraft() {
+    if (!DraftStore || state.isRestoringDrafts || !state.todoEditorDraft || $('#todoEditorModal')?.classList.contains('hidden')) return;
+    const d = state.todoEditorDraft;
+    if (!String(d.title || '').trim() && !String(d.dueDate || '').trim() && !String(d.customerName || '').trim() && !d.id) {
+      DraftStore.clear(DraftStore.KEYS.TODO_FORM);
+      return;
+    }
+    DraftStore.scheduleSave(DraftStore.KEYS.TODO_FORM, { ...d });
+  }
+
+  function isTodoEditorDirty() {
+    const d = state.todoEditorDraft;
+    const b = state.todoEditorBaseline;
+    if (!d || !b) return false;
+    return d.title !== b.title || d.dueDate !== b.dueDate || d.priority !== b.priority || d.customerName !== b.customerName;
+  }
+
+  function scheduleSaveScannerDialogDraft() {
+    if (!DraftStore || state.isRestoringDrafts) return;
+    const isAiPasteOpen = !$('#aiPasteMemoModal')?.classList.contains('hidden');
+    const isAiReviewOpen = !$('#aiScanReviewModal')?.classList.contains('hidden');
+    const aiPasteText = String($('#memoPasteTextarea')?.value || '');
+    const pendingAiReview = isAiReviewOpen ? state.aiReviewDraft : null;
+    if (!isAiPasteOpen && !pendingAiReview && !aiPasteText.trim()) {
+      DraftStore.clear(DraftStore.KEYS.SCANNER_DIALOG);
+      return;
+    }
+    DraftStore.scheduleSave(DraftStore.KEYS.SCANNER_DIALOG, {
+      isAiPasteOpen,
+      aiPasteText,
+      pendingAiReview
+    });
+  }
+
+  function scheduleSaveRateImportDialogDraft() {
+    if (!DraftStore || state.isRestoringDrafts) return;
+    const isPasteOpen = !$('#ratePasteAiModal')?.classList.contains('hidden');
+    const isReviewOpen = !$('#rateImportReviewModal')?.classList.contains('hidden');
+    const pasteText = String($('#ratePasteTextarea')?.value || '');
+    const pendingRows = isReviewOpen && Array.isArray(state.rateReviewItems) ? state.rateReviewItems : null;
+    if (!isPasteOpen && !pendingRows && !pasteText.trim()) {
+      DraftStore.clear(DraftStore.KEYS.RATE_IMPORT_DIALOG);
+      return;
+    }
+    DraftStore.scheduleSave(DraftStore.KEYS.RATE_IMPORT_DIALOG, {
+      isPasteOpen,
+      pasteText,
+      pendingRows,
+      policy: state.rateReviewPolicy,
+      source: state.rateReviewSource
+    });
+  }
+
+  function attemptCloseModalWithDraftGuard(modalId) {
+    if (!modalId) return false;
+    const clearAndClose = (key, resetFn) => {
+      if (DraftStore && key) DraftStore.clear(key);
+      if (typeof resetFn === 'function') resetFn();
+      closeModal(modalId);
+    };
+    const guardDirty = (dirty, key, resetFn) => {
+      if (dirty) {
+        showDiscardChangesDialog({ onDiscard: () => clearAndClose(key, resetFn) });
+        return true;
+      }
+      clearAndClose(key, resetFn);
+      return true;
+    };
+
+    if (modalId === 'noteEditorModal') {
+      closeNoteEditorWithGuard();
+      return true;
+    }
+    if (modalId === 'customerFormModal') {
+      return guardDirty(isCustomerFormDirty(), DraftStore?.KEYS.CUSTOMER_FORM, () => { state.customerFormBaseline = null; });
+    }
+    if (modalId === 'plantRateDialogModal') {
+      return guardDirty(isPlantRateFormDirty(), DraftStore?.KEYS.PLANT_RATE_FORM, () => { state.plantRateFormBaseline = null; });
+    }
+    if (modalId === 'paymentSettleModal') {
+      return guardDirty(isSettleDueDirty(), DraftStore?.KEYS.SETTLE_DUE, () => {
+        state.settlingCustomerId = null;
+        state.settleState = null;
+        state.settleDueBaseline = null;
+      });
+    }
+    if (modalId === 'todoEditorModal') {
+      return guardDirty(isTodoEditorDirty(), DraftStore?.KEYS.TODO_FORM, () => {
+        state.todoEditorDraft = null;
+        state.todoEditorBaseline = null;
+      });
+    }
+    if (modalId === 'aiPasteMemoModal') {
+      const dirty = String($('#memoPasteTextarea')?.value || '').trim().length > 0;
+      return guardDirty(dirty, DraftStore?.KEYS.SCANNER_DIALOG);
+    }
+    if (modalId === 'aiScanReviewModal') {
+      return guardDirty(Boolean(state.aiReviewDraft), DraftStore?.KEYS.SCANNER_DIALOG, () => { state.aiReviewDraft = null; });
+    }
+    if (modalId === 'ratePasteAiModal') {
+      const dirty = String($('#ratePasteTextarea')?.value || '').trim().length > 0;
+      return guardDirty(dirty, DraftStore?.KEYS.RATE_IMPORT_DIALOG);
+    }
+    if (modalId === 'rateImportReviewModal') {
+      return guardDirty(Array.isArray(state.rateReviewItems) && state.rateReviewItems.length > 0, DraftStore?.KEYS.RATE_IMPORT_DIALOG, () => {
+        state.rateReviewItems = [];
+      });
+    }
+    if (modalId === 'customerProfileModal') {
+      state.activeProfileCustomerId = null;
+      scheduleSaveNavDraft();
+    }
+    closeModal(modalId);
+    return true;
+  }
+
   function openModal(id) {
     const el = document.getElementById(id);
     if (el) el.classList.remove('hidden');
@@ -197,6 +510,10 @@
   }
 
   function closeTopModal() {
+    if (!$('#discardChangesModal')?.classList.contains('hidden')) {
+      closeDiscardChangesDialog(false);
+      return true;
+    }
     if (!$('#confirmDialogModal').classList.contains('hidden')) {
       closeConfirmDialog();
       return true;
@@ -237,7 +554,7 @@
     for (const id of order) {
       const el = document.getElementById(id);
       if (el && !el.classList.contains('hidden')) {
-        el.classList.add('hidden');
+        attemptCloseModalWithDraftGuard(id);
         return true;
       }
     }
@@ -366,6 +683,7 @@
       btnReview.className = navActive;
       refreshCustomerLedgerIndicator();
     }
+    scheduleSaveNavDraft();
   }
 
   function updateLedgerTabCounts() {
@@ -399,6 +717,7 @@
       rateTab.className = 'flex-1 py-3 px-4 text-sm font-bold text-gray-500 border-b-2 border-transparent hover:text-[#8B1527] transition-colors';
       renderCustomerList();
     }
+    scheduleSaveNavDraft();
   }
 
   // =========================================================================
@@ -730,6 +1049,7 @@
 
     refreshCustomerLedgerIndicator(calc);
     renderSlipPreview(calc);
+    scheduleSaveEditorDraft();
   }
 
   // =========================================================================
@@ -1486,6 +1806,9 @@
   // Bill Lifecycle: New / Save / Edit / Duplicate / Delete / Create for Customer
   // =========================================================================
   function hasUnsavedDraftContent() {
+    if (DraftStore) {
+      return DraftStore.hasEditorUserContent(buildEditorDraftPayload(), getDefaultEditorTaxBaseline());
+    }
     if (String(state.customerName || '').trim()) return true;
     if (String(state.customerMobile || '').trim()) return true;
     if (String(state.customerAddress || '').trim()) return true;
@@ -1640,6 +1963,11 @@
       const tierLabel = rememberedTierApplied ? 'Wholesale' : 'Retail';
       showToast(`${prefillCustomer.name}: ${tierLabel} (from last bill)`, 'info');
     }
+    state.editorDraftRestored = false;
+    if (DraftStore && !prefillCustomer && !state.isRestoringDrafts) {
+      DraftStore.clear(DraftStore.KEYS.EDITOR);
+    }
+    renderEditorDraftRestoredChip();
   }
 
   function handleToggleMemoType(nextType) {
@@ -1660,12 +1988,8 @@
 
   function handleNewMemoClick() {
     if (hasUnsavedDraftContent()) {
-      showConfirmDialog({
-        title: 'Start New Bill?',
-        message: 'Current unsaved draft entries will be cleared. Start a blank bill without saving?',
-        okLabel: 'New Bill',
-        okClass: 'bg-[#8B1527] text-white',
-        onConfirm: () => {
+      showDiscardChangesDialog({
+        onDiscard: () => {
           resetBlankMemo();
           switchView('review');
           showToast('Started new cash memo (not auto-saved)', 'info');
@@ -1947,6 +2271,9 @@
       customToast || `${isOrder ? 'Order' : 'Memo'} #${saved.memoNumber} saved successfully`,
       'success'
     );
+    if (DraftStore) DraftStore.clear(DraftStore.KEYS.EDITOR);
+    state.editorDraftRestored = false;
+    renderEditorDraftRestoredChip();
     if (andPrint) {
       const snap = saved || buildCurrentMemoSnapshot(calc);
       await printMemoDocument(snap);
@@ -2174,6 +2501,12 @@
     $('#custFormName').value = customer ? (customer.name || '') : '';
     $('#custFormPhone').value = customer ? (customer.phoneNumber || '') : '';
     $('#custFormAddress').value = customer ? (customer.address || '') : '';
+    state.customerFormBaseline = {
+      editingCustomerId: state.editingCustomerId,
+      name: $('#custFormName').value,
+      phone: $('#custFormPhone').value,
+      address: $('#custFormAddress').value
+    };
     $('#btnSaveCustomerForm').disabled = !String($('#custFormName').value).trim();
     openModal('customerFormModal');
     setTimeout(() => $('#custFormName').focus(), 40);
@@ -2215,6 +2548,8 @@
           }
         }
 
+        if (DraftStore) DraftStore.clear(DraftStore.KEYS.CUSTOMER_FORM);
+        state.customerFormBaseline = null;
         closeModal('customerFormModal');
         renderCustomerList();
         refreshCustomerLedgerIndicator();
@@ -2308,6 +2643,7 @@
       state.profilePaymentsExpanded = false;
     }
     state.activeProfileCustomerId = cust.id;
+    scheduleSaveNavDraft();
 
     const due = Number(cust.outstandingBalance) || 0;
     $('#profileCustName').textContent = cust.name;
@@ -2474,6 +2810,7 @@
         allocEl.classList.add('hidden');
       }
     }
+    scheduleSaveSettleDueDraft();
   }
 
   function openSettleDueModal(customerId) {
@@ -2493,6 +2830,7 @@
     if ($('#settleDatePicker')) $('#settleDatePicker').value = ddMmYyyyToIsoDate(state.settleState.date);
     updateSettleMethodChipsUi();
     refreshReceivePaymentPreviewUi();
+    state.settleDueBaseline = getSettleDueCurrentValues();
 
     openModal('paymentSettleModal');
     setTimeout(() => {
@@ -2531,9 +2869,11 @@
       try {
         const res = await DB.recordCustomerPayment(custId, preview.enteredAmount, note, method, dateText, selectedArg);
         const updatedCust = res?.customer || res;
+        if (DraftStore) DraftStore.clear(DraftStore.KEYS.SETTLE_DUE);
         closeModal('paymentSettleModal');
         state.settlingCustomerId = null;
         state.settleState = null;
+        state.settleDueBaseline = null;
 
         showToast(`Recorded ${formatInr(preview.enteredAmount, false)} payment for ${updatedCust?.name || cust.name}`, 'success');
         renderCustomerList();
@@ -2761,12 +3101,14 @@
         cBtn.className = 'px-2 py-0.5 rounded-full bg-gray-100 hover:bg-[#FDF2F4] hover:text-[#8B1527] text-[11px] font-semibold border border-gray-200';
         cBtn.addEventListener('click', () => {
           $('#rateFormCategory').value = cat;
+          scheduleSavePlantRateFormDraft();
         });
         chipsEl.appendChild(cBtn);
       });
     }
 
     updatePlantRateDialogValidation();
+    state.plantRateFormBaseline = getPlantRateFormCurrentValues();
     openModal('plantRateDialogModal');
     setTimeout(() => $('#rateFormName')?.focus(), 40);
   }
@@ -2789,8 +3131,10 @@
       wholesalePrice,
       updatedAt: Date.now()
     });
+    if (DraftStore) DraftStore.clear(DraftStore.KEYS.PLANT_RATE_FORM);
     closeModal('plantRateDialogModal');
     state.editingRateId = null;
+    state.plantRateFormBaseline = null;
     renderRatesList();
     renderItemsTable();
     recalculateTotalsAndRender();
@@ -2811,6 +3155,7 @@
     }
     $('#ratePasteTextarea').value = '';
     openModal('ratePasteAiModal');
+    scheduleSaveRateImportDialogDraft();
     setTimeout(() => $('#ratePasteTextarea')?.focus(), 40);
   }
 
@@ -2887,6 +3232,7 @@
     renderRateReviewPhotoStrip();
     renderRateImportReviewList();
     openModal('rateImportReviewModal');
+    scheduleSaveRateImportDialogDraft();
   }
 
   function updateRateImportReviewSummary() {
@@ -2924,6 +3270,7 @@
       card.classList.toggle('border-red-300', !cr.canSelect);
       card.classList.toggle('border-[#E2D9D0]', cr.canSelect);
     });
+    scheduleSaveRateImportDialogDraft();
     return res;
   }
 
@@ -3025,6 +3372,8 @@
       }));
     if (selected.length === 0) return;
     const res = await DB.importPlantRates(selected, state.rateReviewPolicy);
+    if (DraftStore) DraftStore.clear(DraftStore.KEYS.RATE_IMPORT_DIALOG);
+    state.rateReviewItems = [];
     closeModal('rateImportReviewModal');
     renderRatesList();
     renderItemsTable();
@@ -3631,6 +3980,7 @@
     }
     const canSave = Boolean(String(d.title || '').trim() || String(d.body || '').trim());
     if ($('#btnSaveNoteEditor')) $('#btnSaveNoteEditor').disabled = !canSave;
+    scheduleSaveNoteFormDraft();
   }
 
   function isNoteEditorDirty() {
@@ -3662,12 +4012,9 @@
 
   function closeNoteEditorWithGuard() {
     if (isNoteEditorDirty()) {
-      showConfirmDialog({
-        title: 'Discard changes?',
-        message: 'You have unsaved edits in this note.',
-        okLabel: 'Discard',
-        okClass: 'bg-[#C62828] text-white',
-        onConfirm: () => {
+      showDiscardChangesDialog({
+        onDiscard: () => {
+          if (DraftStore) DraftStore.clear(DraftStore.KEYS.NOTE_FORM);
           state.noteEditorDraft = null;
           state.noteEditorBaseline = null;
           closeModal('noteEditorModal');
@@ -3675,6 +4022,7 @@
       });
       return;
     }
+    if (DraftStore) DraftStore.clear(DraftStore.KEYS.NOTE_FORM);
     state.noteEditorDraft = null;
     state.noteEditorBaseline = null;
     closeModal('noteEditorModal');
@@ -3730,6 +4078,7 @@
         customerName: String(d.customerName || '').trim(),
         isPinned: Boolean(d.isPinned)
       });
+      if (DraftStore) DraftStore.clear(DraftStore.KEYS.NOTE_FORM);
       state.noteEditorDraft = null;
       state.noteEditorBaseline = null;
       closeModal('noteEditorModal');
@@ -3768,6 +4117,7 @@
     if ($('#btnSaveTodoEditor')) {
       $('#btnSaveTodoEditor').disabled = !String(d.title || '').trim();
     }
+    scheduleSaveTodoFormDraft();
   }
 
   function renderTodoCustomerSuggestions() {
@@ -3799,6 +4149,7 @@
         d.customerName = c.name;
         $('#todoEditCustomerName').value = c.name;
         box.classList.add('hidden');
+        scheduleSaveTodoFormDraft();
       });
       box.appendChild(btn);
     });
@@ -3818,6 +4169,7 @@
       customerName: String(todo?.customerName || '')
     };
     state.todoEditorDraft = draft;
+    state.todoEditorBaseline = { ...draft };
     $('#todoEditTitle').value = draft.title;
     $('#todoEditCustomerName').value = draft.customerName;
     $('#todoCustomerSuggestions')?.classList.add('hidden');
@@ -3874,7 +4226,9 @@
         isDone: Boolean(d.isDone),
         doneAt: Number(d.doneAt) || 0
       });
+      if (DraftStore) DraftStore.clear(DraftStore.KEYS.TODO_FORM);
       state.todoEditorDraft = null;
+      state.todoEditorBaseline = null;
       closeModal('todoEditorModal');
       renderNotesView();
       showToast('Task saved', 'success');
@@ -4033,8 +4387,18 @@
   function updateSettingsSaveBar() {
     const bar = $('#settingsSaveBar');
     if (!bar) return;
-    if (isSettingsDirty()) bar.classList.remove('hidden');
+    const dirty = isSettingsDirty();
+    if (dirty) bar.classList.remove('hidden');
     else bar.classList.add('hidden');
+    if (DraftStore && !state.isRestoringDrafts && state.currentView === 'settings' && state.settingsDraft) {
+      if (dirty) {
+        DraftStore.scheduleSave(DraftStore.KEYS.SETTINGS_FORM, state.settingsDraft);
+      } else {
+        DraftStore.clear(DraftStore.KEYS.SETTINGS_FORM);
+        state.settingsDraftRestored = false;
+      }
+    }
+    renderSettingsDraftRestoredChip();
   }
 
   // =========================================================================
@@ -4498,17 +4862,38 @@
     Object.keys(SETTINGS_SECTION_BODIES).forEach(k => setSettingsSectionOpen(k, k === focusSection));
     state.settingsBaseline = captureSettingsSnapshot();
     state.settingsDraft = { ...state.settingsBaseline };
-    applySettingsDraftToDom(state.settingsDraft);
-    updateSettingsSaveBar();
+    const restored = DraftStore ? DraftStore.read(DraftStore.KEYS.SETTINGS_FORM) : null;
+    if (restored && typeof restored === 'object') {
+      const safe = DraftStore.sanitizeSettingsDraft(restored);
+      state.settingsDraft = { ...state.settingsBaseline, ...safe, geminiApiKey: state.settingsBaseline.geminiApiKey };
+      state.settingsDraftRestored = isSettingsDirty();
+      if (!state.settingsDraftRestored) {
+        DraftStore.clear(DraftStore.KEYS.SETTINGS_FORM);
+      }
+    } else {
+      state.settingsDraftRestored = false;
+    }
+    const prevRestoring = state.isRestoringDrafts;
+    state.isRestoringDrafts = true;
+    try {
+      applySettingsDraftToDom(state.settingsDraft);
+      updateSettingsSaveBar();
+    } finally {
+      state.isRestoringDrafts = prevRestoring;
+    }
+    renderSettingsDraftRestoredChip();
     refreshSettingsServerInfo();
     renderCentralSyncSettingsSection();
   }
 
   function discardSettingsDraft() {
     if (!state.settingsBaseline) return;
+    if (DraftStore) DraftStore.clear(DraftStore.KEYS.SETTINGS_FORM);
+    state.settingsDraftRestored = false;
     state.settingsDraft = { ...state.settingsBaseline };
     applySettingsDraftToDom(state.settingsDraft);
     updateSettingsSaveBar();
+    renderSettingsDraftRestoredChip();
     showToast('Discarded unsaved settings', 'info');
   }
 
@@ -4534,9 +4919,12 @@
     });
     DB.setGeminiApiKey(geminiApiKey);
 
+    if (DraftStore) DraftStore.clear(DraftStore.KEYS.SETTINGS_FORM);
+    state.settingsDraftRestored = false;
     state.settingsBaseline = captureSettingsSnapshot(updated, geminiApiKey);
     state.settingsDraft = { ...state.settingsBaseline };
     updateSettingsSaveBar();
+    renderSettingsDraftRestoredChip();
     syncSlipThemeFromProfile();
     updateNavbarShopInfo();
     if (!state.currentMemoId) {
@@ -4897,11 +5285,13 @@
     }
     const revBtn = $('#btnReviewParsedMemo');
     if (revBtn) revBtn.disabled = !parsed || (count === 0 && !parsed.customerName);
+    scheduleSaveScannerDialogDraft();
   }
 
   function openMemoPasteModal() {
     updateMemoPasteModalUi();
     openModal('aiPasteMemoModal');
+    scheduleSaveScannerDialogDraft();
     setTimeout(() => $('#memoPasteTextarea')?.focus(), 40);
   }
 
@@ -4928,11 +5318,13 @@
     box.querySelectorAll('.airev-desc').forEach(inp => {
       inp.addEventListener('input', e => {
         state.aiReviewDraft.items[Number(e.target.dataset.idx)].description = e.target.value;
+        scheduleSaveScannerDialogDraft();
       });
     });
     box.querySelectorAll('.airev-qty').forEach(inp => {
       inp.addEventListener('input', e => {
         state.aiReviewDraft.items[Number(e.target.dataset.idx)].quantity = Math.max(0, Number(e.target.value) || 0);
+        scheduleSaveScannerDialogDraft();
       });
     });
     box.querySelectorAll('.airev-rate').forEach(inp => {
@@ -4940,12 +5332,14 @@
         const idx = Number(e.target.dataset.idx);
         state.aiReviewDraft.items[idx].rate = Math.max(0, Number(e.target.value) || 0);
         state.aiReviewDraft.items[idx].uncertain = false;
+        scheduleSaveScannerDialogDraft();
       });
     });
     box.querySelectorAll('.airev-del').forEach(btn => {
       btn.addEventListener('click', e => {
         state.aiReviewDraft.items.splice(Number(e.target.dataset.idx), 1);
         renderAiScanReviewItemsList();
+        scheduleSaveScannerDialogDraft();
       });
     });
   }
@@ -4972,6 +5366,7 @@
     $('#aiRevPrevDues').value = state.aiReviewDraft.previousDues > 0 ? formatEditable(state.aiReviewDraft.previousDues) : '';
     renderAiScanReviewItemsList();
     openModal('aiScanReviewModal');
+    scheduleSaveScannerDialogDraft();
   }
 
   function applyAiScanReviewToBill() {
@@ -5029,6 +5424,8 @@
       state.paidAmount = 0;
     }
 
+    if (DraftStore) DraftStore.clear(DraftStore.KEYS.SCANNER_DIALOG);
+    state.aiReviewDraft = null;
     closeModal('aiScanReviewModal');
     closeModal('aiPasteMemoModal');
     switchView('review');
@@ -5165,9 +5562,19 @@
     document.querySelectorAll('.btn-close-modal').forEach(btn => {
       btn.addEventListener('click', (e) => {
         const modal = e.target.closest('.modal-backdrop, .drawer-backdrop');
-        if (modal) modal.classList.add('hidden');
+        if (modal) attemptCloseModalWithDraftGuard(modal.id);
       });
     });
+
+    // Shared Discard Changes dialog & inline Draft Restored chips
+    $('#btnDiscardKeepEditing')?.addEventListener('click', () => closeDiscardChangesDialog(false));
+    $('#btnDiscardConfirm')?.addEventListener('click', () => closeDiscardChangesDialog(true));
+    $('#btnDiscardEditorDraft')?.addEventListener('click', () => {
+      if (DraftStore) DraftStore.clear(DraftStore.KEYS.EDITOR);
+      resetBlankMemo();
+      showToast('Draft discarded', 'info');
+    });
+    $('#btnDiscardSettingsDraft')?.addEventListener('click', discardSettingsDraft);
 
     // Confirm dialog
     $('#btnConfirmCancel')?.addEventListener('click', closeConfirmDialog);
@@ -5185,18 +5592,21 @@
       state.dueDate = isoDateToDdMmYyyy(e.target.value || '');
       updateEditorHeader();
       renderSlipPreview();
+      scheduleSaveEditorDraft();
     });
     $('#btnClearDueDate')?.addEventListener('click', () => {
       state.dueDate = '';
       if ($('#editorDueDatePicker')) $('#editorDueDatePicker').value = '';
       updateEditorHeader();
       renderSlipPreview();
+      scheduleSaveEditorDraft();
     });
     document.querySelectorAll('.order-status-chip').forEach(btn => {
       btn.addEventListener('click', () => {
         if (state.memoType !== 'ORDER') return;
         state.orderStatus = Domain.parseOrderStatus(btn.dataset.status);
         updateOrderStatusChipsUi();
+        scheduleSaveEditorDraft();
       });
     });
 
@@ -5206,6 +5616,7 @@
       updateEditorHeader();
       renderSlipPreview();
       scheduleCheckTakenNumberHint();
+      scheduleSaveEditorDraft();
     });
     $('#btnSnapToLiveNumber')?.addEventListener('click', () => {
       state.numberTouchedByUser = false;
@@ -5232,6 +5643,7 @@
     $('#editorDate')?.addEventListener('input', (e) => {
       state.date = e.target.value;
       renderSlipPreview();
+      scheduleSaveEditorDraft();
     });
 
     $('#btnTierRetail')?.addEventListener('click', () => applyWholesaleToggle(false, true));
@@ -5277,6 +5689,7 @@
       autoCapitalizeWordsPreserveCaret(e.target);
       state.customerAddress = e.target.value;
       renderSlipPreview();
+      scheduleSaveEditorDraft();
     });
 
     // + Add / ✓ Ledger Pill in Review Screen
@@ -5334,6 +5747,7 @@
         state.paymentMethod = btn.dataset.method || 'Cash';
         updatePaymentMethodUi();
         renderSlipPreview();
+        scheduleSaveEditorDraft();
       });
     });
     $('#editorPaidAmount')?.addEventListener('input', (e) => {
@@ -5350,6 +5764,8 @@
     $('#editorDueNote')?.addEventListener('input', (e) => {
       autoCapitalizeSentencePreserveCaret(e.target);
       state.dueNote = e.target.value;
+      renderSlipPreview();
+      scheduleSaveEditorDraft();
     });
 
     // Bottom Bar & Share Sheet
@@ -5541,6 +5957,21 @@
       }
     });
     $('#btnApplyAiReviewToEditor')?.addEventListener('click', applyAiScanReviewToBill);
+    [
+      ['#aiRevCustName', 'customerName', 'str'],
+      ['#aiRevCustMobile', 'customerMobile', 'str'],
+      ['#aiRevCustAddress', 'customerAddress', 'str'],
+      ['#aiRevDate', 'date', 'str'],
+      ['#aiRevMemoNum', 'memoNumber', 'str'],
+      ['#aiRevDiscount', 'discount', 'num'],
+      ['#aiRevPrevDues', 'previousDues', 'num']
+    ].forEach(([sel, field, kind]) => {
+      $(sel)?.addEventListener('input', (e) => {
+        if (!state.aiReviewDraft) return;
+        state.aiReviewDraft[field] = kind === 'num' ? Math.max(0, Number(e.target.value) || 0) : e.target.value;
+        scheduleSaveScannerDialogDraft();
+      });
+    });
 
     // Browser Back button navigation (returns from Ledger/History/Scan/Notes to Review preserving draft)
     window.addEventListener('popstate', (e) => {
@@ -5567,10 +5998,12 @@
     $('#tabNotesGeneral')?.addEventListener('click', () => {
       state.notesTab = 'notes';
       renderNotesView();
+      scheduleSaveNavDraft();
     });
     $('#tabNotesTodos')?.addEventListener('click', () => {
       state.notesTab = 'todos';
       renderNotesView();
+      scheduleSaveNavDraft();
     });
     const notesPagerEl = $('#notesPagerContainer');
     if (notesPagerEl) {
@@ -5593,6 +6026,7 @@
           if (state.notesTab !== nextTab) {
             state.notesTab = nextTab;
             renderNotesView();
+            scheduleSaveNavDraft();
           }
         }
       }, { passive: true });
@@ -5701,6 +6135,7 @@
         state.todoEditorDraft.customerName = e.target.value;
         state.todoEditorDraft.customerId = '';
         renderTodoCustomerSuggestions();
+        scheduleSaveTodoFormDraft();
       }
     });
     $('#btnSaveTodoEditor')?.addEventListener('click', saveTodoFromModal);
@@ -5733,13 +6168,17 @@
     });
     $('#custFormName')?.addEventListener('input', (e) => {
       $('#btnSaveCustomerForm').disabled = !String(e.target.value || '').trim();
+      scheduleSaveCustomerFormDraft();
     });
+    $('#custFormPhone')?.addEventListener('input', scheduleSaveCustomerFormDraft);
+    $('#custFormAddress')?.addEventListener('input', scheduleSaveCustomerFormDraft);
     $('#btnSaveCustomerForm')?.addEventListener('click', submitCustomerForm);
 
     // Customer Profile modal buttons
     $('#btnCloseCustomerProfile')?.addEventListener('click', () => {
       closeModal('customerProfileModal');
       state.activeProfileCustomerId = null;
+      scheduleSaveNavDraft();
     });
     $('#btnProfileSettleDue')?.addEventListener('click', () => {
       if (state.activeProfileCustomerId) openSettleDueModal(state.activeProfileCustomerId);
@@ -5770,11 +6209,13 @@
 
     // Receive Payment modal
     $('#settleAmountInput')?.addEventListener('input', refreshReceivePaymentPreviewUi);
+    $('#settleNoteInput')?.addEventListener('input', scheduleSaveSettleDueDraft);
     document.querySelectorAll('.settle-method-chip').forEach(btn => {
       btn.addEventListener('click', () => {
         if (state.settleState) {
           state.settleState.method = btn.dataset.method || 'Cash';
           updateSettleMethodChipsUi();
+          scheduleSaveSettleDueDraft();
         }
       });
     });
@@ -5784,6 +6225,7 @@
         if (picked) {
           state.settleState.date = picked;
           if ($('#settleDateDisplay')) $('#settleDateDisplay').textContent = picked;
+          scheduleSaveSettleDueDraft();
         }
       }
     });
@@ -5885,9 +6327,19 @@
     });
 
     // Plant Rate Dialog
-    $('#rateFormName')?.addEventListener('input', updatePlantRateDialogValidation);
-    $('#rateFormRetail')?.addEventListener('input', updatePlantRateDialogValidation);
-    $('#rateFormWholesale')?.addEventListener('input', updatePlantRateDialogValidation);
+    $('#rateFormName')?.addEventListener('input', () => {
+      updatePlantRateDialogValidation();
+      scheduleSavePlantRateFormDraft();
+    });
+    $('#rateFormCategory')?.addEventListener('input', scheduleSavePlantRateFormDraft);
+    $('#rateFormRetail')?.addEventListener('input', () => {
+      updatePlantRateDialogValidation();
+      scheduleSavePlantRateFormDraft();
+    });
+    $('#rateFormWholesale')?.addEventListener('input', () => {
+      updatePlantRateDialogValidation();
+      scheduleSavePlantRateFormDraft();
+    });
     $('#btnSavePlantRate')?.addEventListener('click', submitPlantRateDialog);
     $('#btnDeletePlantRate')?.addEventListener('click', () => {
       const id = state.editingRateId;
@@ -5899,8 +6351,10 @@
         okLabel: 'Delete',
         onConfirm: async () => {
           await DB.deleteRate(id);
+          if (DraftStore) DraftStore.clear(DraftStore.KEYS.PLANT_RATE_FORM);
           closeModal('plantRateDialogModal');
           state.editingRateId = null;
+          state.plantRateFormBaseline = null;
           renderRatesList();
           showToast('Deleted plant rate', 'info');
         }
@@ -5908,6 +6362,7 @@
     });
 
     // Paste AI modal & Review modal
+    $('#ratePasteTextarea')?.addEventListener('input', scheduleSaveRateImportDialogDraft);
     $('#btnCopyRatePrompt')?.addEventListener('click', async () => {
       const text = $('#ratePromptPreviewText')?.textContent || '';
       try {
@@ -5979,10 +6434,12 @@
     $('#tabHistorySales')?.addEventListener('click', () => {
       state.historyTab = 'sales';
       renderHistoryView();
+      scheduleSaveNavDraft();
     });
     $('#tabHistoryOrders')?.addEventListener('click', () => {
       state.historyTab = 'orders';
       renderHistoryView();
+      scheduleSaveNavDraft();
     });
     const pagerEl = $('#historyPagerContainer');
     if (pagerEl) {
@@ -6005,6 +6462,7 @@
           if (state.historyTab !== nextTab) {
             state.historyTab = nextTab;
             renderHistoryView();
+            scheduleSaveNavDraft();
           }
         }
       }, { passive: true });
@@ -6525,19 +6983,194 @@
     });
   }
 
+  function restoreDraftsOnStartup() {
+    if (!DraftStore) return false;
+    DraftStore.purgeExpiredAndCorrupt();
+
+    const nav = DraftStore.read(DraftStore.KEYS.NAVIGATION);
+    const ed = DraftStore.read(DraftStore.KEYS.EDITOR);
+    const sc = DraftStore.read(DraftStore.KEYS.SCANNER_DIALOG);
+    const rt = DraftStore.read(DraftStore.KEYS.RATE_IMPORT_DIALOG);
+    const custForm = DraftStore.read(DraftStore.KEYS.CUSTOMER_FORM);
+    const rateForm = DraftStore.read(DraftStore.KEYS.PLANT_RATE_FORM);
+    const settleForm = DraftStore.read(DraftStore.KEYS.SETTLE_DUE);
+    const noteForm = DraftStore.read(DraftStore.KEYS.NOTE_FORM);
+    const todoForm = DraftStore.read(DraftStore.KEYS.TODO_FORM);
+
+    let restoredEditor = false;
+    state.isRestoringDrafts = true;
+    try {
+      if (nav) {
+        if (nav.historyTab === 'sales' || nav.historyTab === 'orders') state.historyTab = nav.historyTab;
+        if (nav.ledgerTab === 'customers' || nav.ledgerTab === 'rates') state.ledgerTab = nav.ledgerTab;
+        if (nav.notesTab === 'notes' || nav.notesTab === 'todos') state.notesTab = nav.notesTab;
+      }
+
+      if (ed && DraftStore.hasEditorUserContent(ed, getDefaultEditorTaxBaseline())) {
+        const restoredEd = { ...ed };
+        if (restoredEd.currentMemoId && !DB.getMemoById(restoredEd.currentMemoId)) {
+          restoredEd.currentMemoId = null;
+          restoredEd.createdAt = null;
+          restoredEd.numberTouchedByUser = true;
+        }
+        applyDraftObjectToState(restoredEd);
+        state.numberTouchedByUser = Boolean(restoredEd.numberTouchedByUser);
+        state.editorDraftRestored = true;
+        syncLiveNumberForNewDraft();
+        syncInputsFromState();
+        renderItemsTable();
+        recalculateTotalsAndRender();
+        restoredEditor = true;
+      } else if (ed) {
+        DraftStore.clear(DraftStore.KEYS.EDITOR);
+      }
+
+      const validViews = new Set(['review', 'ledger', 'scan', 'history', 'notes', 'settings']);
+      const targetView = nav && validViews.has(nav.activeView) ? nav.activeView : 'review';
+      if (targetView !== 'review') {
+        switchView(targetView, state.ledgerTab, { bypassSettingsGuard: true });
+      }
+      if (nav && nav.activeView === 'ledger' && nav.selectedCustomerId) {
+        const profCust = DB.getAllCustomers().find(c => String(c.id) === String(nav.selectedCustomerId));
+        if (profCust) openCustomerProfileModal(profCust.id, false);
+      }
+
+      if (custForm && (String(custForm.name || '').trim() || String(custForm.phone || '').trim() || String(custForm.address || '').trim() || custForm.editingCustomerId)) {
+        const origCust = custForm.editingCustomerId
+          ? DB.getAllCustomers().find(c => String(c.id) === String(custForm.editingCustomerId)) || null
+          : null;
+        openCustomerFormModal(origCust);
+        if ($('#custFormName')) $('#custFormName').value = String(custForm.name || '');
+        if ($('#custFormPhone')) $('#custFormPhone').value = String(custForm.phone || '');
+        if ($('#custFormAddress')) $('#custFormAddress').value = String(custForm.address || '');
+        if ($('#btnSaveCustomerForm')) {
+          $('#btnSaveCustomerForm').disabled = !String($('#custFormName')?.value || '').trim();
+        }
+      } else if (rateForm && (String(rateForm.name || '').trim() || String(rateForm.category || '').trim() || String(rateForm.retailPrice || '').trim() || String(rateForm.wholesalePrice || '').trim() || rateForm.editingRateId)) {
+        const origRate = rateForm.editingRateId
+          ? DB.getAllRates().find(r => String(r.id) === String(rateForm.editingRateId)) || null
+          : null;
+        openPlantRateDialog(origRate);
+        if ($('#rateFormName')) $('#rateFormName').value = String(rateForm.name || '');
+        if ($('#rateFormCategory')) $('#rateFormCategory').value = String(rateForm.category || '');
+        if ($('#rateFormRetail')) $('#rateFormRetail').value = String(rateForm.retailPrice || '');
+        if ($('#rateFormWholesale')) $('#rateFormWholesale').value = String(rateForm.wholesalePrice || '');
+        updatePlantRateDialogValidation();
+      } else if (settleForm && settleForm.customerId) {
+        const settleCust = DB.getAllCustomers().find(c => String(c.id) === String(settleForm.customerId));
+        if (settleCust) {
+          openSettleDueModal(settleCust.id);
+          if (state.settleState) {
+            state.settleState.method = settleForm.method === 'Online' ? 'Online' : 'Cash';
+            state.settleState.date = String(settleForm.date || state.settleState.date || getTodayFormatted());
+            const validOpenIds = new Set((state.settleState.openBills || []).map(b => String(b.id)));
+            if (Array.isArray(settleForm.selectedIds)) {
+              state.settleState.selectedIds = settleForm.selectedIds.map(String).filter(id => validOpenIds.has(id));
+            }
+          }
+          if ($('#settleAmountInput') && settleForm.amountText !== undefined) {
+            $('#settleAmountInput').value = String(settleForm.amountText);
+          }
+          if ($('#settleNoteInput') && settleForm.note !== undefined) {
+            $('#settleNoteInput').value = String(settleForm.note);
+          }
+          if ($('#settleDateDisplay') && state.settleState?.date) {
+            $('#settleDateDisplay').textContent = state.settleState.date;
+          }
+          if ($('#settleDatePicker') && state.settleState?.date) {
+            $('#settleDatePicker').value = ddMmYyyyToIsoDate(state.settleState.date);
+          }
+          updateSettleMethodChipsUi();
+          refreshReceivePaymentPreviewUi();
+        } else {
+          DraftStore.clear(DraftStore.KEYS.SETTLE_DUE);
+        }
+      } else if (noteForm && (String(noteForm.title || '').trim() || String(noteForm.body || '').trim() || String(noteForm.customerName || '').trim() || noteForm.id)) {
+        const origNote = noteForm.id && DB.getAllNotes
+          ? DB.getAllNotes().find(n => String(n.id) === String(noteForm.id)) || null
+          : null;
+        openNoteEditorModal(origNote);
+        if (state.noteEditorDraft) {
+          state.noteEditorDraft.title = String(noteForm.title || '');
+          state.noteEditorDraft.body = String(noteForm.body || '');
+          state.noteEditorDraft.customerId = String(noteForm.customerId || '');
+          state.noteEditorDraft.customerName = String(noteForm.customerName || '');
+          state.noteEditorDraft.isPinned = Boolean(noteForm.isPinned);
+        }
+        if ($('#noteEditTitle')) $('#noteEditTitle').value = String(noteForm.title || '');
+        if ($('#noteEditCustomerName')) $('#noteEditCustomerName').value = String(noteForm.customerName || '');
+        if ($('#noteEditBody')) $('#noteEditBody').value = String(noteForm.body || '');
+        syncNoteEditorUi();
+      } else if (todoForm && (String(todoForm.title || '').trim() || String(todoForm.dueDate || '').trim() || String(todoForm.customerName || '').trim() || todoForm.id)) {
+        const origTodo = todoForm.id && DB.getAllTodos
+          ? DB.getAllTodos().find(t => String(t.id) === String(todoForm.id)) || null
+          : null;
+        openTodoEditorModal(origTodo);
+        if (state.todoEditorDraft) {
+          state.todoEditorDraft.title = String(todoForm.title || '');
+          state.todoEditorDraft.dueDate = String(todoForm.dueDate || '');
+          state.todoEditorDraft.priority = Domain.parseTodoPriority(todoForm.priority);
+          state.todoEditorDraft.customerId = String(todoForm.customerId || '');
+          state.todoEditorDraft.customerName = String(todoForm.customerName || '');
+        }
+        if ($('#todoEditTitle')) $('#todoEditTitle').value = String(todoForm.title || '');
+        if ($('#todoEditCustomerName')) $('#todoEditCustomerName').value = String(todoForm.customerName || '');
+        syncTodoEditorUi();
+      } else if (sc && (sc.pendingAiReview || sc.isAiPasteOpen || String(sc.aiPasteText || '').trim())) {
+        if (sc.pendingAiReview) {
+          openAiScanReviewModal(sc.pendingAiReview);
+        } else {
+          openMemoPasteModal();
+          if ($('#memoPasteTextarea')) $('#memoPasteTextarea').value = String(sc.aiPasteText || '');
+          updateMemoPasteModalUi();
+        }
+      } else if (rt && ((Array.isArray(rt.pendingRows) && rt.pendingRows.length > 0) || rt.isPasteOpen || String(rt.pasteText || '').trim())) {
+        if (Array.isArray(rt.pendingRows) && rt.pendingRows.length > 0) {
+          openRateImportReviewModal(rt.pendingRows, { source: rt.source || 'file' });
+          if (rt.policy) {
+            state.rateReviewPolicy = rt.policy;
+            syncRateReviewPolicyUi();
+            updateRateImportReviewSummary();
+          }
+        } else {
+          openRatePasteModal();
+          if ($('#ratePasteTextarea')) $('#ratePasteTextarea').value = String(rt.pasteText || '');
+        }
+      }
+    } finally {
+      state.isRestoringDrafts = false;
+    }
+
+    renderEditorDraftRestoredChip();
+    return restoredEditor;
+  }
+
   async function bootstrap() {
     try {
       window.history.replaceState({ view: 'review', ledgerTab: 'customers' }, '', '#review');
     } catch (_e) {}
     DB.onConnectionStatusChange(updateConnectionChip);
     bindEvents();
+    const flushAllDrafts = () => {
+      if (DraftStore) DraftStore.flushAll();
+    };
+    window.addEventListener('pagehide', flushAllDrafts);
+    window.addEventListener('beforeunload', flushAllDrafts);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') flushAllDrafts();
+    });
     syncStickyHeaderOffset();
     window.addEventListener('resize', syncStickyHeaderOffset);
     if (typeof ResizeObserver !== 'undefined' && $('#appNavbar')) {
       new ResizeObserver(syncStickyHeaderOffset).observe($('#appNavbar'));
     }
     syncSlipThemeFromProfile();
-    resetBlankMemo();
+    state.isRestoringDrafts = true;
+    try {
+      resetBlankMemo();
+    } finally {
+      state.isRestoringDrafts = false;
+    }
     const conn = await DB.initDatabase();
     updateConnectionChip(conn);
     if (SyncController) {
@@ -6553,7 +7186,8 @@
     syncSlipThemeFromProfile();
     updateNavbarShopInfo();
     updateLedgerTabCounts();
-    if (!state.currentMemoId && !hasUnsavedDraftContent()) {
+    const restoredEditor = restoreDraftsOnStartup();
+    if (!restoredEditor && !state.currentMemoId && !hasUnsavedDraftContent()) {
       resetBlankMemo();
     } else {
       recalculateTotalsAndRender();

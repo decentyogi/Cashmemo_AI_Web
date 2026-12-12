@@ -131,6 +131,17 @@
         </div>
       </div>
 
+      <!-- Inline Draft Restored Chip (Review Editor) -->
+      <div id="editorDraftRestoredChip" class="hidden rounded-xl border border-[#D4A017]/50 bg-[#D4A017]/15 px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div class="flex items-center gap-1.5 font-bold text-[#1F1A1C]">
+          <span aria-hidden="true">↺</span>
+          <span>Draft Restored</span>
+        </div>
+        <button type="button" id="btnDiscardEditorDraft" class="px-2 py-0.5 font-bold text-[#C62828] hover:underline">
+          Discard
+        </button>
+      </div>
+
       <!-- Remote Change Banner (shown when editing a bill modified/deleted on another device) -->
       <div id="remoteMemoChangedBanner" class="hidden rounded-xl border border-amber-300 bg-amber-50 p-3 space-y-2 text-xs">
         <div id="remoteMemoBannerText" class="font-bold text-amber-950">This memo was changed on another device</div>
@@ -731,6 +742,17 @@
       </div>
       <button type="button" id="btnSettingsBack" class="px-3.5 py-1.5 rounded-full border border-gray-300 text-xs font-bold text-gray-700 hover:bg-gray-50">
         ← Back
+      </button>
+    </div>
+
+    <!-- Inline Draft Restored Chip (Settings) -->
+    <div id="settingsDraftRestoredChip" class="hidden rounded-xl border border-[#D4A017]/50 bg-[#D4A017]/15 px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+      <div class="flex items-center gap-1.5 font-bold text-[#1F1A1C]">
+        <span aria-hidden="true">↺</span>
+        <span>Draft Restored</span>
+      </div>
+      <button type="button" id="btnDiscardSettingsDraft" class="px-2 py-0.5 font-bold text-[#C62828] hover:underline">
+        Discard
       </button>
     </div>
 
@@ -1393,6 +1415,22 @@
     </div>
   </div>
 
+  <!-- 6A. SHARED DISCARD CHANGES DIALOG -->
+  <div id="discardChangesModal" class="modal-backdrop fixed inset-0 z-[70] flex items-center justify-center p-4 hidden">
+    <div class="bg-[#FFFDF9] rounded-2xl shadow-2xl max-w-sm w-full overflow-hidden border border-[#E2D9D0]">
+      <div class="p-4 border-b border-gray-200">
+        <h3 class="text-base font-bold text-[#1F1A1C]">Discard Changes?</h3>
+      </div>
+      <div class="p-4 text-xs text-gray-700">
+        You have unsaved changes. Discard them?
+      </div>
+      <div class="p-3 bg-gray-50 border-t border-gray-200 flex flex-wrap justify-end gap-2">
+        <button type="button" id="btnDiscardKeepEditing" class="px-4 py-2 bg-gray-200 text-gray-800 rounded-lg text-xs font-semibold">Keep Editing</button>
+        <button type="button" id="btnDiscardConfirm" class="px-4 py-2 bg-[#C62828] text-white rounded-lg text-xs font-bold">Discard</button>
+      </div>
+    </div>
+  </div>
+
   <!-- 6B. FULL BACKUP REPLACE CONFIRM MODAL -->
   <div id="replaceConfirmModal" class="modal-backdrop fixed inset-0 z-[60] flex items-center justify-center p-4 hidden">
     <div class="bg-[#FFFDF9] rounded-2xl shadow-2xl max-w-sm w-full overflow-hidden border border-[#C62828]/40">
@@ -1972,6 +2010,7 @@
   <script src="js/sync/syncEngine.js"></script>
   <script src="js/sync/firestoreRemoteStore.js"></script>
   <script src="js/sync/syncController.js"></script>
+  <script src="js/draftStore.js"></script>
   <script src="js/app.js"></script>
 
 </body>
