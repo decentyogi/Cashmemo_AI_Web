@@ -43,12 +43,12 @@
   }
 
   function resolveSectionSummary(syncUiState) {
-    if (!syncUiState || !syncUiState.syncEnabled) return 'Off — local device only';
+    if (!syncUiState || !syncUiState.syncEnabled) return 'Off — Local Device Only';
     if (!syncUiState.auth || syncUiState.auth.kind !== 'SIGNED_IN') {
-      return 'On — sign in required';
+      return 'On — Sign In Required';
     }
     if (!syncUiState.hasFirebaseConfig) {
-      return 'On — Firebase setup required';
+      return 'On — Firebase Setup Required';
     }
     return resolvePlainStatusLine(syncUiState);
   }
@@ -75,7 +75,7 @@
       }
       case 'ATTENTION':
       case 'NEEDS_ATTENTION':
-        return { visible: true, kind: 'ATTENTION', label: 'Needs attention', tone: 'red' };
+        return { visible: true, kind: 'ATTENTION', label: 'Needs Attention', tone: 'red' };
       case 'SYNCED':
       default:
         return { visible: true, kind: 'SYNCED', label: 'Synced', tone: 'green' };

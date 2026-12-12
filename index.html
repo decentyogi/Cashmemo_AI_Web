@@ -146,8 +146,8 @@
       <div id="remoteMemoChangedBanner" class="hidden rounded-xl border border-amber-300 bg-amber-50 p-3 space-y-2 text-xs">
         <div id="remoteMemoBannerText" class="font-bold text-amber-950">This memo was changed on another device</div>
         <div class="flex items-center justify-end gap-2">
-          <button type="button" id="btnRemoteBannerKeepMine" class="px-3 py-1.5 rounded-lg font-semibold text-amber-900 hover:bg-amber-100">Keep mine</button>
-          <button type="button" id="btnRemoteBannerLoad" class="px-3 py-1.5 rounded-lg font-bold bg-[#8B1527] hover:bg-[#5E0B19] text-white">Load their version</button>
+          <button type="button" id="btnRemoteBannerKeepMine" class="px-3 py-1.5 rounded-lg font-semibold text-amber-900 hover:bg-amber-100">Keep Mine</button>
+          <button type="button" id="btnRemoteBannerLoad" class="px-3 py-1.5 rounded-lg font-bold bg-[#8B1527] hover:bg-[#5E0B19] text-white">Load Their Version</button>
         </div>
       </div>
 
@@ -188,7 +188,7 @@
         <div id="editorOrderDeliveryRow" class="hidden space-y-2 pt-1">
           <div class="flex items-center justify-between gap-2 rounded-xl border border-[#E2D9D0] px-3 py-2 bg-[#FFFDF9]">
             <div class="min-w-0 flex-1">
-              <div class="text-[11px] text-[#6B5F63]">Expected Delivery (optional)</div>
+              <div class="text-[11px] text-[#6B5F63]">Expected Delivery (Optional)</div>
               <div id="editorDeliveryDateDisplay" class="text-xs text-[#6B5F63]">Tap to select delivery date</div>
             </div>
             <div class="flex items-center gap-1.5 shrink-0">
@@ -312,7 +312,7 @@
               </div>
 
               <div class="flex-1">
-                <label id="editorPaidLabel" class="block text-[11px] font-bold text-gray-600 mb-1">Paid (blank = full)</label>
+                <label id="editorPaidLabel" class="block text-[11px] font-bold text-gray-600 mb-1">Paid (Blank = Full)</label>
                 <input type="number" id="editorPaidAmount" min="0" step="any" class="w-full text-xs font-mono font-bold text-emerald-800 border border-gray-300 rounded-lg px-2 py-1 text-right focus:outline-none focus:ring-1 focus:ring-[#8B1527]" value="" placeholder="Full" />
               </div>
             </div>
@@ -487,11 +487,11 @@
             <div class="relative">
               <button type="button" id="btnRatesScanList" class="px-3.5 py-2 border border-[#8B1527] text-[#8B1527] hover:bg-[#FDF2F4] font-bold rounded-full text-xs flex items-center space-x-1.5">
                 <span>📷</span>
-                <span>Scan list</span>
+                <span>Scan List</span>
               </button>
               <div id="ratesScanMenu" class="hidden absolute left-0 mt-1 w-44 bg-white rounded-xl shadow-xl border border-gray-200 z-30 py-1 text-xs">
-                <button type="button" id="btnRatesScanCamera" class="w-full text-left px-3 py-2 hover:bg-[#FDF2F4] font-semibold">📷 Take photo</button>
-                <button type="button" id="btnRatesScanGallery" class="w-full text-left px-3 py-2 hover:bg-[#FDF2F4] font-semibold">🖼️ Choose image</button>
+                <button type="button" id="btnRatesScanCamera" class="w-full text-left px-3 py-2 hover:bg-[#FDF2F4] font-semibold">📷 Take Photo</button>
+                <button type="button" id="btnRatesScanGallery" class="w-full text-left px-3 py-2 hover:bg-[#FDF2F4] font-semibold">🖼️ Choose Image</button>
               </div>
               <input type="file" id="ratesScanFileInput" accept="image/*" class="hidden" />
             </div>
@@ -519,14 +519,14 @@
             </div>
             <button type="button" id="btnPasteAiRates" class="px-3 py-1.5 bg-[#FDF2F4] hover:bg-[#f9e1e6] text-[#8B1527] border border-[#8B1527]/30 rounded-full text-xs font-bold flex items-center space-x-1">
               <span>📋</span>
-              <span>Paste AI text</span>
+              <span>Paste AI Text</span>
             </button>
           </div>
           <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
-            <span class="text-[#6B5F63] font-semibold mr-1">Name style:</span>
+            <span class="text-[#6B5F63] font-semibold mr-1">Name Style:</span>
             <button type="button" data-style="roman_with_hindi" class="rate-style-chip px-2.5 py-1 rounded-full font-bold border border-[#8B1527] bg-[#8B1527] text-white">Roman + Hindi</button>
             <button type="button" data-style="english_with_hindi" class="rate-style-chip px-2.5 py-1 rounded-full font-semibold border border-gray-300 bg-white text-gray-700">English + Hindi</button>
-            <button type="button" data-style="as_written" class="rate-style-chip px-2.5 py-1 rounded-full font-semibold border border-gray-300 bg-white text-gray-700">As written</button>
+            <button type="button" data-style="as_written" class="rate-style-chip px-2.5 py-1 rounded-full font-semibold border border-gray-300 bg-white text-gray-700">As Written</button>
           </div>
         </div>
 
@@ -536,10 +536,10 @@
             <input type="text" id="ratesSearchInput" class="flex-1 text-xs border border-gray-300 rounded-xl px-3.5 py-2 focus:outline-none focus:ring-1 focus:ring-[#8B1527]" placeholder="Search plants by name or category..." />
             <div class="flex items-center gap-2 shrink-0">
               <select id="ratesSortSelect" class="text-xs border border-gray-300 rounded-xl px-2.5 py-2 bg-white font-semibold text-gray-700">
-                <option value="az">Sort: A to Z</option>
-                <option value="recent">Sort: Recently updated</option>
-                <option value="price_asc">Sort: Price low to high</option>
-                <option value="price_desc">Sort: Price high to low</option>
+                <option value="az">Sort: A To Z</option>
+                <option value="recent">Sort: Recently Updated</option>
+                <option value="price_asc">Sort: Price Low To High</option>
+                <option value="price_desc">Sort: Price High To Low</option>
               </select>
               <span id="ratesCountLabel" class="text-[11px] font-bold text-[#6B5F63] px-1">0 plants</span>
             </div>
@@ -554,10 +554,10 @@
             <div class="text-xs text-[#6B5F63] mt-1">Build your nursery rate catalog to enable fast autosuggest while billing.</div>
           </div>
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-w-lg mx-auto text-xs font-bold">
-            <button type="button" id="btnEmptyRateScan" class="p-3 rounded-xl border border-[#8B1527]/30 bg-[#FDF2F4] text-[#8B1527] hover:bg-[#8B1527] hover:text-white transition-colors">📷 Scan a list</button>
-            <button type="button" id="btnEmptyRatePaste" class="p-3 rounded-xl border border-[#8B1527]/30 bg-[#FDF2F4] text-[#8B1527] hover:bg-[#8B1527] hover:text-white transition-colors">📋 Paste AI text</button>
+            <button type="button" id="btnEmptyRateScan" class="p-3 rounded-xl border border-[#8B1527]/30 bg-[#FDF2F4] text-[#8B1527] hover:bg-[#8B1527] hover:text-white transition-colors">📷 Scan A List</button>
+            <button type="button" id="btnEmptyRatePaste" class="p-3 rounded-xl border border-[#8B1527]/30 bg-[#FDF2F4] text-[#8B1527] hover:bg-[#8B1527] hover:text-white transition-colors">📋 Paste AI Text</button>
             <button type="button" id="btnEmptyRateImport" class="p-3 rounded-xl border border-gray-300 bg-white text-gray-800 hover:bg-gray-50 transition-colors">📥 Import JSON / CSV</button>
-            <button type="button" id="btnEmptyRateManual" class="p-3 rounded-xl bg-[#8B1527] text-white hover:bg-[#5E0B19] transition-colors">+ Add manually</button>
+            <button type="button" id="btnEmptyRateManual" class="p-3 rounded-xl bg-[#8B1527] text-white hover:bg-[#5E0B19] transition-colors">+ Add Manually</button>
           </div>
         </div>
 
@@ -585,7 +585,7 @@
           <input type="text" id="historySearchInput" class="flex-1 bg-transparent text-xs focus:outline-none text-[#1F1A1C]" placeholder="Search bills, customer, item..." />
           <button type="button" id="btnClearHistorySearch" class="hidden p-1 text-gray-500 hover:text-gray-800 text-xs font-bold" aria-label="Clear Search">✕</button>
         </div>
-        <input type="date" id="historyDateInput" class="text-xs border border-[#E2D9D0] rounded-lg px-2 py-1.5 bg-[#F8F5F0] font-mono text-gray-700 max-w-[138px]" title="Filter by Calendar Date" aria-label="Filter by Calendar Date" />
+        <input type="date" id="historyDateInput" class="text-xs border border-[#E2D9D0] rounded-lg px-2 py-1.5 bg-[#F8F5F0] font-mono text-gray-700 max-w-[138px]" title="Filter By Calendar Date" aria-label="Filter By Calendar Date" />
       </div>
     </div>
 
@@ -703,8 +703,8 @@
         <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
           <span class="text-[#6B5F63] font-semibold mr-1">Translation:</span>
           <button type="button" data-mode="english_with_hindi" class="scan-trans-chip px-2.5 py-1 rounded-full font-bold border border-[#8B1527] bg-[#8B1527] text-white">English + Hindi</button>
-          <button type="button" data-mode="english_only" class="scan-trans-chip px-2.5 py-1 rounded-full font-semibold border border-gray-300 bg-white text-gray-700">English only</button>
-          <button type="button" data-mode="hindi_only" class="scan-trans-chip px-2.5 py-1 rounded-full font-semibold border border-gray-300 bg-white text-gray-700">Hindi only</button>
+          <button type="button" data-mode="english_only" class="scan-trans-chip px-2.5 py-1 rounded-full font-semibold border border-gray-300 bg-white text-gray-700">English Only</button>
+          <button type="button" data-mode="hindi_only" class="scan-trans-chip px-2.5 py-1 rounded-full font-semibold border border-gray-300 bg-white text-gray-700">Hindi Only</button>
         </div>
       </div>
 
@@ -806,11 +806,11 @@
       </div>
     </div>
 
-    <!-- 1. Shop & bill (OPEN at first) -->
+    <!-- 1. Shop & Bill (OPEN at first) -->
     <div class="bg-white rounded-xl shadow-sm border border-[#E2D9D0] overflow-hidden">
       <button type="button" data-sec="shop" class="settings-sec-toggle w-full px-4 py-3 bg-[#FFFDF9] flex items-center justify-between text-left border-b border-gray-100">
         <div>
-          <div class="text-sm font-black text-[#8B1527]">Shop &amp; bill</div>
+          <div class="text-sm font-black text-[#8B1527]">Shop &amp; Bill</div>
           <div class="text-[11px] text-[#6B5F63]">Business identity, GSTIN, memo numbering, layout &amp; tax</div>
         </div>
         <span class="settings-sec-chevron text-xs font-black text-[#8B1527]">▾</span>
@@ -833,7 +833,7 @@
             <input type="text" id="cfgPhone" class="cfg-draft-input w-full border border-gray-300 rounded-xl px-3 py-2 font-mono" />
           </div>
           <div>
-            <label class="block font-bold text-gray-700 mb-1">GSTIN (optional, 15 characters)</label>
+            <label class="block font-bold text-gray-700 mb-1">GSTIN (Optional, 15 Characters)</label>
             <input type="text" id="cfgGstin" maxlength="15" class="cfg-draft-input w-full border border-gray-300 rounded-xl px-3 py-2 font-mono uppercase" placeholder="Leave blank if none" />
             <div id="cfgGstinError" class="hidden text-[11px] font-semibold text-[#C62828] mt-1">GSTIN must be blank or 15 alphanumeric characters</div>
           </div>
@@ -908,7 +908,7 @@
           <input type="text" id="cfgUpiVpa" class="cfg-draft-input w-full border border-gray-300 rounded-xl px-3 py-2 font-mono" placeholder="name@bank (blank = no QR printed)" />
         </div>
         <div>
-          <label class="block font-bold text-gray-700 mb-1">Default UPI note (optional)</label>
+          <label class="block font-bold text-gray-700 mb-1">Default UPI Note (Optional)</label>
           <input type="text" id="cfgUpiDefaultNote" class="cfg-draft-input w-full border border-gray-300 rounded-xl px-3 py-2" placeholder="e.g. Nursery Bill (blank = Memo #)" />
         </div>
         <button type="button" id="btnSettingsOpenQr" class="px-4 py-2 bg-[#E6F4EA] text-[#1B6B3A] border border-[#1B6B3A]/30 rounded-full font-bold hover:bg-[#d2ebd9]">
@@ -917,11 +917,11 @@
       </div>
     </div>
 
-    <!-- 3. AI scanning -->
+    <!-- 3. AI Scanning -->
     <div class="bg-white rounded-xl shadow-sm border border-[#E2D9D0] overflow-hidden">
       <button type="button" data-sec="ai" class="settings-sec-toggle w-full px-4 py-3 bg-[#FFFDF9] flex items-center justify-between text-left border-b border-gray-100">
         <div>
-          <div class="text-sm font-black text-[#1F1A1C]">AI scanning</div>
+          <div class="text-sm font-black text-[#1F1A1C]">AI Scanning</div>
           <div class="text-[11px] text-[#6B5F63]">Gemini model, browser-local key, translation &amp; rate style</div>
         </div>
         <span class="settings-sec-chevron text-xs font-black text-gray-500">▸</span>
@@ -939,8 +939,8 @@
           <label class="block font-bold text-gray-700 mb-1">Bill Translation Mode</label>
           <div class="flex flex-wrap gap-1.5">
             <button type="button" data-mode="english_with_hindi" class="cfg-trans-chip px-3 py-1.5 rounded-full font-bold border border-[#8B1527] bg-[#8B1527] text-white">English + Hindi</button>
-            <button type="button" data-mode="english_only" class="cfg-trans-chip px-3 py-1.5 rounded-full font-semibold border border-gray-300 bg-white text-gray-700">English only</button>
-            <button type="button" data-mode="hindi_only" class="cfg-trans-chip px-3 py-1.5 rounded-full font-semibold border border-gray-300 bg-white text-gray-700">Hindi only</button>
+            <button type="button" data-mode="english_only" class="cfg-trans-chip px-3 py-1.5 rounded-full font-semibold border border-gray-300 bg-white text-gray-700">English Only</button>
+            <button type="button" data-mode="hindi_only" class="cfg-trans-chip px-3 py-1.5 rounded-full font-semibold border border-gray-300 bg-white text-gray-700">Hindi Only</button>
           </div>
         </div>
 
@@ -949,7 +949,7 @@
           <div class="flex flex-wrap gap-1.5">
             <button type="button" data-style="roman_with_hindi" class="cfg-style-chip px-3 py-1.5 rounded-full font-bold border border-[#8B1527] bg-[#8B1527] text-white">Roman + Hindi</button>
             <button type="button" data-style="english_with_hindi" class="cfg-style-chip px-3 py-1.5 rounded-full font-semibold border border-gray-300 bg-white text-gray-700">English + Hindi</button>
-            <button type="button" data-style="as_written" class="cfg-style-chip px-3 py-1.5 rounded-full font-semibold border border-gray-300 bg-white text-gray-700">As written</button>
+            <button type="button" data-style="as_written" class="cfg-style-chip px-3 py-1.5 rounded-full font-semibold border border-gray-300 bg-white text-gray-700">As Written</button>
           </div>
         </div>
 
@@ -975,15 +975,15 @@
     <div class="bg-white rounded-xl shadow-sm border border-[#E2D9D0] overflow-hidden">
       <button type="button" data-sec="centralSync" class="settings-sec-toggle w-full px-4 py-3 bg-[#FFFDF9] flex items-center justify-between text-left border-b border-gray-100">
         <div>
-          <div class="text-sm font-black text-[#1F1A1C]">Central sync (Firebase)</div>
-          <div id="centralSyncSecSummary" class="text-[11px] text-[#6B5F63]">Off — local device only</div>
+          <div class="text-sm font-black text-[#1F1A1C]">Central Sync (Firebase)</div>
+          <div id="centralSyncSecSummary" class="text-[11px] text-[#6B5F63]">Off — Local Device Only</div>
         </div>
         <span class="settings-sec-chevron text-xs font-black text-gray-500">▸</span>
       </button>
       <div id="secCentralSyncBody" class="settings-sec-body p-4 space-y-3 text-xs hidden">
         <label class="flex items-center justify-between gap-3 bg-[#F8F5F0] border border-[#E2D9D0] rounded-xl px-3 py-2.5 cursor-pointer">
           <div>
-            <div class="font-bold text-gray-800">Share data between my devices</div>
+            <div class="font-bold text-gray-800">Share Data Between My Devices</div>
             <div class="text-[11px] text-[#6B5F63]">Off by default. Syncs bills, orders, customers, rates &amp; notes via Firebase.</div>
           </div>
           <input type="checkbox" id="chkCentralSyncEnabled" class="h-4 w-4 rounded border-gray-300 text-[#8B1527] focus:ring-[#8B1527] shrink-0" />
@@ -1025,7 +1025,7 @@
             </div>
             <div id="syncSignInError" class="hidden text-[11px] font-semibold text-[#C62828]"></div>
             <button type="button" id="btnCentralSyncSignIn" class="w-full py-2.5 px-4 bg-[#8B1527] hover:bg-[#5E0B19] text-white rounded-xl text-xs font-bold">
-              Sign in &amp; connect
+              Sign In &amp; Connect
             </button>
           </div>
 
@@ -1036,7 +1036,7 @@
                 <div id="syncSignedInEmail" class="font-bold text-gray-900"></div>
               </div>
               <button type="button" id="btnCentralSyncSignOut" class="px-2.5 py-1 rounded-lg border border-gray-300 bg-white hover:bg-gray-50 text-gray-700 font-semibold text-[11px]">
-                Sign out
+                Sign Out
               </button>
             </div>
             <div class="p-2.5 rounded-xl bg-[#F8F5F0] border border-[#E2D9D0] space-y-0.5">
@@ -1047,10 +1047,10 @@
             </div>
             <div class="flex flex-wrap gap-2">
               <button type="button" id="btnCentralSyncNow" class="flex-1 py-2 px-3 bg-[#1B6B3A] hover:bg-[#14522C] text-white rounded-xl font-bold text-xs">
-                Sync now
+                Sync Now
               </button>
               <button type="button" id="btnOpenFirstTimeSetup" class="py-2 px-3 border border-[#8B1527] text-[#8B1527] hover:bg-[#FDF2F4] rounded-xl font-bold text-xs">
-                First-time setup…
+                First-Time Setup…
               </button>
             </div>
           </div>
@@ -1068,11 +1068,11 @@
       </div>
     </div>
 
-    <!-- 4. Server & sync -->
+    <!-- 4. Server & Sync -->
     <div class="bg-white rounded-xl shadow-sm border border-[#E2D9D0] overflow-hidden">
       <button type="button" data-sec="server" class="settings-sec-toggle w-full px-4 py-3 bg-[#FFFDF9] flex items-center justify-between text-left border-b border-gray-100">
         <div>
-          <div class="text-sm font-black text-[#1F1A1C]">Server &amp; sync</div>
+          <div class="text-sm font-black text-[#1F1A1C]">Server &amp; Sync</div>
           <div class="text-[11px] text-[#6B5F63]">Phone sync address, live record counts &amp; ledger repair</div>
         </div>
         <span class="settings-sec-chevron text-xs font-black text-gray-500">▸</span>
@@ -1087,23 +1087,23 @@
         </div>
 
         <div>
-          <div class="font-bold text-gray-700 mb-1">Server Addresses for Android App Sync:</div>
+          <div class="font-bold text-gray-700 mb-1">Server Addresses For Android App Sync:</div>
           <div id="cfgServerUrlsList" class="space-y-1.5 font-mono text-[11px]"></div>
         </div>
 
         <div class="pt-2 border-t border-gray-100">
           <button type="button" id="btnRecalculateAllCustomers" class="w-full py-2.5 px-4 border border-[#8B1527] text-[#8B1527] hover:bg-[#FDF2F4] rounded-xl text-xs font-bold">
-            🔄 Recalculate all customers from bills
+            🔄 Recalculate All Customers From Bills
           </button>
         </div>
       </div>
     </div>
 
-    <!-- 5. Backup & restore -->
+    <!-- 5. Backup & Restore -->
     <div class="bg-white rounded-xl shadow-sm border border-[#E2D9D0] overflow-hidden">
       <button type="button" data-sec="backup" class="settings-sec-toggle w-full px-4 py-3 bg-[#FFFDF9] flex items-center justify-between text-left border-b border-gray-100">
         <div>
-          <div class="text-sm font-black text-[#1F1A1C]">Backup &amp; restore</div>
+          <div class="text-sm font-black text-[#1F1A1C]">Backup &amp; Restore</div>
           <div class="text-[11px] text-[#6B5F63]">Export JSON backup, merge safely, or replace all data</div>
         </div>
         <span class="settings-sec-chevron text-xs font-black text-gray-500">▸</span>
@@ -1125,7 +1125,7 @@
 
     <!-- Sticky Unsaved Draft Bar -->
     <div id="settingsSaveBar" class="sticky bottom-2 z-20 hidden bg-[#FFFDF9]/95 backdrop-blur border-2 border-[#8B1527]/35 rounded-2xl shadow-xl px-4 py-3 flex items-center justify-between gap-3">
-      <span class="text-xs font-black text-[#8B1527]">Unsaved changes</span>
+      <span class="text-xs font-black text-[#8B1527]">Unsaved Changes</span>
       <div class="flex items-center gap-2">
         <button type="button" id="btnSettingsDiscard" class="px-5 py-2 rounded-full border border-gray-300 bg-white hover:bg-gray-50 text-gray-800 text-xs font-bold flex items-center justify-center text-center">
           Discard
@@ -1194,7 +1194,7 @@
           <h2 id="noteEditorTitleHeading" class="text-sm sm:text-base font-black text-[#1F1A1C] truncate">New Note</h2>
         </div>
         <div class="flex items-center gap-1.5 shrink-0">
-          <button type="button" id="btnNoteAppendDate" class="px-2.5 py-1.5 rounded-xl border border-gray-300 bg-white hover:bg-gray-50 text-xs font-bold text-gray-800">+ Date line</button>
+          <button type="button" id="btnNoteAppendDate" class="px-2.5 py-1.5 rounded-xl border border-gray-300 bg-white hover:bg-gray-50 text-xs font-bold text-gray-800">+ Date Line</button>
           <button type="button" id="btnNoteTogglePin" class="p-2 rounded-full border border-gray-300 bg-white hover:bg-gray-50 text-sm" title="Pin" aria-label="Pin">📌</button>
           <button type="button" id="btnSaveNoteEditor" class="px-4 py-1.5 bg-[#8B1527] hover:bg-[#5E0B19] text-white rounded-full text-xs font-bold disabled:opacity-40" disabled>Save</button>
         </div>
@@ -1233,7 +1233,7 @@
 
       <div class="flex-1 overflow-y-auto p-4 space-y-3 text-xs">
         <div>
-          <label class="block font-bold text-gray-700 mb-1">Task description *</label>
+          <label class="block font-bold text-gray-700 mb-1">Task Description *</label>
           <input type="text" id="todoEditTitle" class="w-full border border-gray-300 rounded-xl px-3 py-2 bg-white text-sm font-semibold focus:outline-none focus:ring-1 focus:ring-[#8B1527]" placeholder="e.g. Call supplier" />
         </div>
 
@@ -1248,23 +1248,23 @@
 
         <div class="flex items-center justify-between gap-2 rounded-xl border border-[#E2D9D0] px-3 py-2 bg-white">
           <div class="min-w-0 flex-1">
-            <div class="text-[11px] text-[#6B5F63]">Due Date (optional)</div>
+            <div class="text-[11px] text-[#6B5F63]">Due Date (Optional)</div>
             <div id="todoDueDateDisplay" class="text-xs text-[#6B5F63]">Tap to pick date</div>
           </div>
           <div class="flex items-center gap-1.5 shrink-0">
-            <button type="button" id="btnClearTodoDueDate" class="hidden p-1 text-gray-500 hover:text-gray-800 rounded font-bold" aria-label="Clear due date">✕</button>
-            <input type="date" id="todoDueDatePicker" class="text-xs border border-gray-300 rounded-lg px-2 py-1 text-gray-700 bg-white focus:outline-none focus:ring-1 focus:ring-[#8B1527]" aria-label="Pick due date" />
+            <button type="button" id="btnClearTodoDueDate" class="hidden p-1 text-gray-500 hover:text-gray-800 rounded font-bold" aria-label="Clear Due Date">✕</button>
+            <input type="date" id="todoDueDatePicker" class="text-xs border border-gray-300 rounded-lg px-2 py-1 text-gray-700 bg-white focus:outline-none focus:ring-1 focus:ring-[#8B1527]" aria-label="Pick Due Date" />
           </div>
         </div>
 
         <div class="relative">
-          <label class="block font-bold text-gray-700 mb-1">Customer (optional)</label>
+          <label class="block font-bold text-gray-700 mb-1">Customer (Optional)</label>
           <input type="text" id="todoEditCustomerName" autocomplete="off" class="w-full border border-gray-300 rounded-xl px-3 py-2 bg-white focus:outline-none focus:ring-1 focus:ring-[#8B1527]" placeholder="Customer name (optional)" />
           <div id="todoCustomerSuggestions" class="hidden absolute left-0 right-0 top-full mt-1 bg-white border border-gray-200 rounded-xl shadow-lg z-30 max-h-40 overflow-y-auto"></div>
         </div>
 
         <div id="todoQuickRemindersWrap" class="hidden space-y-1.5">
-          <div class="text-[11px] font-bold text-[#8B1527]">Quick Reminder from Pending Order</div>
+          <div class="text-[11px] font-bold text-[#8B1527]">Quick Reminder From Pending Order</div>
           <div id="todoQuickRemindersList" class="flex flex-wrap gap-1.5"></div>
         </div>
       </div>
@@ -1338,15 +1338,15 @@
             <div id="profileCustTotals" class="text-[#6B5F63]">Billed: ₹ 0 • Paid: ₹ 0</div>
             <button type="button" id="btnProfileRecalculate" class="text-[#8B1527] hover:underline font-bold flex items-center gap-1">
               <span>↻</span>
-              <span>Recalculate from bills</span>
+              <span>Recalculate From Bills</span>
             </button>
           </div>
         </div>
 
-        <!-- Create New Bill for this Customer -->
+        <!-- Create New Bill For This Customer -->
         <button id="btnProfileNewBill" class="w-full py-3 bg-[#8B1527] hover:bg-[#5E0B19] text-white text-sm font-bold rounded-2xl shadow-sm flex items-center justify-center space-x-2">
           <span>+</span>
-          <span>Create New Bill for this Customer</span>
+          <span>Create New Bill For This Customer</span>
         </button>
 
         <!-- Collapsible Standalone Payments History (collapsed by default) -->
@@ -1410,7 +1410,7 @@
         </div>
 
         <div>
-          <label class="block font-bold text-gray-700 mb-1">Note (optional)</label>
+          <label class="block font-bold text-gray-700 mb-1">Note (Optional)</label>
           <input type="text" id="settleNoteInput" class="w-full border border-gray-300 rounded-xl px-3 py-2 bg-white focus:outline-none focus:ring-1 focus:ring-[#8B1527]" value="" placeholder="Note (optional)" />
         </div>
 
@@ -1452,13 +1452,13 @@
   <div id="unsavedSettingsModal" class="modal-backdrop fixed inset-0 z-[60] flex items-center justify-center p-4 hidden">
     <div class="bg-[#FFFDF9] rounded-2xl shadow-2xl max-w-sm w-full overflow-hidden border border-[#E2D9D0]">
       <div class="p-4 border-b border-gray-200">
-        <h3 class="text-base font-bold text-[#1F1A1C]">Unsaved changes</h3>
+        <h3 class="text-base font-bold text-[#1F1A1C]">Unsaved Changes</h3>
       </div>
       <div class="p-4 text-xs text-gray-700">
         You have modified settings that are not saved yet. Save before leaving?
       </div>
       <div class="p-3 bg-gray-50 border-t border-gray-200 flex flex-wrap justify-end gap-2">
-        <button type="button" id="btnUnsavedKeepEditing" class="px-3.5 py-2 bg-gray-200 text-gray-800 rounded-lg text-xs font-bold text-center">Keep editing</button>
+        <button type="button" id="btnUnsavedKeepEditing" class="px-3.5 py-2 bg-gray-200 text-gray-800 rounded-lg text-xs font-bold text-center">Keep Editing</button>
         <button type="button" id="btnUnsavedDiscard" class="px-3.5 py-2 bg-[#FFF1F2] text-[#C62828] border border-[#C62828]/30 rounded-lg text-xs font-bold text-center">Discard</button>
         <button type="button" id="btnUnsavedSave" class="px-4 py-2 bg-[#8B1527] text-white rounded-lg text-xs font-bold text-center">Save</button>
       </div>
@@ -1583,7 +1583,7 @@
           <div id="rateFormDupWarn" class="hidden text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 mt-1.5"></div>
         </div>
         <div>
-          <label class="block font-bold text-gray-700 mb-1">Category (optional)</label>
+          <label class="block font-bold text-gray-700 mb-1">Category (Optional)</label>
           <input type="text" id="rateFormCategory" class="w-full border border-gray-300 rounded-xl px-3 py-2 text-sm focus:outline-none focus:ring-1 focus:ring-[#8B1527]" placeholder="e.g. Flower, Fruit, Indoor" />
           <div id="rateFormCatChips" class="flex flex-wrap gap-1.5 mt-2"></div>
         </div>
@@ -1669,8 +1669,8 @@
 
         <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="flex items-center gap-1.5">
-            <button type="button" id="btnRateReviewSelectAll" class="px-2.5 py-1 bg-gray-100 hover:bg-gray-200 rounded-md font-bold">Select all</button>
-            <button type="button" id="btnRateReviewSelectNone" class="px-2.5 py-1 bg-gray-100 hover:bg-gray-200 rounded-md font-bold">Select none</button>
+            <button type="button" id="btnRateReviewSelectAll" class="px-2.5 py-1 bg-gray-100 hover:bg-gray-200 rounded-md font-bold">Select All</button>
+            <button type="button" id="btnRateReviewSelectNone" class="px-2.5 py-1 bg-gray-100 hover:bg-gray-200 rounded-md font-bold">Select None</button>
           </div>
           <button type="button" id="btnRateReviewSwapWR" class="px-3 py-1 bg-[#FDF2F4] text-[#8B1527] border border-[#8B1527]/30 rounded-md font-bold hover:bg-[#8B1527] hover:text-white">
             ⇄ Swap W &lt;-&gt; R
@@ -1681,19 +1681,19 @@
           <div class="flex flex-wrap gap-2">
             <label class="flex items-center space-x-1.5 px-3 py-1.5 rounded-full border border-gray-300 cursor-pointer font-semibold">
               <input type="radio" name="rateImportPolicy" value="ADD_NEW_AND_UPDATE_EXISTING" checked class="text-[#8B1527]" />
-              <span>Add new + update existing</span>
+              <span>Add New + Update Existing</span>
             </label>
             <label class="flex items-center space-x-1.5 px-3 py-1.5 rounded-full border border-gray-300 cursor-pointer font-semibold">
               <input type="radio" name="rateImportPolicy" value="ADD_NEW_ONLY" class="text-[#8B1527]" />
-              <span>Add new only</span>
+              <span>Add New Only</span>
             </label>
           </div>
           <details id="rateReviewMoreOptionsWrap" class="text-xs">
-            <summary class="cursor-pointer font-semibold text-[#6B5F63] select-none py-0.5">More options</summary>
+            <summary class="cursor-pointer font-semibold text-[#6B5F63] select-none py-0.5">More Options</summary>
             <div class="pt-1.5">
               <label id="lblReplaceAllRatesPolicy" class="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-full border border-red-200 bg-red-50/70 cursor-pointer font-semibold text-[#C62828]">
                 <input type="radio" name="rateImportPolicy" value="REPLACE_ALL" class="text-[#C62828]" />
-                <span>Replace all plant rates (destructive)</span>
+                <span>Replace All Plant Rates (Destructive)</span>
               </label>
             </div>
           </details>
@@ -1703,10 +1703,10 @@
       <div id="rateImportPreviewList" class="flex-1 overflow-y-auto p-3 space-y-2"></div>
 
       <div class="p-4 bg-white border-t border-gray-200 flex justify-between items-center">
-        <span id="rateImportSelectedCount" class="text-xs font-bold text-[#6B5F63]">0 selected</span>
+        <span id="rateImportSelectedCount" class="text-xs font-bold text-[#6B5F63]">0 Selected</span>
         <div class="flex space-x-2">
           <button class="btn-close-modal px-4 py-2 bg-gray-200 text-gray-700 rounded-lg text-xs font-semibold">Cancel</button>
-          <button id="btnConfirmRateImport" class="px-5 py-2 bg-[#8B1527] hover:bg-[#5E0B19] text-white rounded-lg text-xs font-bold disabled:opacity-40">Save 0 plants</button>
+          <button id="btnConfirmRateImport" class="px-5 py-2 bg-[#8B1527] hover:bg-[#5E0B19] text-white rounded-lg text-xs font-bold disabled:opacity-40">Save 0 Plants</button>
         </div>
       </div>
     </div>
@@ -1732,10 +1732,10 @@
             <span>🖼️ Send As JPEG</span><span class="text-[11px] text-[#6B5F63]">Image</span>
           </button>
           <button type="button" id="btnShareAsPdf" class="w-full py-2.5 px-4 rounded-xl bg-white border border-[#E2D9D0] hover:border-[#8B1527] font-bold text-left flex items-center justify-between">
-            <span>📄 Send As PDF</span><span class="text-[11px] text-[#6B5F63]">A4 Multi-page</span>
+            <span>📄 Send As PDF</span><span class="text-[11px] text-[#6B5F63]">A4 Multi-Page</span>
           </button>
           <button type="button" id="btnSharePrintMemo" class="w-full py-2.5 px-4 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-300 font-bold text-left flex items-center justify-between">
-            <span id="sharePrintMemoLabel">🖨️ Print Memo</span><span class="text-[11px] text-amber-900">Print dialog</span>
+            <span id="sharePrintMemoLabel">🖨️ Print Memo</span><span class="text-[11px] text-amber-900">Print Dialog</span>
           </button>
           <button type="button" id="btnShareTextSummary" class="w-full py-2.5 px-4 rounded-xl bg-white border border-[#E2D9D0] hover:border-[#8B1527] font-bold text-left flex items-center justify-between">
             <span>💬 Share Text Summary</span><span class="text-[11px] text-[#6B5F63]">Copy</span>
@@ -1770,7 +1770,7 @@
             </div>
           </div>
           <div>
-            <label class="block font-bold text-gray-700 mb-1">Payment Note (optional)</label>
+            <label class="block font-bold text-gray-700 mb-1">Payment Note (Optional)</label>
             <input type="text" id="upiQrNoteInput" class="w-full border border-gray-300 rounded-xl px-3 py-1.5 font-semibold text-xs" placeholder="Nursery Payment" />
           </div>
         </div>
@@ -1802,7 +1802,7 @@
         </div>
 
         <details class="text-[11px] text-gray-600 bg-gray-50 border border-gray-200 rounded-xl p-2.5">
-          <summary class="font-bold cursor-pointer text-gray-700">Preview prompt</summary>
+          <summary class="font-bold cursor-pointer text-gray-700">Preview Prompt</summary>
           <pre id="memoPromptPreviewText" class="mt-2 whitespace-pre-wrap font-mono text-[10px] text-gray-700"></pre>
         </details>
 
@@ -1935,7 +1935,7 @@
           <label class="flex items-start gap-2.5 p-3 rounded-xl border border-[#E2D9D0] bg-[#FFFDF9] cursor-pointer hover:border-[#8B1527]">
             <input type="radio" name="firstTimeSyncMode" id="radioFirstTimeUpload" value="UPLOAD_THIS_DEVICE" class="mt-0.5 text-[#8B1527] focus:ring-[#8B1527]" />
             <div>
-              <div class="font-bold text-[#1F1A1C]">Upload this device as starting data</div>
+              <div class="font-bold text-[#1F1A1C]">Upload This Device As Starting Data</div>
               <div class="text-[11px] text-[#6B5F63]">Best on your first/main device. Pushes all local bills, orders, customers, rates &amp; notes to Firebase.</div>
               <div id="firstTimeUploadWarning" class="hidden text-[11px] font-semibold text-amber-800 mt-1"></div>
             </div>
@@ -1943,7 +1943,7 @@
           <label class="flex items-start gap-2.5 p-3 rounded-xl border border-[#E2D9D0] bg-[#FFFDF9] cursor-pointer hover:border-[#8B1527]">
             <input type="radio" name="firstTimeSyncMode" id="radioFirstTimeJoin" value="JOIN" class="mt-0.5 text-[#8B1527] focus:ring-[#8B1527]" checked />
             <div>
-              <div class="font-bold text-[#1F1A1C]">Download &amp; merge with cloud</div>
+              <div class="font-bold text-[#1F1A1C]">Download &amp; Merge With Cloud</div>
               <div class="text-[11px] text-[#6B5F63]">Takes a local safety snapshot first, then safely merges cloud data with this device by ID &amp; newer timestamp.</div>
             </div>
           </label>
@@ -2017,7 +2017,7 @@
   <div id="syncOfflineShareModal" class="hidden fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px] flex items-center justify-center p-4">
     <div class="bg-white rounded-2xl shadow-2xl max-w-md w-full overflow-hidden">
       <div class="bg-amber-700 text-white px-5 py-3 flex justify-between items-center">
-        <h3 class="font-bold text-sm">Number not confirmed yet</h3>
+        <h3 class="font-bold text-sm">Number Not Confirmed Yet</h3>
         <button type="button" class="btn-close-modal text-white/80 hover:text-white text-lg">✕</button>
       </div>
       <div class="p-4 space-y-3 text-xs">
@@ -2027,7 +2027,7 @@
       </div>
       <div class="p-4 bg-gray-50 border-t border-gray-200 flex justify-end gap-2">
         <button type="button" class="btn-close-modal px-4 py-2 bg-gray-200 text-gray-700 rounded-lg text-xs font-semibold">Cancel</button>
-        <button type="button" id="btnOfflineShareAnyway" class="px-4 py-2 bg-[#8B1527] hover:bg-[#5E0B19] text-white rounded-lg text-xs font-bold">Share anyway</button>
+        <button type="button" id="btnOfflineShareAnyway" class="px-4 py-2 bg-[#8B1527] hover:bg-[#5E0B19] text-white rounded-lg text-xs font-bold">Share Anyway</button>
       </div>
     </div>
   </div>
@@ -2114,6 +2114,7 @@
   <script src="js/sync/syncEngine.js"></script>
   <script src="js/sync/firestoreRemoteStore.js"></script>
   <script src="js/sync/syncController.js"></script>
+  <script src="js/uiText.js"></script>
   <script src="js/appearance.js"></script>
   <script src="js/draftStore.js"></script>
   <script src="js/app.js"></script>

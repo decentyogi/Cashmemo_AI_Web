@@ -969,10 +969,10 @@
 
     if ($('#editorPrevDuesWrap')) $('#editorPrevDuesWrap').classList.toggle('hidden', isOrder);
     if ($('#calcPrevDuesRow')) $('#calcPrevDuesRow').classList.toggle('hidden', isOrder);
-    if ($('#editorPaidLabel')) $('#editorPaidLabel').textContent = isOrder ? 'Advance Paid (optional)' : 'Paid (blank = full)';
+    if ($('#editorPaidLabel')) $('#editorPaidLabel').textContent = isOrder ? 'Advance Paid (Optional)' : 'Paid (Blank = Full)';
     if ($('#editorPaidAmount')) $('#editorPaidAmount').placeholder = isOrder ? '0' : 'Full';
     if ($('#editorDueNoteLabel')) {
-      $('#editorDueNoteLabel').textContent = isOrder ? 'Order Note (optional)' : 'Settlement Note (e.g. Carry Forward, Paid Online)';
+      $('#editorDueNoteLabel').textContent = isOrder ? 'Order Note (Optional)' : 'Settlement Note (e.g. Carry Forward, Paid Online)';
     }
     if ($('#editorDueNote')) $('#editorDueNote').placeholder = isOrder ? '' : 'Carry Forward';
     if ($('#calcTotalLabel')) $('#calcTotalLabel').textContent = isOrder ? 'Order Total:' : 'Total Payable (कुल देय):';
@@ -3256,7 +3256,7 @@
     const btn = $('#btnConfirmRateImport');
     if (btn) {
       btn.disabled = res.selectedCount === 0;
-      btn.textContent = `Save ${res.selectedCount} plants`;
+      btn.textContent = `Save ${res.selectedCount} Plants`;
     }
 
     const rowCards = document.querySelectorAll('#rateImportPreviewList .rate-review-row-card');
@@ -3508,10 +3508,10 @@
     const metaUi = state.syncUiState?.billMetaById?.[String(memo.id)];
     const badge = metaUi?.badge || 'SYNCED';
     if (badge === 'DUPLICATE') {
-      return `<button type="button" data-conflict-bill-id="${escapeHtml(memo.id)}" class="btn-hist-resolve-conflict px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#FFF1F2] text-[#C62828] border border-red-200 hover:bg-red-100 shrink-0" title="Resolve duplicate bill number">Duplicate number</button>`;
+      return `<button type="button" data-conflict-bill-id="${escapeHtml(memo.id)}" class="btn-hist-resolve-conflict px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#FFF1F2] text-[#C62828] border border-red-200 hover:bg-red-100 shrink-0" title="Resolve duplicate bill number">Duplicate Number</button>`;
     }
     if (badge === 'PENDING') {
-      return `<span class="history-sync-slot px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900 shrink-0">Pending sync</span>`;
+      return `<span class="history-sync-slot px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900 shrink-0">Pending Sync</span>`;
     }
     return `<span class="history-sync-slot px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#E6F4EA] text-[#1B6B3A] shrink-0">Synced</span>`;
   }
@@ -4625,7 +4625,7 @@
     const btnSignIn = $('#btnCentralSyncSignIn');
     if (btnSignIn) {
       btnSignIn.disabled = Boolean(ui.isSigningIn);
-      btnSignIn.textContent = ui.isSigningIn ? 'Signing in…' : 'Sign in & connect';
+      btnSignIn.textContent = ui.isSigningIn ? 'Signing In…' : 'Sign In & Connect';
     }
 
     if (isSignedIn) {
@@ -4642,7 +4642,7 @@
       const btnNow = $('#btnCentralSyncNow');
       if (btnNow) {
         btnNow.disabled = Boolean(ui.isManualSyncing || ui.connection === 'OFFLINE');
-        btnNow.textContent = ui.isManualSyncing ? 'Syncing…' : 'Sync now';
+        btnNow.textContent = ui.isManualSyncing ? 'Syncing…' : 'Sync Now';
       }
     }
 
@@ -4728,7 +4728,7 @@
     const btnConfirm = $('#btnConfirmFirstTimeSync');
     if (btnConfirm) {
       btnConfirm.disabled = Boolean(ui.isLoadingDryRun || ui.isRunningFirstTime || !ui.dryRun);
-      btnConfirm.textContent = ui.isRunningFirstTime ? 'Starting sync…' : 'Confirm & Start Sync';
+      btnConfirm.textContent = ui.isRunningFirstTime ? 'Starting Sync…' : 'Confirm & Start Sync';
     }
   }
 
@@ -4759,8 +4759,8 @@
         <div class="text-[11px] text-[#1F1A1C]">${escapeHtml(c.customerName || 'Walk-in Customer')} • ${escapeHtml(c.date || '')}</div>
         <div class="text-[11px] text-[#C62828] font-medium">${escapeHtml(otherNote)}</div>
         <div class="flex items-center justify-end gap-2 pt-1">
-          <button type="button" class="btn-conflict-keep px-2.5 py-1 rounded-lg border border-gray-300 bg-white hover:bg-gray-50 text-gray-700 font-semibold text-[11px]">Keep as is</button>
-          <button type="button" class="btn-conflict-choose px-3 py-1 rounded-lg bg-[#8B1527] hover:bg-[#5E0B19] text-white font-bold text-[11px]">Choose new number</button>
+          <button type="button" class="btn-conflict-keep px-2.5 py-1 rounded-lg border border-gray-300 bg-white hover:bg-gray-50 text-gray-700 font-semibold text-[11px]">Keep As Is</button>
+          <button type="button" class="btn-conflict-choose px-3 py-1 rounded-lg bg-[#8B1527] hover:bg-[#5E0B19] text-white font-bold text-[11px]">Choose New Number</button>
         </div>
       `;
       card.querySelector('.btn-conflict-keep').addEventListener('click', () => {
@@ -4889,7 +4889,7 @@
       $('#btnRemoteBannerLoad').classList.toggle('hidden', isDeleted);
     }
     if ($('#btnRemoteBannerKeepMine')) {
-      $('#btnRemoteBannerKeepMine').textContent = isDeleted ? 'Keep my copy' : 'Keep mine';
+      $('#btnRemoteBannerKeepMine').textContent = isDeleted ? 'Keep My Copy' : 'Keep Mine';
     }
   }
 

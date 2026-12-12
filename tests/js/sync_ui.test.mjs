@@ -17,7 +17,7 @@ test('Default Central Sync UI state is OFF and empty', () => {
   const ui = UiHelpers.createDefaultCentralSyncUiState();
   assert.equal(ui.syncEnabled, false);
   assert.equal(ui.status.kind, 'OFF');
-  assert.equal(UiHelpers.resolveSectionSummary(ui), 'Off — local device only');
+  assert.equal(UiHelpers.resolveSectionSummary(ui), 'Off — Local Device Only');
   assert.equal(UiHelpers.resolveChipSpec(ui).visible, false);
 });
 
@@ -43,7 +43,7 @@ test('Sync status chip and settings summary reflect online/offline/syncing/atten
   assert.equal(UiHelpers.resolvePlainStatusLine(offline), 'Offline — changes saved safely on this device');
 
   const signedOut = { ...base, auth: { kind: 'SIGNED_OUT', email: '' } };
-  assert.equal(UiHelpers.resolveSectionSummary(signedOut), 'On — sign in required');
+  assert.equal(UiHelpers.resolveSectionSummary(signedOut), 'On — Sign In Required');
 });
 
 test('parseFirebaseConfig accepts JSON and Firebase Console JS snippets cleanly', () => {
