@@ -756,6 +756,56 @@
       </button>
     </div>
 
+    <!-- 0. Device-local Appearance (Top card, collapsed at first) -->
+    <div id="settingsSecAppearance" class="bg-white rounded-xl shadow-sm border border-[#E2D9D0] overflow-hidden">
+      <button type="button" data-sec="appearance" class="settings-sec-toggle w-full px-4 py-3 bg-[#FFFDF9] flex items-center justify-between text-left border-b border-gray-100">
+        <div>
+          <div class="text-sm font-black text-[#1F1A1C]">Appearance</div>
+          <div id="appearanceSecSummary" class="text-[11px] text-[#6B5F63]">100% • Default (System)</div>
+        </div>
+        <span class="settings-sec-chevron text-xs font-black text-gray-500">▸</span>
+      </button>
+      <div id="secAppearanceBody" class="settings-sec-body p-4 space-y-3 text-xs hidden">
+        <div class="rounded-lg bg-[#E6F4EA] border border-[#1B6B3A]/25 px-3 py-2 flex items-center gap-2 text-[#1B6B3A] font-semibold text-[11px]">
+          <span aria-hidden="true">ℹ</span>
+          <span>Applies to this app only.</span>
+        </div>
+
+        <div class="rounded-xl bg-[#F8F5F0] border border-[#E2D9D0] p-3 space-y-2.5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div id="appearanceCustomSizeLabel" class="font-bold text-[#1F1A1C] text-xs">Custom Size: 100%</div>
+              <div id="appearanceScaleModeNote" class="text-[11px] text-[#6B5F63]">Follow Browser (100%)</div>
+            </div>
+            <div class="flex items-center gap-1.5">
+              <button type="button" id="btnAppearanceFollowBrowser" class="px-2.5 py-1.5 rounded-full border border-gray-300 bg-white text-[11px] font-bold text-gray-700 hover:bg-gray-100 min-h-[36px]">
+                Follow Browser
+              </button>
+              <button type="button" id="btnAppearanceScaleDown" class="w-11 h-11 rounded-full border border-gray-300 bg-white hover:bg-gray-100 font-black text-base text-[#1F1A1C] flex items-center justify-center disabled:opacity-40" aria-label="Decrease Text Size" title="Decrease Text Size">
+                −
+              </button>
+              <button type="button" id="btnAppearanceScaleUp" class="w-11 h-11 rounded-full border border-gray-300 bg-white hover:bg-gray-100 font-black text-base text-[#1F1A1C] flex items-center justify-center disabled:opacity-40" aria-label="Increase Text Size" title="Increase Text Size">
+                +
+              </button>
+            </div>
+          </div>
+          <input type="range" id="appearanceScaleSlider" min="0.80" max="2.00" step="0.05" value="1.00" class="w-full accent-[#8B1527] cursor-pointer" aria-label="Custom Size Slider" />
+        </div>
+
+        <button type="button" id="btnOpenFontPicker" class="w-full min-h-[48px] px-3 py-2.5 rounded-xl bg-[#F8F5F0] border border-[#E2D9D0] hover:border-[#8B1527]/50 flex items-center justify-between gap-3 text-left transition-colors">
+          <span class="font-semibold text-[#1F1A1C] text-xs">Font</span>
+          <span class="flex items-center gap-1.5 min-w-0">
+            <span id="appearanceFontSummary" class="font-bold text-[#8B1527] truncate">Default (System)</span>
+            <span class="text-[#6B5F63] text-sm font-bold" aria-hidden="true">›</span>
+          </span>
+        </button>
+
+        <button type="button" id="btnAppearanceResetDefault" class="w-full min-h-[40px] px-3.5 py-2 rounded-full border border-gray-300 bg-white hover:bg-gray-50 text-xs font-bold text-[#1F1A1C] disabled:opacity-40 disabled:cursor-default">
+          ↻ Reset To Default
+        </button>
+      </div>
+    </div>
+
     <!-- 1. Shop & bill (OPEN at first) -->
     <div class="bg-white rounded-xl shadow-sm border border-[#E2D9D0] overflow-hidden">
       <button type="button" data-sec="shop" class="settings-sec-toggle w-full px-4 py-3 bg-[#FFFDF9] flex items-center justify-between text-left border-b border-gray-100">
@@ -1985,6 +2035,60 @@
   <!-- Toast Notification Container -->
   <div id="toastContainer"></div>
 
+  <!-- 17. DEVICE-LOCAL APPEARANCE: CHOOSE FONT MODAL -->
+  <div id="fontPickerModal" class="modal-backdrop fixed inset-0 z-[65] flex items-center justify-center p-4 hidden">
+    <div class="bg-[#F8F5F0] rounded-2xl shadow-2xl max-w-lg w-full max-h-[90vh] flex flex-col overflow-hidden border border-[#E2D9D0]">
+      <div class="px-4 py-3 bg-[#FFFDF9] border-b border-[#E2D9D0] flex items-center justify-between shrink-0">
+        <h3 class="text-base font-bold text-[#1F1A1C]">Choose Font</h3>
+        <button type="button" class="btn-close-modal p-1.5 rounded-lg text-gray-600 hover:bg-gray-100 text-lg leading-none" aria-label="Close">✕</button>
+      </div>
+
+      <div class="px-4 pt-3 pb-2 bg-[#FFFDF9] border-b border-[#E2D9D0] space-y-2.5 shrink-0">
+        <div class="rounded-xl bg-[#FDF2F4]/65 border border-[#8B1527]/25 px-3 py-2 space-y-0.5">
+          <div class="text-[10px] font-bold uppercase tracking-wider text-[#8B1527]">Live Hindi &amp; English Sample</div>
+          <div id="fontPickerLiveSample" class="text-sm font-semibold text-[#1F1A1C] leading-snug">
+            विशाल नर्सरी • Vishal Nursery — ₹ 1,250.00
+          </div>
+        </div>
+        <input type="search" id="fontPickerSearchInput" class="w-full text-xs border border-gray-300 rounded-xl px-3 py-2 bg-white focus:outline-none focus:ring-1 focus:ring-[#8B1527]" placeholder="Search fonts..." />
+        <div id="fontPickerFilterRow" class="flex flex-wrap gap-1.5 text-xs">
+          <button type="button" data-filter="ALL" class="font-filter-chip px-3 py-1 rounded-full font-bold bg-[#8B1527] text-white">All</button>
+          <button type="button" data-filter="HINDI" class="font-filter-chip px-3 py-1 rounded-full font-semibold bg-white text-gray-700 border border-gray-300">Hindi</button>
+          <button type="button" data-filter="SANS_SERIF" class="font-filter-chip px-3 py-1 rounded-full font-semibold bg-white text-gray-700 border border-gray-300">Sans Serif</button>
+          <button type="button" data-filter="SERIF" class="font-filter-chip px-3 py-1 rounded-full font-semibold bg-white text-gray-700 border border-gray-300">Serif</button>
+        </div>
+      </div>
+
+      <div class="p-3 overflow-y-auto space-y-2.5 flex-1">
+        <!-- Custom Font File Card -->
+        <div id="fontPickerCustomCard" class="rounded-xl bg-[#FFFDF9] border border-[#E2D9D0] p-3 space-y-2 text-xs">
+          <div class="flex items-start justify-between gap-2">
+            <div class="min-w-0 flex-1">
+              <div class="font-bold text-sm text-[#1F1A1C]">Custom Font File…</div>
+              <div id="fontPickerCustomSubtitle" class="text-[11px] text-[#6B5F63] truncate">Import a .ttf, .otf, or .woff2 font file from storage</div>
+            </div>
+            <span id="fontPickerCustomSelectedBadge" class="hidden text-[#8B1527] font-bold text-sm" aria-label="Selected">✓</span>
+          </div>
+          <div id="fontPickerCustomDevanagariWarn" class="hidden rounded-md bg-amber-100 text-amber-900 px-2.5 py-1 text-[11px] font-semibold">
+            Hindi letters will use the default font
+          </div>
+          <input type="file" id="customFontFileInput" accept=".ttf,.otf,.woff2,.woff,font/ttf,font/otf,font/woff2" class="hidden" />
+          <div class="flex flex-wrap items-center gap-2 pt-0.5">
+            <button type="button" id="btnPickCustomFont" class="px-3 py-1.5 rounded-full border border-gray-300 bg-white hover:bg-gray-50 font-semibold text-[#1F1A1C] text-[11px]">
+              Choose File
+            </button>
+            <button type="button" id="btnRemoveCustomFont" class="hidden px-2.5 py-1.5 text-[11px] font-bold text-[#C62828] hover:underline">
+              Remove Custom Font
+            </button>
+          </div>
+        </div>
+
+        <div class="text-xs font-bold text-[#8B1527] pt-1">Included</div>
+        <div id="fontPickerIncludedList" class="space-y-2"></div>
+      </div>
+    </div>
+  </div>
+
   <!-- Scripts -->
   <script src="js/qrcode.min.js"></script>
   <script src="js/numberToWords.js"></script>
@@ -2010,6 +2114,7 @@
   <script src="js/sync/syncEngine.js"></script>
   <script src="js/sync/firestoreRemoteStore.js"></script>
   <script src="js/sync/syncController.js"></script>
+  <script src="js/appearance.js"></script>
   <script src="js/draftStore.js"></script>
   <script src="js/app.js"></script>
 

@@ -17,6 +17,7 @@
   const SyncModels = window.CashmemoSyncModels;
   const SyncUiHelpers = window.CashmemoSyncUiHelpers;
   const DraftStore = window.CashmemoDraftStore;
+  const Appearance = window.CashmemoAppearance;
 
   // =========================================================================
   // Application State
@@ -99,7 +100,8 @@
     customerFormBaseline: null,
     plantRateFormBaseline: null,
     settleDueBaseline: null,
-    todoEditorBaseline: null
+    todoEditorBaseline: null,
+    fontFilterKey: 'ALL'
   };
 
   let confirmCallback = null;
@@ -549,7 +551,8 @@
       'customerFormModal',
       'customerProfileModal',
       'backupModal',
-      'shortcutsModal'
+      'shortcutsModal',
+      'fontPickerModal'
     ];
     for (const id of order) {
       const el = document.getElementById(id);
@@ -4405,6 +4408,7 @@
   // Central Sync UI Helpers & Controllers
   // =========================================================================
   const SETTINGS_SECTION_BODIES = {
+    appearance: 'secAppearanceBody',
     shop: 'secShopBody',
     upi: 'secUpiBody',
     centralSync: 'secCentralSyncBody',
@@ -4412,6 +4416,149 @@
     server: 'secServerBody',
     backup: 'secBackupBody'
   };
+
+  async function renderAppearanceSection() {
+    if (!Appearance) return;
+    const ap = Appearance.load();
+    const activePercent = Appearance.effectiveScalePercent(ap, 1.0);
+    const sliderScale = Appearance.initialSliderScale(ap, 1.0);
+    const sliderPercent = Math.round(sliderScale * 100);
+    const fontName = Appearance.resolvedFontName(ap);
+    const isFollowBrowser = ap.scaleOverride === null || ap.scaleOverride === undefined;
+    const isModified = ap.scaleOverride !== null || ap.fontId !== Appearance.FONTS.SYSTEM_DEFAULT_ID;
+
+    if ($('#appearanceSecSummary')) {
+      $('#appearanceSecSummary').textContent = `${activePercent}% • ${fontName}`;
+    }
+    if ($('#appearanceCustomSizeLabel')) {
+      $('#appearanceCustomSizeLabel').textContent = `Custom Size: ${sliderPercent}%`;
+    }
+    if ($('#appearanceScaleModeNote')) {
+      $('#appearanceScaleModeNote').textContent = isFollowBrowser ? `Follow Browser (${activePercent}%)` : 'Custom scale active on this browser';
+    }
+    if ($('#appearanceScaleSlider')) {
+      $('#appearanceScaleSlider').value = sliderScale.toFixed(2);
+    }
+    if ($('#btnAppearanceFollowBrowser')) {
+      $('#btnAppearanceFollowBrowser').className = isFollowBrowser
+        ? 'px-2.5 py-1.5 rounded-full border border-[#8B1527] bg-[#8B1527] text-white text-[11px] font-bold min-h-[36px]'
+        : 'px-2.5 py-1.5 rounded-full border border-gray-300 bg-white text-[11px] font-bold text-gray-700 hover:bg-gray-100 min-h-[36px]';
+    }
+    if ($('#btnAppearanceScaleDown')) {
+      $('#btnAppearanceScaleDown').disabled = sliderScale <= Appearance.MIN_SCALE + 0.001;
+    }
+    if ($('#btnAppearanceScaleUp')) {
+      $('#btnAppearanceScaleUp').disabled = sliderScale >= Appearance.MAX_SCALE - 0.001;
+    }
+    const fontSumEl = $('#appearanceFontSummary');
+    if (fontSumEl) {
+      fontSumEl.textContent = fontName;
+      if (ap.fontId === Appearance.FONTS.CUSTOM_ID) {
+        fontSumEl.style.fontFamily = "'UI_CustomFont', sans-serif";
+      } else {
+        const b = Appearance.findBundled(ap.fontId);
+        fontSumEl.style.fontFamily = b && b.cssFamily ? b.cssFamily : '';
+      }
+    }
+    if ($('#btnAppearanceResetDefault')) {
+      $('#btnAppearanceResetDefault').disabled = !isModified;
+    }
+  }
+
+  async function renderFontPickerList() {
+    if (!Appearance) return;
+    Appearance.ensureUiFontsStylesheetLoaded();
+    const ap = Appearance.load();
+    const q = String($('#fontPickerSearchInput')?.value || '').trim().toLowerCase();
+    const filterKey = state.fontFilterKey || 'ALL';
+    const customStatus = await Appearance.getCustomFontStatus();
+
+    document.querySelectorAll('.font-filter-chip').forEach(btn => {
+      const active = (btn.dataset.filter || 'ALL') === filterKey;
+      btn.className = active
+        ? 'font-filter-chip px-3 py-1 rounded-full font-bold bg-[#8B1527] text-white'
+        : 'font-filter-chip px-3 py-1 rounded-full font-semibold bg-white text-gray-700 border border-gray-300';
+    });
+
+    const sampleEl = $('#fontPickerLiveSample');
+    if (sampleEl) {
+      if (ap.fontId === Appearance.FONTS.CUSTOM_ID) {
+        sampleEl.style.fontFamily = "'UI_CustomFont', sans-serif";
+      } else {
+        const b = Appearance.findBundled(ap.fontId);
+        sampleEl.style.fontFamily = b && b.cssFamily ? b.cssFamily : '';
+      }
+    }
+
+    const customCard = $('#fontPickerCustomCard');
+    const hasCustom = Boolean(customStatus.exists && customStatus.fileName);
+    const customSelected = hasCustom && ap.fontId === Appearance.FONTS.CUSTOM_ID;
+    const showCustom = (filterKey === 'ALL' || (filterKey === 'HINDI' && hasCustom && customStatus.hasDevanagari)) &&
+      (!q || 'custom'.includes(q) || String(customStatus.fileName || '').toLowerCase().includes(q));
+    if (customCard) {
+      customCard.classList.toggle('hidden', !showCustom);
+      customCard.classList.toggle('border-[#8B1527]', customSelected);
+      customCard.classList.toggle('bg-[#FDF2F4]/60', customSelected);
+      customCard.classList.toggle('border-[#E2D9D0]', !customSelected);
+      customCard.classList.toggle('bg-[#FFFDF9]', !customSelected);
+    }
+    if ($('#fontPickerCustomSubtitle')) {
+      $('#fontPickerCustomSubtitle').textContent = hasCustom
+        ? customStatus.fileName
+        : 'Import a .ttf, .otf, or .woff2 font file from storage';
+    }
+    $('#fontPickerCustomSelectedBadge')?.classList.toggle('hidden', !customSelected);
+    $('#fontPickerCustomDevanagariWarn')?.classList.toggle('hidden', !(hasCustom && !customStatus.hasDevanagari));
+    if ($('#btnPickCustomFont')) {
+      $('#btnPickCustomFont').textContent = hasCustom ? 'Change File' : 'Choose File';
+    }
+    $('#btnRemoveCustomFont')?.classList.toggle('hidden', !hasCustom);
+
+    const listEl = $('#fontPickerIncludedList');
+    if (!listEl) return;
+    listEl.innerHTML = '';
+    const rows = Appearance.filterIncludedFonts(q, filterKey);
+    if (rows.length === 0 && !showCustom) {
+      listEl.innerHTML = '<div class="text-center text-xs text-[#6B5F63] py-6">No matching fonts found.</div>';
+      return;
+    }
+    rows.forEach(info => {
+      const selected = ap.fontId === info.id;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = selected
+        ? 'w-full text-left rounded-xl border border-[#8B1527] bg-[#FDF2F4]/60 px-3 py-2.5 flex items-center justify-between gap-2 transition-colors'
+        : 'w-full text-left rounded-xl border border-[#E2D9D0] bg-[#FFFDF9] hover:border-[#8B1527]/40 px-3 py-2.5 flex items-center justify-between gap-2 transition-colors';
+      const familyAttr = info.cssFamily ? `style="font-family: ${escapeHtml(info.cssFamily)}"` : '';
+      btn.innerHTML = `
+        <div class="min-w-0 flex-1 space-y-0.5">
+          <div class="font-bold text-sm ${selected ? 'text-[#8B1527]' : 'text-[#1F1A1C]'} truncate" ${familyAttr}>${escapeHtml(info.family)}</div>
+          <div class="flex flex-wrap items-center gap-1.5 text-[11px] text-[#6B5F63]">
+            <span>${escapeHtml(info.category)}</span>
+            ${info.hasDevanagari ? '<span class="px-1.5 py-0.2 rounded bg-[#E6F4EA] text-[#1B6B3A] font-bold">Hindi</span>' : ''}
+            <span>• ${escapeHtml(info.sizeLabel)} • ${escapeHtml(info.license)}</span>
+          </div>
+          <div class="text-[11px] text-[#1F1A1C]/80 truncate" ${familyAttr}>विशाल नर्सरी • Sample 123</div>
+        </div>
+        ${selected ? '<span class="text-[#8B1527] font-bold text-base shrink-0" aria-label="Selected">✓</span>' : ''}
+      `;
+      btn.addEventListener('click', async () => {
+        await Appearance.selectFont(info.id);
+        renderAppearanceSection();
+        renderFontPickerList();
+        syncStickyHeaderOffset();
+      });
+      listEl.appendChild(btn);
+    });
+  }
+
+  function openFontPickerModal() {
+    if (!Appearance) return;
+    state.fontFilterKey = 'ALL';
+    if ($('#fontPickerSearchInput')) $('#fontPickerSearchInput').value = '';
+    openModal('fontPickerModal');
+    renderFontPickerList();
+  }
 
   let takenNumberHintTimer = null;
   let wasFirstTimeModalOpen = false;
@@ -4882,6 +5029,7 @@
       state.isRestoringDrafts = prevRestoring;
     }
     renderSettingsDraftRestoredChip();
+    renderAppearanceSection();
     refreshSettingsServerInfo();
     renderCentralSyncSettingsSection();
   }
@@ -6534,6 +6682,86 @@
       });
     });
 
+    // Device-local Appearance controls & Font Picker Modal
+    $('#appearanceScaleSlider')?.addEventListener('input', async (e) => {
+      if (!Appearance) return;
+      await Appearance.setCustomScale(parseFloat(e.target.value));
+      renderAppearanceSection();
+      syncStickyHeaderOffset();
+    });
+    $('#btnAppearanceScaleDown')?.addEventListener('click', async () => {
+      if (!Appearance) return;
+      const ap = Appearance.load();
+      const curSlider = Appearance.initialSliderScale(ap, 1.0);
+      await Appearance.setCustomScale(Appearance.stepCustomScale(curSlider, -1));
+      renderAppearanceSection();
+      syncStickyHeaderOffset();
+    });
+    $('#btnAppearanceScaleUp')?.addEventListener('click', async () => {
+      if (!Appearance) return;
+      const ap = Appearance.load();
+      const curSlider = Appearance.initialSliderScale(ap, 1.0);
+      await Appearance.setCustomScale(Appearance.stepCustomScale(curSlider, +1));
+      renderAppearanceSection();
+      syncStickyHeaderOffset();
+    });
+    $('#btnAppearanceFollowBrowser')?.addEventListener('click', async () => {
+      if (!Appearance) return;
+      await Appearance.setFollowBrowserScale();
+      renderAppearanceSection();
+      syncStickyHeaderOffset();
+    });
+    $('#btnOpenFontPicker')?.addEventListener('click', openFontPickerModal);
+    $('#btnAppearanceResetDefault')?.addEventListener('click', async () => {
+      if (!Appearance) return;
+      await Appearance.resetToDefault();
+      renderAppearanceSection();
+      syncStickyHeaderOffset();
+      showToast('Appearance reset to default', 'info');
+    });
+    $('#fontPickerSearchInput')?.addEventListener('input', renderFontPickerList);
+    document.querySelectorAll('.font-filter-chip').forEach(btn => {
+      btn.addEventListener('click', () => {
+        state.fontFilterKey = btn.dataset.filter || 'ALL';
+        renderFontPickerList();
+      });
+    });
+    $('#fontPickerCustomCard')?.addEventListener('click', async (e) => {
+      if (e.target.closest('#btnPickCustomFont') || e.target.closest('#btnRemoveCustomFont')) return;
+      if (!Appearance) return;
+      const res = await Appearance.selectFont(Appearance.FONTS.CUSTOM_ID);
+      if (res.needsFilePick) {
+        $('#customFontFileInput')?.click();
+      } else {
+        renderAppearanceSection();
+        renderFontPickerList();
+        syncStickyHeaderOffset();
+      }
+    });
+    $('#btnPickCustomFont')?.addEventListener('click', () => $('#customFontFileInput')?.click());
+    $('#customFontFileInput')?.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file || !Appearance) return;
+      const res = await Appearance.importCustomFontFile(file);
+      if (!res.ok) {
+        showToast(res.error || 'Could not load that font file.', 'error');
+        return;
+      }
+      renderAppearanceSection();
+      renderFontPickerList();
+      syncStickyHeaderOffset();
+      showToast(`Applied custom font "${file.name}"`, 'success');
+    });
+    $('#btnRemoveCustomFont')?.addEventListener('click', async () => {
+      if (!Appearance) return;
+      await Appearance.removeCustomFont();
+      renderAppearanceSection();
+      renderFontPickerList();
+      syncStickyHeaderOffset();
+      showToast('Custom font removed', 'info');
+    });
+
     // Central Sync (Firebase) Navbar Chip, Settings Controls & Modals
     $('#syncStatusChip')?.addEventListener('click', () => {
       switchView('settings');
@@ -7149,6 +7377,9 @@
     try {
       window.history.replaceState({ view: 'review', ledgerTab: 'customers' }, '', '#review');
     } catch (_e) {}
+    if (Appearance) {
+      await Appearance.applyToDocument();
+    }
     DB.onConnectionStatusChange(updateConnectionChip);
     bindEvents();
     const flushAllDrafts = () => {
