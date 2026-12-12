@@ -4535,13 +4535,14 @@
     }
   }
 
+  let fontPickerRenderSeq = 0;
   async function renderFontPickerList() {
     if (!Appearance) return;
+    const seq = ++fontPickerRenderSeq;
     Appearance.ensureUiFontsStylesheetLoaded();
     const ap = Appearance.load();
     const q = String($('#fontPickerSearchInput')?.value || '').trim().toLowerCase();
     const filterKey = state.fontFilterKey || 'ALL';
-    const customStatus = await Appearance.getCustomFontStatus();
 
     document.querySelectorAll('.font-filter-chip').forEach(btn => {
       const active = (btn.dataset.filter || 'ALL') === filterKey;
@@ -4559,6 +4560,48 @@
         sampleEl.style.fontFamily = b && b.cssFamily ? b.cssFamily : '';
       }
     }
+
+    const listEl = $('#fontPickerIncludedList');
+    const rows = Appearance.filterIncludedFonts(q, filterKey);
+    if (listEl) {
+      listEl.innerHTML = '';
+      if (rows.length === 0) {
+        listEl.innerHTML = '<div class="text-center text-xs text-[#6B5F63] py-6">No matching fonts found.</div>';
+      } else {
+        rows.forEach(info => {
+          const selected = ap.fontId === info.id;
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.dataset.fontId = info.id;
+          btn.className = selected
+            ? 'w-full text-left rounded-xl border border-[#8B1527] bg-[#FDF2F4]/60 px-3 py-2.5 flex items-center justify-between gap-2 transition-colors'
+            : 'w-full text-left rounded-xl border border-[#E2D9D0] bg-[#FFFDF9] hover:border-[#8B1527]/40 px-3 py-2.5 flex items-center justify-between gap-2 transition-colors';
+          const familyAttr = info.cssFamily ? `style="font-family: ${escapeHtml(info.cssFamily)}"` : '';
+          btn.innerHTML = `
+            <div class="min-w-0 flex-1 space-y-0.5">
+              <div class="font-bold text-sm ${selected ? 'text-[#8B1527]' : 'text-[#1F1A1C]'} truncate" ${familyAttr}>${escapeHtml(info.family)}</div>
+              <div class="flex flex-wrap items-center gap-1.5 text-[11px] text-[#6B5F63]">
+                <span>${escapeHtml(info.category)}</span>
+                ${info.hasDevanagari ? '<span class="px-1.5 py-0.2 rounded bg-[#E6F4EA] text-[#1B6B3A] font-bold">Hindi</span>' : ''}
+                <span>• ${escapeHtml(info.sizeLabel)} • ${escapeHtml(info.license)}</span>
+              </div>
+              <div class="text-[11px] text-[#1F1A1C]/80 truncate" ${familyAttr}>विशाल नर्सरी • Sample 123</div>
+            </div>
+            ${selected ? '<span class="text-[#8B1527] font-bold text-base shrink-0" aria-label="Selected">✓</span>' : ''}
+          `;
+          btn.addEventListener('click', async () => {
+            await Appearance.selectFont(info.id);
+            renderAppearanceSection();
+            renderFontPickerList();
+            syncStickyHeaderOffset();
+          });
+          listEl.appendChild(btn);
+        });
+      }
+    }
+
+    const customStatus = await Appearance.getCustomFontStatus();
+    if (seq !== fontPickerRenderSeq) return;
 
     const customCard = $('#fontPickerCustomCard');
     const hasCustom = Boolean(customStatus.exists && customStatus.fileName);
@@ -4583,43 +4626,6 @@
       $('#btnPickCustomFont').textContent = hasCustom ? 'Change File' : 'Choose File';
     }
     $('#btnRemoveCustomFont')?.classList.toggle('hidden', !hasCustom);
-
-    const listEl = $('#fontPickerIncludedList');
-    if (!listEl) return;
-    listEl.innerHTML = '';
-    const rows = Appearance.filterIncludedFonts(q, filterKey);
-    if (rows.length === 0 && !showCustom) {
-      listEl.innerHTML = '<div class="text-center text-xs text-[#6B5F63] py-6">No matching fonts found.</div>';
-      return;
-    }
-    rows.forEach(info => {
-      const selected = ap.fontId === info.id;
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = selected
-        ? 'w-full text-left rounded-xl border border-[#8B1527] bg-[#FDF2F4]/60 px-3 py-2.5 flex items-center justify-between gap-2 transition-colors'
-        : 'w-full text-left rounded-xl border border-[#E2D9D0] bg-[#FFFDF9] hover:border-[#8B1527]/40 px-3 py-2.5 flex items-center justify-between gap-2 transition-colors';
-      const familyAttr = info.cssFamily ? `style="font-family: ${escapeHtml(info.cssFamily)}"` : '';
-      btn.innerHTML = `
-        <div class="min-w-0 flex-1 space-y-0.5">
-          <div class="font-bold text-sm ${selected ? 'text-[#8B1527]' : 'text-[#1F1A1C]'} truncate" ${familyAttr}>${escapeHtml(info.family)}</div>
-          <div class="flex flex-wrap items-center gap-1.5 text-[11px] text-[#6B5F63]">
-            <span>${escapeHtml(info.category)}</span>
-            ${info.hasDevanagari ? '<span class="px-1.5 py-0.2 rounded bg-[#E6F4EA] text-[#1B6B3A] font-bold">Hindi</span>' : ''}
-            <span>• ${escapeHtml(info.sizeLabel)} • ${escapeHtml(info.license)}</span>
-          </div>
-          <div class="text-[11px] text-[#1F1A1C]/80 truncate" ${familyAttr}>विशाल नर्सरी • Sample 123</div>
-        </div>
-        ${selected ? '<span class="text-[#8B1527] font-bold text-base shrink-0" aria-label="Selected">✓</span>' : ''}
-      `;
-      btn.addEventListener('click', async () => {
-        await Appearance.selectFont(info.id);
-        renderAppearanceSection();
-        renderFontPickerList();
-        syncStickyHeaderOffset();
-      });
-      listEl.appendChild(btn);
-    });
   }
 
   function openFontPickerModal() {

@@ -27,7 +27,7 @@ Offline-capable web billing, Order Memo management, Payments-ledger reconciliati
 - **Sales / Orders Tabs & Swipe Pager:**
   - **Sales:** `Today`, `This Month`, `Collected`, and `Due` KPIs (excluding carried-forward `previousDues`), status chips (`All`, `Due`, `Paid`), search across memo #, customer, date, and line items, calendar date filter, and collapsed-by-default `Sales on dd/MM/yyyy` date groups.
   - **Orders:** `Pending Orders` and `Overdue` KPIs, status filters (`All`, `Pending`, `Delivered`, `Cancelled`), overdue highlighting, and quick **Deliver ->** action.
-- **Offline Slip Rendering & Export:** Classic Nursery Bill and Modern Receipt layouts for HTML preview, `@media print`, multi-page Canvas JPEG export (`js/billRenderer.js`), pure-JS A4 PDF export (`js/pdfWriter.js`), text summary sharing, and UPI QR dialogs (`js/qrcode.min.js`) honoring `settings.upiDefaultNote`.
+- **Unified Canvas Slip Renderer & Exports (`BillDocumentRenderer`):** One offline Canvas renderer (`js/billRenderer.js`, fixed 1800×2546 logical pages using vendored `BillSans` Roboto + `BillDeva` Noto Sans Devanagari in `fonts/` + `css/billfonts.css`) drives the on-screen preview, `@media print` A4 sheets, 2200×3111 JPEG exports, and pure-JS A4 PDF exports (`js/pdfWriter.js`) for both Classic Nursery Bill (15 items/page) and Modern Receipt (16 items/page), with text wrapping/ellipsis, Indian digit grouping, rupee/paise columns, amount in words, Order Memo delivery/advance wording, and UPI QR (`js/qrcode.min.js`) honoring `settings.upiDefaultNote`.
 
 ### 5. Notes & To-Do Tab
 - **General Notes:** Pinned-first sorting, search across title/body/customer name, `+ Date line` helper, and unsaved-edit leave guard.
@@ -41,9 +41,14 @@ Offline-capable web billing, Order Memo management, Payments-ledger reconciliati
 - **Browser-Only Config & Safe Onboarding:** Firebase Web Config stays in browser `localStorage` (`cashmemo_central_sync_state_v1`) and is stripped before saving server settings. Supports Email/Password sign-in, dry-run record comparison, **Upload this device** / **Download & merge** (with automatic safety snapshot), atomic Firestore `meta/counters` & `claims/{series}_{number}` numbering transactions, LWW reconciliation (+24h future clamp), FIFO offline queue (`Pending sync` / `Duplicate number` badges), and conflict resolution.
 - See [`docs/SYNC_WEB.md`](docs/SYNC_WEB.md) for setup details and [`docs/PARITY_REPORT.md`](docs/PARITY_REPORT.md) for full parity notes.
 
-### 8. Zero Hardcoded Defaults, LAN REST Compatibility & Data Safety
-- **No Sample Data:** Blank store settings stay blank (legacy `"NaN"` GSTIN normalized to `""`).
-- **Crash-Safe Storage & Backup v7:** Atomic writes via temp file + `flush()` + `os.fsync()` + `os.replace()`. Corrupt `data/*.json` files are copied to `*.corrupt-<timestamp>` rather than overwritten. `POST /api/backup` merges v6/v7 JSON backups by ID cleanly and takes automatic safety snapshots in `data/snapshots/` before `?mode=replace` or Central Sync cloud joins.
+### 8. Draft Recovery, Device-Local Appearance & Collapsible Filter Panels
+- **Persistent UI Drafts (`js/draftStore.js`):** Automatically debounces (500 ms) in-progress drafts to browser `localStorage` (`cashmemo.draft.*`) across navigation, editor, customer/plant/payment/note/todo dialogs, AI scanner/rate-import dialogs, and settings (strictly stripping secrets), expires drafts after 30 days or +7 days future skew, flushes synchronously on `pagehide`/`beforeunload`/`visibilitychange`, surfaces an inline `↺ Draft Restored` chip with `Discard`, and guards dirty dialogs via `"Discard Changes?"`.
+- **Device-Local Appearance (`js/appearance.js`):** Browser-local Settings → **Appearance** accordion (`localStorage['cashmemo.appearance.v1']`, excluded from server settings, backups, and sync) with UI scaling (`80%–200%` in `5%` steps or `Follow Browser`), 5 lazy-loaded offline Devanagari UI fonts (`Poppins`, `Hind`, `Martel Sans`, `Vesper Libre`, `Yantramanav` in `css/uifonts.css` + `fonts/`, loaded zero extra bytes on `Default (System)`), and IndexedDB custom `.ttf`/`.otf`/`.woff2` font upload with SFNT `cmap` Devanagari glyph checks.
+- **Collapsible Filter Panels & Title Case UI (`js/panelsLogic.js`, `js/uiText.js`):** History, Ledger → Customers, and Ledger → Plant Rates filter/tool panels start collapsed with `sessionStorage` state and 44 px+ chevron toggles showing an active maroon indicator dot (`hasActiveFilter && !expanded`). Multi-word UI labels follow Title Case while preserving acronyms (`GSTIN`, `UPI`, `QR`, `CSV`, `JSON`, `PDF`, `JPEG`, `AI`), Hindi text, and sentences.
+
+### 9. Zero Hardcoded Defaults, LAN REST Compatibility & Data Safety
+- **No Sample Data:** Blank store settings stay blank (`NaN` GSTIN normalized to `""`). When rendering blank Settings fields onto a bill slip, `BILL_DEFAULTS` in `js/billRenderer.js` mirrors Android's own printed fallback strings (all other screens/APIs stay blank by default).
+- **Crash-Safe Storage, Guards & Backup v7:** Symmetric half-up `round2` (`-0` normalized to `0`), CSV formula-injection guard (`escapeCsvCell`), single `CustomerMatcher` rule everywhere, double-tap save guards, Weyl-seeded 8-hex collision-proof IDs (`Domain.newId`), validated all-or-nothing Backup v1–v7 restores with atomic temp-file swaps and counter bumping (`nextMemoNumber`, `nextOrderNumber`), corrupt `*.corrupt-<timestamp>` preservation, and Central Sync `JOIN` local-newer-wins resolution.
 - **Android REST Compatibility:** Supports `GET/POST /api/settings`, `GET/POST /api/bills`, `GET/PUT/DELETE /api/bills/<id>`, `POST/PUT /api/orders/<id>/status`, `GET/POST /api/customers`, `POST /api/customers/<id>/pay`, `POST /api/customers/recalculate`, `DELETE /api/customers/<id>`, `GET/POST /api/payments`, `DELETE /api/payments/<id>`, `GET/POST /api/notes`, `DELETE /api/notes/<id>`, `GET/POST /api/todos`, `DELETE /api/todos/<id>`, `GET/POST /api/rates`, `POST /api/rates/import`, `DELETE /api/rates/<id>`, `GET/POST /api/backup`, `POST /api/snapshot`, and `GET /api/server-info`.
 
 ---
@@ -76,11 +81,11 @@ Open **`http://localhost:8080`** in a browser (100% offline-capable; automatical
 Run automated Python and Node.js test suites:
 
 ```bash
-# Python backend & domain suite (41 tests)
+# Python backend & domain suite (46 tests)
 pytest -v
 
-# Node.js domain, UI logic & Central Sync suite (52 tests across 10 files)
-node --test tests/js/domain.test.mjs tests/js/history.test.mjs tests/js/notes.test.mjs tests/js/orders.test.mjs tests/js/parity17.test.mjs tests/js/payments.test.mjs tests/js/review.test.mjs tests/js/sync_lww.test.mjs tests/js/sync_numbering.test.mjs tests/js/sync_ui.test.mjs
+# Node.js domain, renderer, UI logic, DraftStore, Appearance, Panels & Sync suite (90 tests across 16 files)
+node --test tests/js/appearance.test.mjs tests/js/audit.test.mjs tests/js/billRenderer.test.mjs tests/js/domain.test.mjs tests/js/draftStore.test.mjs tests/js/history.test.mjs tests/js/notes.test.mjs tests/js/orders.test.mjs tests/js/panels.test.mjs tests/js/parity17.test.mjs tests/js/payments.test.mjs tests/js/review.test.mjs tests/js/sync_lww.test.mjs tests/js/sync_numbering.test.mjs tests/js/sync_ui.test.mjs tests/js/titlecase.test.mjs
 ```
 
 ---
@@ -93,28 +98,36 @@ Cashmemo_Web/
 ├── cashmemo_domain.py              # Domain math, CustomerMatcher, PlantNameMatcher, PaymentAllocator & Ledger
 ├── index.html                      # Single-page UI (Review, Ledger, Scan, History, Notes, Settings)
 ├── css/
-│   └── styles.css                  # Maroon/cream theme & multi-page @media print rules
+│   ├── billfonts.css                 # @font-face declarations for offline BillSans / BillDeva
+│   ├── styles.css                    # Maroon/cream theme, panel chevrons & A4 @media print rules
+│   └── uifonts.css                   # Lazy-loaded @font-face rules for 5 bundled Devanagari UI fonts
 ├── docs/
-│   ├── PARITY_REPORT.md            # Web-vs-Android parity matrix & verification summary
-│   └── SYNC_WEB.md                 # Firebase Central Sync setup & architecture guide
+│   ├── PARITY_REPORT.md              # v2 Web-vs-Android parity matrix & verification summary
+│   ├── PARITY_V3_REPORT.md           # v3 Bill renderer port & Dec 1-4 audit verification report
+│   └── SYNC_WEB.md                   # Firebase Central Sync setup & architecture guide
+├── fonts/                            # Vendored offline .woff2 fonts (Roboto, Noto Sans Devanagari + 5 UI fonts)
 ├── js/
-│   ├── aiParser.js                 # AiTextParser, AiPrompts & CSV/BOM exporters
-│   ├── app.js                      # Main UI controller across all views & modals
-│   ├── billRenderer.js             # Classic & Modern slip HTML/Canvas JPEG renderer
-│   ├── db.js                       # Server API client with offline localStorage fallback
-│   ├── domain.js                   # Client-side mirror of cashmemo_domain.py rules
-│   ├── editorLogic.js              # Review draft state, rate matching & tier transitions
-│   ├── geminiService.js            # Browser-direct Gemini Vision & model detection client
-│   ├── historyLogic.js             # Sales/Orders filtering, KPIs & date grouping
-│   ├── ledgerLogic.js              # Customer payment allocation preview & rate import classification
-│   ├── notesLogic.js               # Notes search/pin sort & 6-bucket To-Do grouping
-│   ├── numberToWords.js            # Indian Rupees/Paise words converter
-│   ├── pdfWriter.js                # Offline multi-page A4 PDF 1.4 writer
-│   ├── qrcode.min.js               # Offline UPI QR matrix generator
-│   ├── reorderLogic.js             # Pointer drag-reorder & viewport edge auto-scroll math
-│   ├── sampleData.js               # Clean blank profile schema & defaults
-│   ├── shortcuts.js                # Global keyboard shortcut bindings
-│   ├── tailwind.js                 # Vendored offline Tailwind engine (no CDN)
+│   ├── aiParser.js                   # AiTextParser, AiPrompts & formula-safe CSV/BOM exporters
+│   ├── app.js                        # Main UI controller across all views, modals & sync
+│   ├── appearance.js                 # Device-local UI scaling, lazy fonts & custom IndexedDB font loader
+│   ├── billRenderer.js               # Literal BillDocumentRenderer canvas port (Classic & Modern)
+│   ├── db.js                         # Server API client with offline localStorage fallback
+│   ├── domain.js                     # Client-side mirror of cashmemo_domain.py rules
+│   ├── draftStore.js                 # Debounced localStorage draft persistence & expiry guard
+│   ├── editorLogic.js                # Review draft state, rate matching & tier transitions
+│   ├── geminiService.js              # Browser-direct Gemini Vision & model detection client
+│   ├── historyLogic.js               # Sales/Orders filtering, KPIs & date grouping
+│   ├── ledgerLogic.js                # Customer payment allocation preview & rate import classification
+│   ├── notesLogic.js                 # Notes search/pin sort & 6-bucket To-Do grouping
+│   ├── numberToWords.js              # Indian Rupees/Paise words converter
+│   ├── panelsLogic.js                # Collapsible filter panel badge predicates & sessionStorage helpers
+│   ├── pdfWriter.js                  # Offline multi-page A4 PDF 1.4 writer
+│   ├── qrcode.min.js                 # Offline UPI QR matrix generator
+│   ├── reorderLogic.js               # Pointer drag-reorder & viewport edge auto-scroll math
+│   ├── sampleData.js                 # Clean blank profile schema & defaults
+│   ├── shortcuts.js                  # Global keyboard shortcut bindings
+│   ├── tailwind.js                   # Vendored offline Tailwind engine (no CDN)
+│   ├── uiText.js                     # Title Case helper preserving acronyms, Hindi & sentences
 │   └── sync/
 │       ├── firestoreRemoteStore.js # Firebase Auth & Cloud Firestore adapter (memoryLocalCache)
 │       ├── lwwResolver.js          # LWW timestamps, clock guard & legacy matcher
