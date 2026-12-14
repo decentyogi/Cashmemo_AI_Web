@@ -31,6 +31,11 @@
   let cachedPayments = [];
   let cachedNotes = [];
   let cachedTodos = [];
+  let cachedPhotos = {};
+  let cachedPhotoMetas = {};
+  const photoDataUrlLru = new Map();
+  const photoInFlight = new Map();
+  const MAX_PHOTO_LRU_SIZE = 64;
   let isBackendOnline = false;
   let lastBackendError = null;
   let onStatusChangeCallback = null;
@@ -44,8 +49,80 @@
     PAYMENTS: 'cashmemo_payments_v2',
     NOTES: 'cashmemo_notes_v2',
     TODOS: 'cashmemo_todos_v2',
+    CUSTOMER_PHOTOS: 'cashmemo.customerPhotos',
     GEMINI_API_KEY: 'cashmemo_gemini_api_key_local'
   };
+
+  function stripPhotoField(cust) {
+    if (!cust || typeof cust !== 'object') return cust;
+    if (!Object.prototype.hasOwnProperty.call(cust, 'photoBase64')) return cust;
+    const copy = { ...cust };
+    delete copy.photoBase64;
+    return copy;
+  }
+
+  function decodeValidPhoto(rawB64) {
+    const P = window.CashmemoPhoto;
+    if (!P || !rawB64 || typeof rawB64 !== 'string') return null;
+    const bytes = P.decodeValidSyncedPhotoBytes(rawB64);
+    if (!bytes) return null;
+    return { bytes, photoBase64: P.encodeBase64(bytes) };
+  }
+
+  function mimeTypeForImageBytes(bytes) {
+    if (bytes && bytes.length >= 4 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) {
+      return 'image/png';
+    }
+    if (bytes && bytes.length >= 12 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
+        bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50) {
+      return 'image/webp';
+    }
+    return 'image/jpeg';
+  }
+
+  function setLruPhotoDataUrl(cacheKey, dataUrl) {
+    if (!cacheKey || !dataUrl) return;
+    if (photoDataUrlLru.has(cacheKey)) photoDataUrlLru.delete(cacheKey);
+    while (photoDataUrlLru.size >= MAX_PHOTO_LRU_SIZE) {
+      const oldestKey = photoDataUrlLru.keys().next().value;
+      if (oldestKey === undefined) break;
+      photoDataUrlLru.delete(oldestKey);
+    }
+    photoDataUrlLru.set(cacheKey, dataUrl);
+  }
+
+  function invalidateCustomerLru(customerId) {
+    const prefix = `${String(customerId)}:`;
+    for (const k of Array.from(photoDataUrlLru.keys())) {
+      if (k.startsWith(prefix)) photoDataUrlLru.delete(k);
+    }
+  }
+
+  function sanitizeLocalPhotosMap(rawMap) {
+    const out = {};
+    if (!rawMap || typeof rawMap !== 'object' || Array.isArray(rawMap)) return out;
+    for (const [cid, entry] of Object.entries(rawMap)) {
+      if (!entry || typeof entry !== 'object') continue;
+      const valid = decodeValidPhoto(entry.photoBase64);
+      if (valid) {
+        out[String(cid)] = {
+          photoBase64: valid.photoBase64,
+          updatedAt: Number(entry.updatedAt) || 0
+        };
+      }
+    }
+    return out;
+  }
+
+  function rebuildPhotoMetasFromLocal() {
+    const metas = {};
+    for (const [cid, entry] of Object.entries(cachedPhotos || {})) {
+      if (entry && entry.photoBase64) {
+        metas[cid] = Number(entry.updatedAt) || 0;
+      }
+    }
+    cachedPhotoMetas = metas;
+  }
 
   function getLocal(key, fallback = null) {
     try {
@@ -146,6 +223,7 @@
     setLocal(STORAGE_KEYS.PAYMENTS, cachedPayments);
     setLocal(STORAGE_KEYS.NOTES, cachedNotes);
     setLocal(STORAGE_KEYS.TODOS, cachedTodos);
+    setLocal(STORAGE_KEYS.CUSTOMER_PHOTOS, cachedPhotos);
   }
 
   async function initDatabase() {
@@ -156,20 +234,21 @@
         cachedSettings = normalizeSettingsLocal(rawSettings);
         setLocal(STORAGE_KEYS.BUSINESS_PROFILE, cachedSettings);
 
-        const [billsRes, custRes, ratesRes, payRes, notesRes, todosRes] = await Promise.all([
+        const [billsRes, custRes, ratesRes, payRes, notesRes, todosRes, photosRes] = await Promise.all([
           fetch('/api/bills', { cache: 'no-cache' }),
-          fetch('/api/customers', { cache: 'no-cache' }),
+          fetch('/api/customers?includePhotos=0', { cache: 'no-cache' }),
           fetch('/api/rates', { cache: 'no-cache' }),
           fetch('/api/payments', { cache: 'no-cache' }),
           fetch('/api/notes', { cache: 'no-cache' }),
-          fetch('/api/todos', { cache: 'no-cache' })
+          fetch('/api/todos', { cache: 'no-cache' }),
+          fetch('/api/customer-photos', { cache: 'no-cache' }).catch(() => null)
         ]);
         if (billsRes.ok) {
           cachedBills = (await billsRes.json()).map(b => ({ ...Domain.stripDerivedBillFields(b), isSynced: true }));
           setLocal(STORAGE_KEYS.MEMOS, cachedBills);
         }
         if (custRes.ok) {
-          cachedCustomers = await custRes.json();
+          cachedCustomers = ((await custRes.json()) || []).map(stripPhotoField);
           setLocal(STORAGE_KEYS.CUSTOMERS, cachedCustomers);
         }
         if (ratesRes.ok) {
@@ -188,6 +267,13 @@
           cachedTodos = await todosRes.json();
           setLocal(STORAGE_KEYS.TODOS, cachedTodos);
         }
+        cachedPhotos = sanitizeLocalPhotosMap(getLocal(STORAGE_KEYS.CUSTOMER_PHOTOS, {}));
+        if (photosRes && photosRes.ok) {
+          const pJson = await photosRes.json().catch(() => ({}));
+          cachedPhotoMetas = (pJson && pJson.photos && typeof pJson.photos === 'object') ? { ...pJson.photos } : {};
+        } else {
+          rebuildPhotoMetasFromLocal();
+        }
 
         setConnectionStatus(true, null);
         return { isBackendOnline: true };
@@ -198,11 +284,13 @@
 
     cachedSettings = normalizeSettingsLocal(getLocal(STORAGE_KEYS.BUSINESS_PROFILE, window.SampleData.DEFAULT_BUSINESS_PROFILE));
     cachedBills = (getLocal(STORAGE_KEYS.MEMOS, []) || []).map(b => Domain.stripDerivedBillFields(b));
-    cachedCustomers = getLocal(STORAGE_KEYS.CUSTOMERS, []) || [];
+    cachedCustomers = (getLocal(STORAGE_KEYS.CUSTOMERS, []) || []).map(stripPhotoField);
     cachedRates = getLocal(STORAGE_KEYS.RATES, []) || [];
     cachedPayments = getLocal(STORAGE_KEYS.PAYMENTS, []) || [];
     cachedNotes = getLocal(STORAGE_KEYS.NOTES, []) || [];
     cachedTodos = getLocal(STORAGE_KEYS.TODOS, []) || [];
+    cachedPhotos = sanitizeLocalPhotosMap(getLocal(STORAGE_KEYS.CUSTOMER_PHOTOS, {}));
+    rebuildPhotoMetasFromLocal();
     repairInconsistentLocal({ logOnce: true });
     setConnectionStatus(false, lastBackendError);
     return { isBackendOnline: false };
@@ -426,11 +514,11 @@
       setLocal(STORAGE_KEYS.MEMOS, cachedBills);
 
       const [custRes, settRes] = await Promise.all([
-        fetch('/api/customers', { cache: 'no-cache' }),
+        fetch('/api/customers?includePhotos=0', { cache: 'no-cache' }),
         fetch('/api/settings', { cache: 'no-cache' })
       ]);
       if (custRes.ok) {
-        cachedCustomers = await custRes.json();
+        cachedCustomers = ((await custRes.json()) || []).map(stripPhotoField);
         setLocal(STORAGE_KEYS.CUSTOMERS, cachedCustomers);
       }
       if (settRes.ok) {
@@ -512,11 +600,11 @@
         const res = await fetch(`/api/bills/${encodeURIComponent(id)}`, { method: 'DELETE' });
         if (!res.ok && res.status !== 404) throw new Error(`HTTP ${res.status}`);
         const [custRes, payRes] = await Promise.all([
-          fetch('/api/customers', { cache: 'no-cache' }),
+          fetch('/api/customers?includePhotos=0', { cache: 'no-cache' }),
           fetch('/api/payments', { cache: 'no-cache' })
         ]);
         if (custRes.ok) {
-          cachedCustomers = await custRes.json();
+          cachedCustomers = ((await custRes.json()) || []).map(stripPhotoField);
           setLocal(STORAGE_KEYS.CUSTOMERS, cachedCustomers);
         }
         if (payRes.ok) {
@@ -626,6 +714,8 @@
     const isEdit = Boolean(customerData.id);
     const id = isEdit ? customerData.id : Domain.newId('cust');
 
+    const incomingValidPhoto = decodeValidPhoto(customerData.photoBase64);
+
     const entity = {
       id: id,
       name: String(customerData.name || '').trim(),
@@ -644,23 +734,30 @@
     else cachedCustomers.unshift(entity);
     Domain.reconcileMatchedCustomer(entity, cachedBills, entity.name, entity.phoneNumber, entity.address, now, cachedPayments);
     setLocal(STORAGE_KEYS.CUSTOMERS, cachedCustomers);
+    if (incomingValidPhoto) {
+      cachedPhotos[id] = { photoBase64: incomingValidPhoto.photoBase64, updatedAt: now };
+      cachedPhotoMetas[id] = now;
+      setLocal(STORAGE_KEYS.CUSTOMER_PHOTOS, cachedPhotos);
+    }
 
     if (isBackendOnline) {
       try {
+        const postBody = incomingValidPhoto ? { ...entity, photoBase64: incomingValidPhoto.photoBase64 } : entity;
         const res = await fetch('/api/customers?reconcile=1', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(entity)
+          body: JSON.stringify(postBody)
         });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const json = await res.json();
         if (json.customer) {
-          const cIdx = cachedCustomers.findIndex(c => String(c.id) === String(json.customer.id));
-          if (cIdx !== -1) cachedCustomers[cIdx] = json.customer;
+          const clean = stripPhotoField(json.customer);
+          const cIdx = cachedCustomers.findIndex(c => String(c.id) === String(clean.id));
+          if (cIdx !== -1) cachedCustomers[cIdx] = clean;
           setLocal(STORAGE_KEYS.CUSTOMERS, cachedCustomers);
           setConnectionStatus(true, null);
-          emitHook('onCustomerSaved', json.customer.id, now);
-          return json.customer;
+          emitHook('onCustomerSaved', clean.id, now);
+          return clean;
         }
       } catch (e) {
         setConnectionStatus(false, e.message);
@@ -811,9 +908,9 @@
         const json = await res.json().catch(() => ({}));
         cachedPayments = cachedPayments.filter(p => String(p.id) !== String(paymentId));
         setLocal(STORAGE_KEYS.PAYMENTS, cachedPayments);
-        const custRes = await fetch('/api/customers', { cache: 'no-cache' });
+        const custRes = await fetch('/api/customers?includePhotos=0', { cache: 'no-cache' });
         if (custRes.ok) {
-          cachedCustomers = await custRes.json();
+          cachedCustomers = ((await custRes.json()) || []).map(stripPhotoField);
           setLocal(STORAGE_KEYS.CUSTOMERS, cachedCustomers);
         }
         setConnectionStatus(true, null);
@@ -892,8 +989,15 @@
 
   async function deleteCustomer(id) {
     const now = Date.now();
-    cachedCustomers = cachedCustomers.filter(c => String(c.id) !== String(id));
+    const cid = String(id);
+    cachedCustomers = cachedCustomers.filter(c => String(c.id) !== cid);
     setLocal(STORAGE_KEYS.CUSTOMERS, cachedCustomers);
+    if (Object.prototype.hasOwnProperty.call(cachedPhotos, cid)) {
+      delete cachedPhotos[cid];
+      setLocal(STORAGE_KEYS.CUSTOMER_PHOTOS, cachedPhotos);
+    }
+    delete cachedPhotoMetas[cid];
+    invalidateCustomerLru(cid);
 
     if (isBackendOnline) {
       try {
@@ -906,6 +1010,176 @@
     }
     emitHook('onCustomerDeleted', id, now);
     return true;
+  }
+
+  // --- Customer Photos ---
+  function getCustomerPhotoMetas() {
+    return { ...(cachedPhotoMetas || {}) };
+  }
+
+  function getCustomerPhotoUpdatedAt(customerId) {
+    return Number((cachedPhotoMetas || {})[String(customerId)]) || 0;
+  }
+
+  function exportLocalPhotosMap() {
+    return { ...(cachedPhotos || {}) };
+  }
+
+  function peekCustomerPhotoDataUrl(customerId, updatedAt = null) {
+    const cid = String(customerId || '');
+    const ts = updatedAt !== null ? Number(updatedAt) || 0 : getCustomerPhotoUpdatedAt(cid);
+    if (!cid || ts <= 0) return null;
+    const key = `${cid}:${ts}`;
+    if (!photoDataUrlLru.has(key)) return null;
+    const val = photoDataUrlLru.get(key);
+    setLruPhotoDataUrl(key, val);
+    return val;
+  }
+
+  async function getCustomerPhoto(customerId) {
+    const cid = String(customerId || '').trim();
+    if (!cid) return null;
+    if (isBackendOnline) {
+      try {
+        const res = await fetch(`/api/customers/${encodeURIComponent(cid)}/photo`, { cache: 'no-cache' });
+        if (res.status === 404) {
+          if (Object.prototype.hasOwnProperty.call(cachedPhotos, cid)) {
+            delete cachedPhotos[cid];
+            setLocal(STORAGE_KEYS.CUSTOMER_PHOTOS, cachedPhotos);
+          }
+          delete cachedPhotoMetas[cid];
+          invalidateCustomerLru(cid);
+          return null;
+        }
+        if (res.ok) {
+          const json = await res.json();
+          const valid = decodeValidPhoto(json?.photoBase64);
+          if (!valid) return null;
+          const updatedAt = Number(json?.updatedAt) || 0;
+          cachedPhotos[cid] = { photoBase64: valid.photoBase64, updatedAt };
+          setLocal(STORAGE_KEYS.CUSTOMER_PHOTOS, cachedPhotos);
+          cachedPhotoMetas[cid] = updatedAt;
+          setConnectionStatus(true, null);
+          return { customerId: cid, bytes: valid.bytes, photoBase64: valid.photoBase64, updatedAt };
+        }
+      } catch (e) {
+        setConnectionStatus(false, e.message);
+      }
+    }
+    const localEntry = (cachedPhotos || {})[cid];
+    if (!localEntry) return null;
+    const valid = decodeValidPhoto(localEntry.photoBase64);
+    if (!valid) return null;
+    const updatedAt = Number(localEntry.updatedAt) || 0;
+    return { customerId: cid, bytes: valid.bytes, photoBase64: valid.photoBase64, updatedAt };
+  }
+
+  async function getCustomerPhotoDataUrl(customerId, updatedAt = null) {
+    const cid = String(customerId || '').trim();
+    const ts = updatedAt !== null ? Number(updatedAt) || 0 : getCustomerPhotoUpdatedAt(cid);
+    if (!cid || ts <= 0) return null;
+    const cacheKey = `${cid}:${ts}`;
+    const hit = peekCustomerPhotoDataUrl(cid, ts);
+    if (hit) return hit;
+    if (photoInFlight.has(cacheKey)) return photoInFlight.get(cacheKey);
+    const p = (async () => {
+      try {
+        const res = await getCustomerPhoto(cid);
+        if (!res || !res.bytes) return null;
+        const url = `data:${mimeTypeForImageBytes(res.bytes)};base64,${res.photoBase64}`;
+        const actualKey = `${cid}:${res.updatedAt || ts}`;
+        setLruPhotoDataUrl(actualKey, url);
+        if (actualKey !== cacheKey) setLruPhotoDataUrl(cacheKey, url);
+        return url;
+      } finally {
+        photoInFlight.delete(cacheKey);
+      }
+    })();
+    photoInFlight.set(cacheKey, p);
+    return p;
+  }
+
+  async function setCustomerPhoto(customerId, bytesOrB64) {
+    const cid = String(customerId || '').trim();
+    const cust = cachedCustomers.find(c => String(c.id) === cid);
+    if (!cust) throw new Error('Customer not found');
+    const P = window.CashmemoPhoto;
+    let photoBase64 = '';
+    let bytes = null;
+    if (bytesOrB64 instanceof Uint8Array) {
+      if (!P || !P.hasValidImageBytesHeader(bytesOrB64)) {
+        throw new Error('Invalid or oversized customer photo');
+      }
+      bytes = bytesOrB64;
+      photoBase64 = P.encodeBase64(bytesOrB64);
+    } else {
+      const decoded = decodeValidPhoto(String(bytesOrB64 || ''));
+      if (!decoded) throw new Error('Invalid or oversized customer photo');
+      bytes = decoded.bytes;
+      photoBase64 = decoded.photoBase64;
+    }
+
+    let updatedAt = Date.now();
+    if (isBackendOnline) {
+      try {
+        const res = await fetch(`/api/customers/${encodeURIComponent(cid)}/photo`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ photoBase64 })
+        });
+        if (!res.ok) {
+          let errMsg = `HTTP ${res.status}`;
+          try { errMsg = (await res.json()).error || errMsg; } catch (_) {}
+          throw new Error(errMsg);
+        }
+        const json = await res.json();
+        updatedAt = Number(json.updatedAt) || updatedAt;
+        setConnectionStatus(true, null);
+      } catch (e) {
+        if (e.message && !e.message.startsWith('HTTP 5') && !e.message.includes('fetch') && !e.message.includes('Network')) {
+          throw e;
+        }
+        setConnectionStatus(false, e.message);
+      }
+    }
+
+    cachedPhotos[cid] = { photoBase64, updatedAt };
+    setLocal(STORAGE_KEYS.CUSTOMER_PHOTOS, cachedPhotos);
+    cachedPhotoMetas[cid] = updatedAt;
+    invalidateCustomerLru(cid);
+    setLruPhotoDataUrl(`${cid}:${updatedAt}`, `data:${mimeTypeForImageBytes(bytes)};base64,${photoBase64}`);
+    emitHook('onCustomerSaved', cid, updatedAt);
+    return { success: true, updatedAt };
+  }
+
+  async function removeCustomerPhoto(customerId) {
+    const cid = String(customerId || '').trim();
+    const now = Date.now();
+    if (isBackendOnline) {
+      try {
+        const res = await fetch(`/api/customers/${encodeURIComponent(cid)}/photo`, { method: 'DELETE' });
+        if (!res.ok) {
+          let errMsg = `HTTP ${res.status}`;
+          try { errMsg = (await res.json()).error || errMsg; } catch (_) {}
+          throw new Error(errMsg);
+        }
+        setConnectionStatus(true, null);
+      } catch (e) {
+        if (e.message && !e.message.startsWith('HTTP 5') && !e.message.includes('fetch') && !e.message.includes('Network')) {
+          throw e;
+        }
+        setConnectionStatus(false, e.message);
+      }
+    }
+
+    if (Object.prototype.hasOwnProperty.call(cachedPhotos, cid)) {
+      delete cachedPhotos[cid];
+      setLocal(STORAGE_KEYS.CUSTOMER_PHOTOS, cachedPhotos);
+    }
+    delete cachedPhotoMetas[cid];
+    invalidateCustomerLru(cid);
+    emitHook('onCustomerSaved', cid, now);
+    return { success: true };
   }
 
   // --- Rate Catalog ---
@@ -1236,13 +1510,20 @@
 
   // --- Backup & Restore (v7) ---
   function exportFullBackup() {
+    const customersWithPhotos = getAllCustomers().map(c => {
+      const row = stripPhotoField(c);
+      const entry = (cachedPhotos || {})[String(row.id)];
+      const valid = entry ? decodeValidPhoto(entry.photoBase64) : null;
+      if (valid) row.photoBase64 = valid.photoBase64;
+      return row;
+    });
     return JSON.stringify({
       version: 7,
       appName: 'Cashmemo_Web',
       exportDate: new Date().toISOString(),
       settings: getBusinessProfile(),
       bills: getAllMemos({ raw: true }),
-      customers: getAllCustomers(),
+      customers: customersWithPhotos,
       rates: getAllRates(),
       payments: getAllPayments(),
       notes: getAllNotes(),
@@ -1323,11 +1604,15 @@
     }) : [];
 
     const custList = cleanDictList(data.customers, 'customers');
+    const extractedPhotos = {};
     const incomingCustomers = custList ? custList.map((c) => {
       for (const nf of ['outstandingBalance', 'totalPurchased', 'totalPaid']) {
         if (c[nf] !== undefined && c[nf] !== null) checkFinite(c[nf], `customers.${nf}`);
       }
-      return { ...c, id: String(c.id || '').trim() || Domain.newId('cust') };
+      const cid = String(c.id || '').trim() || Domain.newId('cust');
+      const valid = decodeValidPhoto(c.photoBase64);
+      if (valid) extractedPhotos[cid] = valid.photoBase64;
+      return { ...stripPhotoField(c), id: cid };
     }) : [];
 
     const rateList = cleanDictList(data.rates, 'rates');
@@ -1366,39 +1651,41 @@
       id: String(t.id || '').trim() || Domain.newId('todo')
     })) : [];
 
-    return {
-      incomingSettings: incomingSettings || null,
-      incomingBills,
-      incomingCustomers,
-      incomingRates,
-      incomingPayments,
-      incomingNotes,
-      incomingTodos
-    };
-  }
-
-  function memoNumberDigits(memoNo) {
-    const digits = String(memoNo || '').replace(/\D/g, '');
-    return digits ? (parseInt(digits, 10) || 0) : 0;
-  }
-
-  async function importFullBackup(jsonString, mode = 'merge') {
-    let parsed;
-    try {
-      parsed = validateBackupJson(jsonString);
-    } catch (err) {
-      return { success: false, error: err.message };
+      return {
+        incomingSettings: incomingSettings || null,
+        incomingBills,
+        incomingCustomers,
+        incomingPhotos: extractedPhotos,
+        incomingRates,
+        incomingPayments,
+        incomingNotes,
+        incomingTodos
+      };
     }
 
-    const {
-      incomingSettings,
-      incomingBills,
-      incomingCustomers,
-      incomingRates,
-      incomingPayments,
-      incomingNotes,
-      incomingTodos
-    } = parsed;
+    function memoNumberDigits(memoNo) {
+      const digits = String(memoNo || '').replace(/\D/g, '');
+      return digits ? (parseInt(digits, 10) || 0) : 0;
+    }
+
+    async function importFullBackup(jsonString, mode = 'merge') {
+      let parsed;
+      try {
+        parsed = validateBackupJson(jsonString);
+      } catch (err) {
+        return { success: false, error: err.message };
+      }
+
+      const {
+        incomingSettings,
+        incomingBills,
+        incomingCustomers,
+        incomingPhotos,
+        incomingRates,
+        incomingPayments,
+        incomingNotes,
+        incomingTodos
+      } = parsed;
 
     try {
       if (isBackendOnline) {
@@ -1440,7 +1727,9 @@
         rates: [...(cachedRates || [])],
         payments: [...(cachedPayments || [])],
         notes: [...(cachedNotes || [])],
-        todos: [...(cachedTodos || [])]
+        todos: [...(cachedTodos || [])],
+        photos: { ...(cachedPhotos || {}) },
+        photoMetas: { ...(cachedPhotoMetas || {}) }
       };
 
       try {
@@ -1513,6 +1802,18 @@
           Domain.reconcileMatchedCustomer(c, nextBills, c.name, c.phoneNumber, c.address, now, nextPayments);
         }
 
+        const nextPhotos = sanitizeLocalPhotosMap(cachedPhotos);
+        for (const [cid, photoB64] of Object.entries(incomingPhotos || {})) {
+          nextPhotos[cid] = { photoBase64: photoB64, updatedAt: now };
+        }
+        if (mode === 'replace') {
+          const validIds = new Set(nextCustomers.map(c => String(c.id)));
+          for (const cid of Object.keys(nextPhotos)) {
+            if (!validIds.has(cid)) delete nextPhotos[cid];
+          }
+        }
+        photoDataUrlLru.clear();
+
         cachedSettings = mergedSettings;
         cachedBills = nextBills;
         cachedCustomers = nextCustomers;
@@ -1520,6 +1821,8 @@
         cachedPayments = nextPayments;
         cachedNotes = nextNotes;
         cachedTodos = nextTodos;
+        cachedPhotos = nextPhotos;
+        rebuildPhotoMetasFromLocal();
         repairInconsistentLocal({ logOnce: false });
 
         setLocal(STORAGE_KEYS.BUSINESS_PROFILE, cachedSettings);
@@ -1532,6 +1835,8 @@
         cachedPayments = prevCaches.payments;
         cachedNotes = prevCaches.notes;
         cachedTodos = prevCaches.todos;
+        cachedPhotos = prevCaches.photos;
+        cachedPhotoMetas = prevCaches.photoMetas;
         if (storage) {
           for (const [k, v] of prevStorage.entries()) {
             try {
@@ -1559,7 +1864,7 @@
   }
 
   // --- Silent remote apply helpers (no sync hooks emitted -> zero echo) ---
-  async function mirrorRemotePatchToServer({ settings, bills, customers, rates, payments, notes, todos, deletedBillIds, deletedCustomerIds, deletedRateIds, deletedPaymentIds, deletedNoteIds, deletedTodoIds } = {}) {
+  async function mirrorRemotePatchToServer({ settings, bills, customers, rates, payments, notes, todos, deletedBillIds, deletedCustomerIds, deletedRateIds, deletedPaymentIds, deletedNoteIds, deletedTodoIds, customerPhotos, deletedCustomerPhotoIds } = {}) {
     if (!isBackendOnline) return;
     try {
       for (const id of (deletedBillIds || [])) {
@@ -1580,6 +1885,9 @@
       for (const id of (deletedTodoIds || [])) {
         await fetch(`/api/todos/${encodeURIComponent(id)}`, { method: 'DELETE' });
       }
+      for (const id of (deletedCustomerPhotoIds || [])) {
+        await fetch(`/api/customers/${encodeURIComponent(id)}/photo`, { method: 'DELETE' });
+      }
       const hasUpserts = Boolean(
         settings ||
         (bills && bills.length) ||
@@ -1593,7 +1901,7 @@
         const mergePayload = { version: 7 };
         if (settings) mergePayload.settings = settings;
         if (bills && bills.length) mergePayload.bills = bills;
-        if (customers && customers.length) mergePayload.customers = customers;
+        if (customers && customers.length) mergePayload.customers = customers.map(stripPhotoField);
         if (rates && rates.length) mergePayload.rates = rates;
         if (payments && payments.length) mergePayload.payments = payments;
         if (notes && notes.length) mergePayload.notes = notes;
@@ -1609,6 +1917,15 @@
         (deletedPaymentIds && deletedPaymentIds.length)
       ) {
         await fetch('/api/customers/recalculate', { method: 'POST' });
+      }
+      for (const p of (customerPhotos || [])) {
+        if (p && p.customerId && p.photoBase64) {
+          await fetch(`/api/customers/${encodeURIComponent(p.customerId)}/photo`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ photoBase64: p.photoBase64 })
+          });
+        }
       }
     } catch (_e) {}
   }
@@ -1637,7 +1954,7 @@
     return next;
   }
 
-  function applyRemoteStatePatch({ settings, bills, customers, rates, payments, notes, todos, deletedBillIds, deletedCustomerIds, deletedRateIds, deletedPaymentIds, deletedNoteIds, deletedTodoIds } = {}) {
+  function applyRemoteStatePatch({ settings, bills, customers, rates, payments, notes, todos, deletedBillIds, deletedCustomerIds, deletedRateIds, deletedPaymentIds, deletedNoteIds, deletedTodoIds, customerPhotos, deletedCustomerPhotoIds } = {}) {
     if (settings) {
       const current = getBusinessProfile();
       cachedSettings = normalizeSettingsLocal({
@@ -1659,18 +1976,36 @@
       return Array.from(map.values());
     };
     if (bills || deletedBillIds) cachedBills = upsertMap(cachedBills, bills, deletedBillIds, b => ({ ...Domain.stripDerivedBillFields(b), isSynced: true }));
-    if (customers || deletedCustomerIds) cachedCustomers = upsertMap(cachedCustomers, customers, deletedCustomerIds);
+    if (customers || deletedCustomerIds) cachedCustomers = upsertMap(cachedCustomers, customers, deletedCustomerIds, stripPhotoField);
     if (rates || deletedRateIds) cachedRates = upsertMap(cachedRates, rates, deletedRateIds);
     if (payments || deletedPaymentIds) cachedPayments = upsertMap(cachedPayments, payments, deletedPaymentIds);
     if (notes || deletedNoteIds) cachedNotes = upsertMap(cachedNotes, notes, deletedNoteIds);
     if (todos || deletedTodoIds) cachedTodos = upsertMap(cachedTodos, todos, deletedTodoIds);
+
+    const delPhotos = new Set([...(deletedCustomerIds || []), ...(deletedCustomerPhotoIds || [])].map(String));
+    for (const id of delPhotos) {
+      delete cachedPhotos[id];
+      delete cachedPhotoMetas[id];
+      invalidateCustomerLru(id);
+    }
+    for (const p of (customerPhotos || [])) {
+      if (!p || !p.customerId) continue;
+      const cid = String(p.customerId);
+      const valid = decodeValidPhoto(p.photoBase64);
+      if (valid) {
+        const ts = Number(p.updatedAt) || Date.now();
+        cachedPhotos[cid] = { photoBase64: valid.photoBase64, updatedAt: ts };
+        cachedPhotoMetas[cid] = ts;
+        invalidateCustomerLru(cid);
+      }
+    }
 
     const now = Date.now();
     for (const c of cachedCustomers) {
       Domain.reconcileMatchedCustomer(c, cachedBills, c.name, c.phoneNumber, c.address, now, cachedPayments);
     }
     persistAllLocal();
-    mirrorRemotePatchToServer({ settings, bills, customers, rates, payments, notes, todos, deletedBillIds, deletedCustomerIds, deletedRateIds, deletedPaymentIds, deletedNoteIds, deletedTodoIds });
+    mirrorRemotePatchToServer({ settings, bills, customers, rates, payments, notes, todos, deletedBillIds, deletedCustomerIds, deletedRateIds, deletedPaymentIds, deletedNoteIds, deletedTodoIds, customerPhotos, deletedCustomerPhotoIds });
   }
 
   window.CashmemoDB = {
@@ -1702,6 +2037,14 @@
     recalculateCustomerFromBills,
     recalculateAllCustomers,
     deleteCustomer,
+    getCustomerPhotoMetas,
+    getCustomerPhotoUpdatedAt,
+    exportLocalPhotosMap,
+    peekCustomerPhotoDataUrl,
+    getCustomerPhotoDataUrl,
+    getCustomerPhoto,
+    setCustomerPhoto,
+    removeCustomerPhoto,
     getAllRates,
     saveRate,
     deleteRate,

@@ -10,6 +10,25 @@
   const Lww = root.CashmemoLwwResolver || (typeof require === 'function' ? require('./lwwResolver.js') : null);
   const Numbering = root.CashmemoSyncNumbering || (typeof require === 'function' ? require('./syncNumberingCoordinator.js') : null);
   const Domain = root.CashmemoDomain || (typeof require === 'function' ? require('../domain.js') : null);
+  const Photo = root.CashmemoPhoto || (typeof require === 'function' ? require('../customerPhoto.js') : null);
+
+  function getValidPhotoEntry(entry) {
+    if (!entry || !entry.photoBase64) return null;
+    if (!Photo || typeof Photo.decodeValidSyncedPhotoBytes !== 'function') return null;
+    const bytes = Photo.decodeValidSyncedPhotoBytes(String(entry.photoBase64));
+    if (!bytes) return null;
+    return {
+      photoBase64: Photo.encodeBase64(bytes),
+      updatedAt: Number(entry.updatedAt) || 0
+    };
+  }
+
+  function decodeValidSyncedB64(rawB64) {
+    if (!rawB64 || typeof rawB64 !== 'string' || !rawB64.trim()) return null;
+    if (!Photo || typeof Photo.decodeValidSyncedPhotoBytes !== 'function') return null;
+    const bytes = Photo.decodeValidSyncedPhotoBytes(rawB64.trim());
+    return bytes ? Photo.encodeBase64(bytes) : null;
+  }
 
   class SyncEngine {
     /**
@@ -189,12 +208,18 @@
       }
 
       customers.forEach(c => {
-        const updatedAt = Math.max(Number(c.lastTransactionAt) || 0, Number(c.createdAt) || 0, now);
+        const photoEntry = getValidPhotoEntry((snap.customerPhotos || {})[String(c.id)]);
+        const updatedAt = Math.max(
+          Number(c.lastTransactionAt) || 0,
+          Number(c.createdAt) || 0,
+          photoEntry ? photoEntry.updatedAt : 0,
+          now
+        );
         ops.push({
           kind: 'SetCustomer',
           envelope: {
             id: String(c.id),
-            data: Lww.sanitizeCustomerForRemote(c),
+            data: Lww.sanitizeCustomerForRemote(c, photoEntry ? photoEntry.photoBase64 : null),
             updatedAt,
             deleted: false,
             deletedAt: 0,
@@ -408,6 +433,7 @@
       const localPayments = snap.payments || [];
       const localNotes = snap.notes || [];
       const localTodos = snap.todos || [];
+      const localPhotos = snap.customerPhotos || {};
 
       const matchedLocalBillIds = new Set();
       const matchedLocalCustomerIds = new Set();
@@ -422,13 +448,15 @@
       const deletedPaymentIds = [];
       const deletedNoteIds = [];
       const deletedTodoIds = [];
+      const deletedCustomerPhotoIds = [];
       const localWinnerPatch = {
         bills: [],
         customers: [],
         rates: [],
         payments: [],
         notes: [],
-        todos: []
+        todos: [],
+        customerPhotos: []
       };
       const skipRemoteIds = {
         BILL: new Set(),
@@ -441,17 +469,18 @@
       const localWinnerUpserts = [];
       let mergedDuplicatesCount = 0;
 
-      const entityLocalTimestamp = (entity, meta, includeLastTx = false) => Math.max(
+      const entityLocalTimestamp = (entity, meta, includeLastTx = false, extraPhotoTs = 0) => Math.max(
         Number(meta?.localUpdatedAt) || 0,
         Number(entity?.updatedAt) || 0,
         Number(entity?.createdAt) || 0,
-        includeLastTx ? (Number(entity?.lastTransactionAt) || 0) : 0
+        includeLastTx ? (Number(entity?.lastTransactionAt) || 0) : 0,
+        Number(extraPhotoTs) || 0
       );
 
-      const handleJoinMatched = ({ env, match, entityType, matchedIdSet, deletedIdList, winnerList, skipSet, includeLastTx = false, mapWinner }) => {
+      const handleJoinMatched = ({ env, match, entityType, matchedIdSet, deletedIdList, winnerList, skipSet, includeLastTx = false, extraPhotoTs = 0, mapWinner }) => {
         matchedIdSet.add(String(match.id));
         const meta = this.store.getMeta(entityType, String(match.id));
-        const localTs = entityLocalTimestamp(match, meta, includeLastTx);
+        const localTs = entityLocalTimestamp(match, meta, includeLastTx, extraPhotoTs);
         const remoteTs = Number(env.updatedAt) || 0;
         const remoteWins = Lww.shouldRemoteWin(localTs, localDeviceId, remoteTs, env.deviceId);
         const adoptedDifferentId = String(match.id) !== String(env.id);
@@ -496,6 +525,10 @@
       remoteCustomers.filter(e => !e.deleted && e.data).forEach(env => {
         const match = Lww.LegacyRecordMatcher.findMatchingCustomer(env.data, localCustomers);
         if (match) {
+          const oldId = String(match.id);
+          const newId = String(env.id);
+          const localPhoto = getValidPhotoEntry(localPhotos[oldId]);
+          const localPhotoTs = localPhoto ? localPhoto.updatedAt : 0;
           handleJoinMatched({
             env,
             match,
@@ -505,8 +538,22 @@
             winnerList: localWinnerPatch.customers,
             skipSet: skipRemoteIds.CUSTOMER,
             includeLastTx: true,
-            mapWinner: (c, newId, nextTs) => ({ ...c, id: newId, updatedAt: nextTs })
+            extraPhotoTs: localPhotoTs,
+            mapWinner: (c, targetId, nextTs) => ({ ...c, id: targetId, updatedAt: nextTs })
           });
+          if (oldId !== newId && localPhoto) {
+            deletedCustomerPhotoIds.push(oldId);
+            const remotePhotoValid = decodeValidSyncedB64(env.data?.photoBase64);
+            const existingTargetPhoto = getValidPhotoEntry(localPhotos[newId]);
+            const targetTs = Math.max(Number(env.updatedAt) || 0, existingTargetPhoto ? existingTargetPhoto.updatedAt : 0);
+            if (!remotePhotoValid || localPhotoTs >= targetTs) {
+              localWinnerPatch.customerPhotos.push({
+                customerId: newId,
+                photoBase64: localPhoto.photoBase64,
+                updatedAt: localPhotoTs
+              });
+            }
+          }
         }
       });
 
@@ -577,6 +624,7 @@
       if (
         deletedBillIds.length || deletedCustomerIds.length || deletedRateIds.length ||
         deletedPaymentIds.length || deletedNoteIds.length || deletedTodoIds.length ||
+        deletedCustomerPhotoIds.length || localWinnerPatch.customerPhotos.length ||
         localWinnerPatch.bills.length || localWinnerPatch.customers.length || localWinnerPatch.rates.length ||
         localWinnerPatch.payments.length || localWinnerPatch.notes.length || localWinnerPatch.todos.length
       ) {
@@ -587,6 +635,8 @@
           deletedPaymentIds,
           deletedNoteIds,
           deletedTodoIds,
+          deletedCustomerPhotoIds,
+          customerPhotos: localWinnerPatch.customerPhotos,
           bills: localWinnerPatch.bills,
           customers: localWinnerPatch.customers,
           rates: localWinnerPatch.rates,
@@ -656,7 +706,13 @@
       });
 
       localCustomers.filter(c => !matchedLocalCustomerIds.has(String(c.id))).forEach(c => {
-        const ts = Math.max(Number(c.lastTransactionAt) || 0, Number(c.createdAt) || 0, now);
+        const photoEntry = getValidPhotoEntry(localPhotos[String(c.id)]);
+        const ts = Math.max(
+          Number(c.lastTransactionAt) || 0,
+          Number(c.createdAt) || 0,
+          photoEntry ? photoEntry.updatedAt : 0,
+          now
+        );
         this.store.enqueueOutboxAndBumpMeta({
           entityType: 'CUSTOMER',
           entityId: String(c.id),
@@ -749,14 +805,16 @@
       counters = null,
       skipIdsByType = null
     } = {}) {
-      const entityLocalTimestamp = (entity, meta, includeLastTx = false) => Math.max(
+      const entityLocalTimestamp = (entity, meta, includeLastTx = false, extraPhotoTs = 0) => Math.max(
         Number(meta?.localUpdatedAt) || 0,
         Number(entity?.updatedAt) || 0,
         Number(entity?.createdAt) || 0,
-        includeLastTx ? (Number(entity?.lastTransactionAt) || 0) : 0
+        includeLastTx ? (Number(entity?.lastTransactionAt) || 0) : 0,
+        Number(extraPhotoTs) || 0
       );
       const localDeviceId = this.store.getOrCreateDeviceId();
       const snap = this.adapter.getSnapshot();
+      const photoById = snap.customerPhotos || {};
       const billById = new Map((snap.bills || []).map(x => [String(x.id), x]));
       const custById = new Map((snap.customers || []).map(x => [String(x.id), x]));
       const rateById = new Map((snap.rates || []).map(x => [String(x.id), x]));
@@ -769,6 +827,8 @@
         deletedBillIds: [],
         customers: [],
         deletedCustomerIds: [],
+        customerPhotos: [],
+        deletedCustomerPhotoIds: [],
         rates: [],
         deletedRateIds: [],
         payments: [],
@@ -865,8 +925,9 @@
       for (const env of (customers || [])) {
         if (skipIdsByType?.CUSTOMER?.has(String(env.id))) continue;
         const existing = custById.get(String(env.id));
+        const existingPhoto = getValidPhotoEntry(photoById[String(env.id)]);
         const meta = this.store.getMeta('CUSTOMER', String(env.id));
-        const localUpdatedAt = entityLocalTimestamp(existing, meta, true);
+        const localUpdatedAt = entityLocalTimestamp(existing, meta, true, existingPhoto ? existingPhoto.updatedAt : 0);
         const shouldApply = Lww.shouldApplyPull(
           localUpdatedAt,
           localDeviceId,
@@ -879,6 +940,7 @@
         this.store.deleteOutboxForEntity('CUSTOMER', String(env.id));
         if (env.deleted) {
           if (existing) patch.deletedCustomerIds.push(String(env.id));
+          patch.deletedCustomerPhotoIds.push(String(env.id));
           const eff = Math.max(Number(env.updatedAt) || 0, Number(env.deletedAt) || 0);
           metas.push({
             entityType: 'CUSTOMER',
@@ -894,6 +956,20 @@
         } else if (env.data) {
           const mergedCust = Lww.mergeRemoteCustomerPreservingDerived(env.data, existing);
           mergedCust.id = String(env.id);
+          const rawPhotoB64 = env.data.photoBase64;
+          if (!rawPhotoB64 || !String(rawPhotoB64).trim()) {
+            patch.deletedCustomerPhotoIds.push(String(env.id));
+          } else {
+            const validPhotoB64 = decodeValidSyncedB64(rawPhotoB64);
+            if (validPhotoB64) {
+              patch.customerPhotos.push({
+                customerId: String(env.id),
+                photoBase64: validPhotoB64,
+                updatedAt: Number(env.updatedAt) || 0
+              });
+            }
+          }
+          delete mergedCust.photoBase64;
           patch.customers.push(mergedCust);
           metas.push({
             entityType: 'CUSTOMER',
@@ -1565,18 +1641,20 @@
         if (entityType === 'CUSTOMER') {
           const c = (snap.customers || []).find(x => String(x.id) === String(entityId));
           if (!c) { this.store.deleteOutboxById(item.id); return { ok: true }; }
-          const sanitized = Lww.sanitizeCustomerForRemote(c);
-          await this.coordinator.pushUpsertWithLww('CUSTOMER', String(c.id), effectiveUpdatedAt, deviceId, async (tx) => {
+          const photoEntry = getValidPhotoEntry((snap.customerPhotos || {})[String(c.id)]);
+          const sanitized = Lww.sanitizeCustomerForRemote(c, photoEntry ? photoEntry.photoBase64 : null);
+          const pushTs = Math.max(effectiveUpdatedAt, photoEntry ? photoEntry.updatedAt : 0);
+          await this.coordinator.pushUpsertWithLww('CUSTOMER', String(c.id), pushTs, deviceId, async (tx) => {
             await tx.setCustomer(String(c.id), {
               id: String(c.id),
               data: sanitized,
-              updatedAt: effectiveUpdatedAt,
+              updatedAt: pushTs,
               deleted: false,
               deletedAt: 0,
               deviceId
             });
           });
-          this._markOutboxDone(item.id, 'CUSTOMER', String(c.id), effectiveUpdatedAt, meta?.serverUpdatedAt);
+          this._markOutboxDone(item.id, 'CUSTOMER', String(c.id), pushTs, meta?.serverUpdatedAt);
           return { ok: true };
         }
 

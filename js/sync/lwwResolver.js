@@ -7,6 +7,16 @@
 
   const Domain = root.CashmemoDomain || (typeof require === 'function' ? require('../domain.js') : null);
   const Models = root.CashmemoSyncModels || (typeof require === 'function' ? require('./syncModels.js') : null);
+  const Photo = root.CashmemoPhoto || (typeof require === 'function' ? require('../customerPhoto.js') : null);
+
+  function sanitizeValidPhotoBase64(raw) {
+    if (!raw || typeof raw !== 'string') return '';
+    const trimmed = raw.trim();
+    if (!trimmed) return '';
+    if (!Photo || typeof Photo.decodeValidSyncedPhotoBytes !== 'function') return '';
+    const bytes = Photo.decodeValidSyncedPhotoBytes(trimmed);
+    return bytes ? Photo.encodeBase64(bytes) : '';
+  }
 
   function shouldRemoteWin(localUpdatedAt, localDeviceId, remoteUpdatedAt, remoteDeviceId) {
     const lu = Number(localUpdatedAt) || 0;
@@ -30,10 +40,11 @@
 
   /**
    * Customer derived fields are NEVER uploaded as truth; recomputed locally on each device.
+   * Optional photoBase64 is attached only when a valid <= 40 KB photo is present, omitted otherwise.
    */
-  function sanitizeCustomerForRemote(customer) {
+  function sanitizeCustomerForRemote(customer, photoBase64 = null) {
     const c = customer || {};
-    return {
+    const out = {
       id: String(c.id || ''),
       name: String(c.name || ''),
       phoneNumber: String(c.phoneNumber || ''),
@@ -45,6 +56,10 @@
       lastTransactionAt: 0,
       createdAt: Number(c.createdAt) || 0
     };
+    const candidateB64 = photoBase64 != null ? photoBase64 : c.photoBase64;
+    const cleanB64 = sanitizeValidPhotoBase64(candidateB64);
+    if (cleanB64) out.photoBase64 = cleanB64;
+    return out;
   }
 
   /**
@@ -56,7 +71,7 @@
     const ex = existingLocal || null;
     const rCreated = Number(r.createdAt) || 0;
     const lCreated = Number(ex?.createdAt) || 0;
-    return {
+    const out = {
       id: String(r.id || ''),
       name: String(r.name || ''),
       phoneNumber: String(r.phoneNumber || ''),
@@ -68,6 +83,10 @@
       lastTransactionAt: Number(ex?.lastTransactionAt) || 0,
       createdAt: rCreated > 0 ? rCreated : lCreated
     };
+    if (Object.prototype.hasOwnProperty.call(r, 'photoBase64')) {
+      out.photoBase64 = r.photoBase64;
+    }
+    return out;
   }
 
   function resolveMergedCounter(localCounter, serverCounter) {

@@ -41,6 +41,7 @@ from cashmemo_domain import (
     plant_names_match,
 )
 import cashmemo_ledger
+import cashmemo_photo
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_DATA_DIR = os.path.join(BASE_DIR, 'data')
@@ -105,6 +106,7 @@ def ensure_data_files():
             (data_path('payments.json'), []),
             (data_path('notes.json'), []),
             (data_path('todos.json'), []),
+            (data_path('customer_photos.json'), {}),
             (data_path('settings.json'), dict(DEFAULT_SETTINGS)),
         ]
         for filepath, initial_content in defaults:
@@ -178,7 +180,7 @@ def create_data_snapshot(max_keep=10):
         ts = int(time.time() * 1000)
         snap_dir = os.path.join(snap_root, f"snapshot_{ts}")
         os.makedirs(snap_dir, exist_ok=True)
-        for name in ('bills.json', 'customers.json', 'rates.json', 'payments.json', 'notes.json', 'todos.json', 'settings.json', 'extras.json'):
+        for name in ('bills.json', 'customers.json', 'rates.json', 'payments.json', 'notes.json', 'todos.json', 'customer_photos.json', 'settings.json', 'extras.json'):
             src = data_path(name)
             if os.path.exists(src):
                 shutil.copy2(src, os.path.join(snap_dir, name))
@@ -638,17 +640,106 @@ def delete_bill(memo_id):
 # BACKEND API ENDPOINTS: CUSTOMERS & LEDGER
 # =========================================================================
 
+def _read_photos_map():
+    raw = read_json(data_path('customer_photos.json'), {})
+    return dict(raw) if isinstance(raw, dict) else {}
+
+
+def _maybe_upsert_customer_photo(cust_id, raw_b64, now_ms):
+    decoded = cashmemo_photo.decode_valid_photo_b64(raw_b64)
+    if decoded is None:
+        return False
+    canonical = cashmemo_photo.encode_base64(decoded)
+    photos_file = data_path('customer_photos.json')
+    photos = _read_photos_map()
+    prev = photos.get(str(cust_id))
+    if isinstance(prev, dict) and prev.get('photoBase64') == canonical:
+        return False
+    photos[str(cust_id)] = {"photoBase64": canonical, "updatedAt": int(now_ms)}
+    write_json(photos_file, photos)
+    return True
+
+
+@app.route('/api/customer-photos', methods=['GET'])
+def list_customer_photo_metas():
+    photos = _read_photos_map()
+    meta = {}
+    for cid, entry in photos.items():
+        if isinstance(entry, dict) and cashmemo_photo.decode_valid_photo_b64(entry.get('photoBase64')) is not None:
+            meta[str(cid)] = int(entry.get('updatedAt') or 0)
+    return jsonify({"photos": meta})
+
+
+@app.route('/api/customers/<cust_id>/photo', methods=['GET'])
+def get_customer_photo(cust_id):
+    photos = _read_photos_map()
+    entry = photos.get(str(cust_id))
+    decoded = cashmemo_photo.decode_valid_photo_b64(entry.get('photoBase64')) if isinstance(entry, dict) else None
+    if decoded is None:
+        return jsonify({"error": "No photo"}), 404
+    return jsonify({
+        "customerId": str(cust_id),
+        "photoBase64": cashmemo_photo.encode_base64(decoded),
+        "updatedAt": int(entry.get('updatedAt') or 0),
+    })
+
+
+@app.route('/api/customers/<cust_id>/photo', methods=['PUT'])
+def put_customer_photo(cust_id):
+    data = request.get_json(silent=True) or {}
+    now_ms = int(time.time() * 1000)
+    with file_lock:
+        customers = read_json(data_path('customers.json'), [])
+        if not any(str(c.get('id')) == str(cust_id) for c in customers):
+            return jsonify({"error": "Customer not found"}), 404
+        decoded = cashmemo_photo.decode_valid_photo_b64(data.get('photoBase64'))
+        if decoded is None:
+            return jsonify({"error": "Invalid or oversized customer photo"}), 400
+        photos_file = data_path('customer_photos.json')
+        photos = _read_photos_map()
+        photos[str(cust_id)] = {
+            "photoBase64": cashmemo_photo.encode_base64(decoded),
+            "updatedAt": now_ms,
+        }
+        write_json(photos_file, photos)
+    return jsonify({"success": True, "updatedAt": now_ms})
+
+
+@app.route('/api/customers/<cust_id>/photo', methods=['DELETE'])
+def delete_customer_photo(cust_id):
+    with file_lock:
+        photos_file = data_path('customer_photos.json')
+        photos = _read_photos_map()
+        if str(cust_id) in photos:
+            photos.pop(str(cust_id), None)
+            write_json(photos_file, photos)
+    return jsonify({"success": True})
+
+
 @app.route('/api/customers', methods=['GET'])
 def list_customers():
     customers = read_json(data_path('customers.json'), [])
-    customers.sort(key=lambda c: int(c.get('lastTransactionAt') or 0), reverse=True)
-    return jsonify(customers)
+    include_photos = request.args.get('includePhotos', '1').strip() != '0'
+    photos = _read_photos_map() if include_photos else {}
+    out = []
+    for c in customers:
+        row = dict(c)
+        row.pop('photoBase64', None)
+        if include_photos:
+            entry = photos.get(str(row.get('id') or ''))
+            decoded = cashmemo_photo.decode_valid_photo_b64(entry.get('photoBase64')) if isinstance(entry, dict) else None
+            if decoded is not None:
+                row['photoBase64'] = cashmemo_photo.encode_base64(decoded)
+        out.append(row)
+    out.sort(key=lambda c: int(c.get('lastTransactionAt') or 0), reverse=True)
+    return jsonify(out)
 
 
 @app.route('/api/customers', methods=['POST'])
 def save_customer():
     data = dict(request.get_json(silent=True) or {})
     reconcile_flag = bool(data.pop('reconcile', False)) or request.args.get('reconcile') == '1'
+    incoming_photo_b64 = data.pop('photoBase64', None)
     with file_lock:
         customers_file = data_path('customers.json')
         bills_file = data_path('bills.json')
@@ -677,11 +768,13 @@ def save_customer():
                 "createdAt": int(data.get('createdAt') or old.get('createdAt') or now_ms),
                 "lastTransactionAt": last_tx_val,
             }
+            updated.pop('photoBase64', None)
             bills = read_json(bills_file, [])
             payments = read_json(data_path('payments.json'), [])
             reconcile_matched_customer(updated, bills, updated['name'], updated['phoneNumber'], updated['address'], now_ms=now_ms, payments=payments)
             customers[existing_idx] = updated
             write_json(customers_file, customers)
+            _maybe_upsert_customer_photo(cust_id, incoming_photo_b64, now_ms)
             return jsonify({"success": True, "customer": updated})
 
         # New customer (or synced from phone with existing phone-side ID)
@@ -713,6 +806,7 @@ def save_customer():
 
         customers.append(new_c)
         write_json(customers_file, customers)
+        _maybe_upsert_customer_photo(new_id_val, incoming_photo_b64, now_ms)
         return jsonify({"success": True, "customer": new_c})
 
 
@@ -962,6 +1056,11 @@ def delete_customer(cust_id):
         customers = read_json(customers_file, [])
         new_list = [c for c in customers if str(c.get('id')) != str(cust_id)]
         write_json(customers_file, new_list)
+        photos_file = data_path('customer_photos.json')
+        photos = _read_photos_map()
+        if str(cust_id) in photos:
+            photos.pop(str(cust_id), None)
+            write_json(photos_file, photos)
     return jsonify({"success": True, "deletedId": cust_id})
 
 
@@ -1293,13 +1392,23 @@ def get_backup():
     payments = read_json(data_path('payments.json'), [])
     notes = read_json(data_path('notes.json'), [])
     todos = read_json(data_path('todos.json'), [])
+    photos = _read_photos_map()
+    customers_out = []
+    for c in read_json(data_path('customers.json'), []):
+        row = dict(c)
+        row.pop('photoBase64', None)
+        entry = photos.get(str(row.get('id') or ''))
+        decoded = cashmemo_photo.decode_valid_photo_b64(entry.get('photoBase64')) if isinstance(entry, dict) else None
+        if decoded is not None:
+            row['photoBase64'] = cashmemo_photo.encode_base64(decoded)
+        customers_out.append(row)
     payload = {
         "version": 7,
         "appName": "Cashmemo_Web",
         "exportDate": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "settings": settings,
         "bills": bills,
-        "customers": read_json(data_path('customers.json'), []),
+        "customers": customers_out,
         "rates": read_json(data_path('rates.json'), []),
         "payments": payments,
         "notes": notes,
@@ -1457,12 +1566,20 @@ def _validate_and_normalize_backup(raw_body, now_ms):
 
     cust_dicts = clean_dict_list(data.get('customers'), 'customers')
     incoming_customers = None
+    extracted_photos = {}
     if cust_dicts is not None:
         incoming_customers = []
         for c in cust_dicts:
             c_copy = dict(c)
+            raw_b64 = c_copy.pop('photoBase64', None)
             if not str(c_copy.get('id') or '').strip():
                 c_copy['id'] = new_id('cust')
+            decoded_photo = cashmemo_photo.decode_valid_photo_b64(raw_b64)
+            if decoded_photo is not None:
+                extracted_photos[str(c_copy['id'])] = {
+                    "photoBase64": cashmemo_photo.encode_base64(decoded_photo),
+                    "updatedAt": now_ms,
+                }
             for nf in ('outstandingBalance', 'totalPurchased', 'totalPaid'):
                 if nf in c_copy and c_copy[nf] is not None:
                     c_copy[nf] = round2(check_finite(c_copy[nf], f'customers.{nf}'))
@@ -1500,6 +1617,7 @@ def _validate_and_normalize_backup(raw_body, now_ms):
         "settings": incoming_settings,
         "bills": incoming_bills,
         "customers": incoming_customers,
+        "photos": extracted_photos,
         "rates": incoming_rates,
         "payments": incoming_payments,
         "notes": incoming_notes,
@@ -1525,6 +1643,7 @@ def restore_backup():
     incoming_settings = parsed['settings']
     incoming_bills = parsed['bills']
     incoming_customers = parsed['customers']
+    incoming_photos = parsed.get('photos') or {}
     incoming_rates = parsed['rates']
     incoming_payments = parsed['payments']
     incoming_notes = parsed['notes']
@@ -1623,10 +1742,23 @@ def restore_backup():
 
         if mode == 'replace':
             create_data_snapshot(max_keep=10)
+        for c in customers_final:
+            c.pop('photoBase64', None)
+        existing_photos = _read_photos_map()
+        photos_final = {}
+        for cid, entry in existing_photos.items():
+            if isinstance(entry, dict) and cashmemo_photo.decode_valid_photo_b64(entry.get('photoBase64')) is not None:
+                photos_final[str(cid)] = entry
+        for cid, photo_entry in incoming_photos.items():
+            photos_final[str(cid)] = photo_entry
+        if mode == 'replace':
+            valid_customer_ids = {str(c.get('id')) for c in customers_final}
+            photos_final = {cid: p for cid, p in photos_final.items() if cid in valid_customer_ids}
         bundle = {
             data_path('settings.json'): base_settings,
             data_path('bills.json'): bills_final,
             data_path('customers.json'): customers_final,
+            data_path('customer_photos.json'): photos_final,
             data_path('rates.json'): rates_final,
             data_path('payments.json'): payments_final,
             data_path('notes.json'): notes_final,

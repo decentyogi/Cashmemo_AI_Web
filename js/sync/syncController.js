@@ -50,6 +50,7 @@
           settings: DB.getBusinessProfile(),
           bills: DB.getAllMemos({ raw: true }),
           customers: DB.getAllCustomers(),
+          customerPhotos: DB.exportLocalPhotosMap ? DB.exportLocalPhotosMap() : {},
           rates: DB.getAllRates(),
           payments: DB.getAllPayments(),
           notes: DB.getAllNotes(),
