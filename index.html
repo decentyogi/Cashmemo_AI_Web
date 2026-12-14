@@ -1333,130 +1333,170 @@
   </div>
 
   <!-- 3. FULL-SCREEN CUSTOMER PROFILE & BILLING HISTORY DIALOG -->
-  <div id="customerProfileModal" class="modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 hidden">
-    <div class="bg-[#F8F5F0] rounded-2xl shadow-2xl max-w-3xl w-full h-[92vh] flex flex-col overflow-hidden border border-[#E2D9D0]">
-      <div class="p-4 bg-[#FFFDF9] border-b border-[#E2D9D0] flex justify-between items-center">
-        <div>
-          <h2 id="profileCustName" class="text-lg font-black text-[#1F1A1C]"></h2>
-          <div id="profileCustMeta" class="text-xs text-[#6B5F63]"></div>
-        </div>
-        <button id="btnCloseCustomerProfile" class="p-2 hover:bg-gray-100 rounded-full text-gray-600 text-base font-bold">✕</button>
-      </div>
-
-      <div class="flex-1 overflow-y-auto p-4 space-y-3">
-        <!-- Outstanding Due Card -->
-        <div class="bg-[#FFFDF9] border border-[#E2D9D0] rounded-xl p-4 space-y-2.5">
-          <div class="flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <div class="text-[11px] text-[#6B5F63] font-semibold">Outstanding Due</div>
-              <div id="profileCustDue" class="text-xl font-black font-mono text-[#1B6B3A]">₹ 0.00</div>
+  <div id="customerProfileModal" class="modal-backdrop fixed inset-0 z-50 flex items-stretch sm:items-center justify-center p-0 sm:p-4 hidden">
+    <div id="customerProfileSheet" class="relative bg-[#F8F5F0] sm:rounded-2xl shadow-2xl max-w-3xl w-full h-[100dvh] sm:h-[92vh] flex flex-col overflow-hidden sm:border sm:border-[#E2D9D0]">
+      <!-- Profile Header -->
+      <div class="p-4 bg-[#FFFDF9] border-b border-[#E2D9D0] flex items-start justify-between gap-3 shrink-0">
+        <div class="flex items-start gap-3 min-w-0 flex-1">
+          <!-- 56px Avatar + 22px Camera Badge -->
+          <div class="relative shrink-0 w-14 h-14">
+            <button type="button" id="btnProfileAvatar" aria-label="Customer Photo" title="Customer Photo" class="w-14 h-14 rounded-full overflow-hidden flex items-center justify-center border border-[#C62828]/25 bg-[#FFF1F2] text-[#C62828] font-bold text-lg focus:outline-none focus:ring-2 focus:ring-[#8B1527]">
+            </button>
+            <div id="profileAvatarSpinner" class="hidden absolute inset-0 rounded-full bg-black/45 flex items-center justify-center pointer-events-none" aria-hidden="true">
+              <span class="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin"></span>
             </div>
-            <div class="flex items-center space-x-2">
-              <button id="btnProfileSettleDue" class="px-3.5 py-2 bg-[#1B6B3A] hover:bg-[#14522C] text-white text-xs font-bold rounded-full hidden">
-                Receive Payment
-              </button>
-              <button id="btnProfileEditCustomer" class="px-3.5 py-2 border border-gray-300 bg-white hover:bg-gray-50 text-gray-800 text-xs font-bold rounded-full">
-                Edit Profile
-              </button>
+            <button type="button" id="btnProfileAvatarCameraBadge" aria-label="Change Customer Photo" title="Change Customer Photo" class="absolute -bottom-0.5 -right-0.5 w-[22px] h-[22px] rounded-full bg-white ring-2 ring-[#F8F5F0] text-[#8B1527] flex items-center justify-center shadow-sm hover:bg-[#FDF2F4]">
+              <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+            </button>
+          </div>
+
+          <div class="min-w-0 flex-1">
+            <h2 id="profileCustName" class="text-base sm:text-lg font-black text-[#1F1A1C] leading-snug line-clamp-2"></h2>
+            <div id="profileCustMeta" class="text-xs text-[#6B5F63] truncate hidden mt-0.5"></div>
+            <div id="profileCustStatusRow" class="flex flex-wrap items-center gap-2 mt-1">
+              <span id="profileCustHeaderPill" class="px-2 py-0.5 rounded-full text-[11px] font-bold font-mono"></span>
+              <span id="profileCustHeaderNoteWrap" class="hidden inline-flex items-center gap-1 text-[11px] text-[#6B5F63] min-w-0">
+                <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15.5 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8.5L15.5 3z"/><path d="M15 3v6h6"/></svg>
+                <span id="profileCustHeaderNote" class="truncate"></span>
+              </span>
             </div>
           </div>
-          <div class="border-t border-[#E2D9D0] pt-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-            <div id="profileCustTotals" class="text-[#6B5F63]">Billed: ₹ 0 • Paid: ₹ 0</div>
-            <button type="button" id="btnProfileRecalculate" class="text-[#8B1527] hover:underline font-bold flex items-center gap-1">
-              <span>↻</span>
+        </div>
+
+        <div class="flex items-center gap-1 shrink-0">
+          <button type="button" id="btnProfileEditCustomer" aria-label="Edit Profile" title="Edit Profile" class="w-11 h-11 rounded-full bg-[#FDF2F4] hover:bg-[#8B1527]/15 text-[#8B1527] flex items-center justify-center transition-colors">
+            <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg>
+          </button>
+          <button type="button" id="btnCloseCustomerProfile" aria-label="Close" title="Close" class="w-11 h-11 rounded-full hover:bg-gray-100 text-[#6B5F63] flex items-center justify-center text-base font-bold transition-colors">
+            ✕
+          </button>
+        </div>
+      </div>
+
+      <!-- Hidden File Inputs for Customer Photo -->
+      <input type="file" id="custPhotoCameraInput" accept="image/*" capture="environment" class="hidden" />
+      <input type="file" id="custPhotoGalleryInput" accept="image/*" class="hidden" />
+
+      <!-- Scrollable Body -->
+      <div class="flex-1 overflow-y-auto p-4 space-y-3 pb-20">
+        <!-- 1. Summary Card -->
+        <div class="bg-[#FFFDF9] border border-[#E2D9D0] rounded-xl p-4 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2.5">
+            <div class="space-y-0.5">
+              <div class="flex items-center gap-2">
+                <span class="text-xs text-[#6B5F63] font-semibold">Outstanding Due</span>
+                <span id="profileSummaryPill" class="px-2 py-0.5 rounded-full text-[11px] font-bold font-mono"></span>
+              </div>
+              <div id="profileCustDue" class="text-2xl font-black font-mono text-[#1B6B3A]">₹ 0.00</div>
+            </div>
+            <button type="button" id="btnProfileRecalculate" class="min-h-[44px] px-3.5 py-2 border border-[#E2D9D0] bg-white hover:bg-[#FDF2F4] text-[#8B1527] text-xs font-bold rounded-xl inline-flex items-center gap-1.5 transition-colors">
+              <svg class="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 4v6h-6"/><path d="M1 20v-6h6"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
               <span>Recalculate From Bills</span>
             </button>
           </div>
+          <div class="grid grid-cols-1 min-[340px]:grid-cols-2 gap-2.5 pt-1">
+            <div class="rounded-xl bg-[#F8F5F0] border border-[#E2D9D0] px-3 py-2">
+              <div class="text-[11px] font-semibold text-[#6B5F63]">Billed</div>
+              <div id="profileCustBilledVal" class="text-sm font-black font-mono text-[#1F1A1C] mt-0.5">₹ 0.00</div>
+            </div>
+            <div class="rounded-xl bg-[#E6F4EA] border border-[#1B6B3A]/20 px-3 py-2">
+              <div class="text-[11px] font-semibold text-[#1B6B3A]">Paid</div>
+              <div id="profileCustPaidVal" class="text-sm font-black font-mono text-[#1B6B3A] mt-0.5">₹ 0.00</div>
+            </div>
+          </div>
         </div>
 
-        <!-- Create New Bill For This Customer -->
-        <button id="btnProfileNewBill" class="w-full py-3 bg-[#8B1527] hover:bg-[#5E0B19] text-white text-sm font-bold rounded-2xl shadow-sm flex items-center justify-center space-x-2">
-          <span>+</span>
+        <!-- 2. Create New Bill For This Customer -->
+        <button type="button" id="btnProfileNewBill" class="w-full min-h-[44px] py-3 bg-[#8B1527] hover:bg-[#5E0B19] text-white text-sm font-bold rounded-2xl shadow-sm flex items-center justify-center gap-2 transition-colors">
+          <span class="text-base leading-none">+</span>
           <span>Create New Bill For This Customer</span>
         </button>
 
-        <!-- Collapsible Standalone Payments History (collapsed by default) -->
+        <!-- 3. Collapsible Standalone Payments History (collapsed by default) -->
         <div class="bg-[#FFFDF9] border border-[#E2D9D0] rounded-xl overflow-hidden">
-          <button type="button" id="btnProfilePaymentsToggle" class="w-full px-3.5 py-2.5 flex items-center justify-between text-left hover:bg-[#F8F5F0]/70 transition-colors">
+          <button type="button" id="btnProfilePaymentsToggle" aria-expanded="false" aria-label="Expand Payments" class="w-full min-h-[44px] px-3.5 py-2.5 flex items-center justify-between text-left hover:bg-[#F8F5F0]/70 transition-colors">
             <span id="profilePaymentsHeading" class="text-xs font-bold text-[#8B1527]">Payments (0)</span>
             <span id="profilePaymentsChevron" class="text-xs font-bold text-[#8B1527]">▸</span>
           </button>
           <div id="profilePaymentsListWrap" class="hidden border-t border-[#E2D9D0] p-3 space-y-2 bg-[#F8F5F0]/50"></div>
         </div>
 
-        <!-- Billing History (N) -->
+        <!-- 4. Billing History (N) -->
         <div>
           <h3 id="profileBillsHeading" class="text-xs font-bold text-[#6B5F63] uppercase tracking-wider mb-2">Billing History (0)</h3>
-          <div id="profileBillsList" class="space-y-2"></div>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- 4. RECEIVE PAYMENT DIALOG -->
-  <div id="paymentSettleModal" class="modal-backdrop fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 hidden">
-    <div class="bg-[#FFFDF9] rounded-2xl shadow-2xl max-w-md w-full max-h-[90vh] flex flex-col overflow-hidden border border-[#E2D9D0]">
-      <div class="p-4 bg-[#8B1527] text-white flex justify-between items-center shrink-0">
-        <h2 class="text-base font-black">Receive Payment</h2>
-        <button class="btn-close-modal p-1.5 hover:bg-white/20 rounded-md text-white">✕</button>
-      </div>
-
-      <div class="flex-1 overflow-y-auto p-4 sm:p-5 space-y-3 text-xs">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <span class="text-gray-500">Customer:</span>
-            <span id="settleCustName" class="font-bold text-sm text-gray-900 ml-1"></span>
-          </div>
-          <div class="px-2.5 py-1 bg-red-50 rounded-lg border border-red-200">
-            <span class="font-bold text-[#C62828]">Outstanding Due:</span>
-            <span id="settleDueAmount" class="font-mono font-black text-xs text-[#C62828] ml-1">₹ 0.00</span>
-          </div>
-        </div>
-
-        <div>
-          <label class="block font-bold text-gray-700 mb-1">Amount (₹)</label>
-          <input type="number" id="settleAmountInput" step="any" min="0.01" class="w-full border border-gray-300 rounded-xl px-3 py-2 font-mono font-bold text-base text-[#1B6B3A] bg-white focus:outline-none focus:ring-1 focus:ring-[#8B1527]" />
-          <div id="settleAmountError" class="text-[11px] text-[#C62828] font-semibold mt-1 hidden"></div>
-        </div>
-
-        <div>
-          <label class="block font-bold text-gray-700 mb-1">Payment Method</label>
-          <div class="flex gap-2" role="group" aria-label="Payment Method">
-            <button type="button" data-method="Cash" class="settle-method-chip px-4 py-1.5 rounded-full text-xs font-bold border border-[#1B6B3A] bg-[#E6F4EA] text-[#1B6B3A]">Cash</button>
-            <button type="button" data-method="Online" class="settle-method-chip px-4 py-1.5 rounded-full text-xs font-semibold border border-gray-300 bg-white text-gray-700">Online</button>
-          </div>
-        </div>
-
-        <div class="flex items-center justify-between gap-2 rounded-xl border border-[#E2D9D0] px-3 py-2 bg-white">
-          <div>
-            <div class="text-[11px] text-[#6B5F63]">Payment Date</div>
-            <div id="settleDateDisplay" class="text-xs font-semibold text-[#1F1A1C]"></div>
-          </div>
-          <input type="date" id="settleDatePicker" class="text-xs border border-gray-300 rounded-lg px-2 py-1 text-gray-700 bg-white focus:outline-none focus:ring-1 focus:ring-[#8B1527]" aria-label="Pick Date" />
-        </div>
-
-        <div>
-          <label class="block font-bold text-gray-700 mb-1">Note (Optional)</label>
-          <input type="text" id="settleNoteInput" class="w-full border border-gray-300 rounded-xl px-3 py-2 bg-white focus:outline-none focus:ring-1 focus:ring-[#8B1527]" value="" placeholder="Note (optional)" />
-        </div>
-
-        <div id="settleOpenBillsWrap" class="hidden space-y-1.5">
-          <div id="settleOpenBillsHeading" class="text-[11px] font-bold text-[#8B1527]">Open Bills (0/0 selected)</div>
-          <div id="settleOpenBillsList" class="space-y-1.5"></div>
-        </div>
-
-        <div class="rounded-xl bg-[#F8F5F0] border border-[#E2D9D0] p-3 space-y-0.5">
-          <div id="settleRemainingDueText" class="text-xs font-bold text-[#1B6B3A]">Remaining Due: ₹ 0.00</div>
-          <div id="settleAllocatedSummary" class="text-[11px] text-[#6B5F63] hidden"></div>
+          <div id="profileBillsList" class="space-y-2.5"></div>
         </div>
       </div>
 
-      <div class="p-3 bg-white border-t border-gray-200 flex justify-end space-x-2 shrink-0">
-        <button class="btn-close-modal px-4 py-2 bg-gray-200 text-gray-700 rounded-lg text-xs font-semibold">Cancel</button>
-        <button id="btnConfirmSettle" class="px-4 py-2 bg-[#1B6B3A] hover:bg-[#14522C] text-white font-bold rounded-lg shadow-sm disabled:opacity-40">
-          Receive Payment
-        </button>
+      <!-- Nested Profile Overlays: Per-Bill Payment, Customer Photo Sheet, Customer Photo Preview -->
+      <!-- 4a. PER-BILL MARK AS PAID DIALOG -->
+      <div id="billPaymentModal" class="modal-backdrop absolute inset-0 z-30 flex items-center justify-center p-3 sm:p-4 hidden">
+        <div class="bg-[#FFFDF9] rounded-2xl shadow-2xl max-w-md w-full border border-[#E2D9D0] overflow-hidden">
+          <div class="p-4 border-b border-[#E2D9D0] flex items-center justify-between gap-2">
+            <h3 id="billPayTitle" class="text-base font-bold text-[#1F1A1C]">Mark Bill #0 As Paid?</h3>
+            <button type="button" id="btnCloseBillPayModal" aria-label="Close" class="w-11 h-11 -mr-2 rounded-full hover:bg-gray-100 text-[#6B5F63] flex items-center justify-center font-bold">✕</button>
+          </div>
+          <div class="p-4 space-y-3 text-xs">
+            <p id="billPayBody" class="text-xs text-[#6B5F63] leading-relaxed"></p>
+            <div>
+              <label for="billPayAmountInput" class="block font-bold text-[#1F1A1C] mb-1">Amount Received (₹)</label>
+              <input type="text" inputmode="decimal" id="billPayAmountInput" class="w-full border border-gray-300 rounded-xl px-3.5 py-2.5 min-h-[44px] font-mono font-bold text-base text-[#1F1A1C] bg-white focus:outline-none focus:ring-2 focus:ring-[#1B6B3A]" />
+              <div id="billPayAmountError" class="text-[11px] text-[#C62828] font-semibold mt-1 hidden"></div>
+            </div>
+          </div>
+          <div class="p-3 bg-[#F8F5F0] border-t border-[#E2D9D0] flex justify-end gap-2">
+            <button type="button" id="btnCancelBillPay" class="min-h-[44px] px-4 py-2 rounded-xl border border-[#E2D9D0] bg-white hover:bg-gray-50 text-[#1F1A1C] text-xs font-semibold">Cancel</button>
+            <button type="button" id="btnConfirmBillPay" class="min-h-[44px] px-5 py-2 rounded-xl bg-[#1B6B3A] hover:bg-[#14522C] text-white text-xs font-bold shadow-sm disabled:opacity-40">Confirm</button>
+          </div>
+        </div>
       </div>
+
+      <!-- 4b. CUSTOMER PHOTO ACTION SHEET -->
+      <div id="customerPhotoSheetModal" class="modal-backdrop absolute inset-0 z-30 flex items-end sm:items-center justify-center p-0 sm:p-4 hidden">
+        <div class="bg-[#FFFDF9] rounded-t-2xl sm:rounded-2xl shadow-2xl max-w-sm w-full border border-[#E2D9D0] overflow-hidden">
+          <div class="px-4 py-3 border-b border-[#E2D9D0] flex items-center justify-between">
+            <h3 class="text-sm font-bold text-[#1F1A1C]">Customer Photo</h3>
+            <button type="button" id="btnClosePhotoSheet" aria-label="Close" class="w-11 h-11 -mr-2 rounded-full hover:bg-gray-100 text-[#6B5F63] flex items-center justify-center font-bold">✕</button>
+          </div>
+          <div class="p-3 space-y-2">
+            <button type="button" id="btnPhotoTake" class="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-[#E2D9D0] bg-white hover:bg-[#FDF2F4] flex items-center gap-3 text-left text-xs font-bold text-[#1F1A1C]">
+              <svg class="w-5 h-5 text-[#8B1527] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+              <span>Take Photo</span>
+            </button>
+            <button type="button" id="btnPhotoGallery" class="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-[#E2D9D0] bg-white hover:bg-[#E6F4EA]/50 flex items-center gap-3 text-left text-xs font-bold text-[#1F1A1C]">
+              <svg class="w-5 h-5 text-[#1B6B3A] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+              <span>Choose From Gallery</span>
+            </button>
+            <button type="button" id="btnPhotoRemove" class="hidden w-full min-h-[44px] px-3.5 py-2.5 rounded-xl border border-[#C62828]/35 bg-[#FFF1F2]/60 hover:bg-[#FFF1F2] flex items-center gap-3 text-left text-xs font-bold text-[#C62828]">
+              <svg class="w-5 h-5 text-[#C62828] shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
+              <span>Remove Photo</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 4c. CUSTOMER PHOTO PREVIEW DIALOG -->
+      <div id="customerPhotoPreviewModal" class="modal-backdrop absolute inset-0 z-30 flex items-center justify-center p-4 hidden">
+        <div class="bg-[#FFFDF9] rounded-2xl shadow-2xl max-w-sm w-full border border-[#E2D9D0] overflow-hidden">
+          <div class="px-4 py-3 border-b border-[#E2D9D0] flex items-center justify-between">
+            <h3 class="text-sm font-bold text-[#1F1A1C]">Customer Photo Preview</h3>
+            <button type="button" id="btnClosePhotoPreview" aria-label="Cancel" class="w-11 h-11 -mr-2 rounded-full hover:bg-gray-100 text-[#6B5F63] flex items-center justify-center font-bold">✕</button>
+          </div>
+          <div class="p-5 flex flex-col items-center justify-center gap-3">
+            <div class="w-40 h-40 rounded-full overflow-hidden border-2 border-[#E2D9D0] bg-[#F8F5F0] flex items-center justify-center">
+              <img id="custPhotoPreviewImg" alt="Customer Photo Preview" aria-label="Customer Photo Preview" class="w-full h-full object-cover" />
+            </div>
+            <button type="button" id="btnPhotoChooseAnother" class="min-h-[44px] px-4 py-2 text-xs font-bold text-[#8B1527] hover:bg-[#FDF2F4] rounded-xl">Choose Another</button>
+          </div>
+          <div class="p-3 bg-[#F8F5F0] border-t border-[#E2D9D0] flex justify-end gap-2">
+            <button type="button" id="btnPhotoPreviewCancel" class="min-h-[44px] px-4 py-2 rounded-xl border border-[#E2D9D0] bg-white hover:bg-gray-50 text-[#1F1A1C] text-xs font-semibold">Cancel</button>
+            <button type="button" id="btnConfirmUsePhoto" class="min-h-[44px] px-5 py-2 rounded-xl bg-[#1B6B3A] hover:bg-[#14522C] text-white text-xs font-bold shadow-sm disabled:opacity-40" disabled>Use Photo</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Profile-Internal Snackbar Host -->
+      <div id="profileSnackbarHost" role="status" aria-live="polite" class="hidden absolute bottom-3 left-3 right-3 sm:left-auto sm:right-4 sm:min-w-[300px] sm:max-w-md z-40"></div>
     </div>
   </div>
 

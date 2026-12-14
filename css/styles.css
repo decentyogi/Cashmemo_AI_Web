@@ -162,6 +162,41 @@ body {
   border-left: 4px solid #8B1527;
 }
 
+.line-clamp-2 {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.profile-snackbar {
+  background-color: #1F1A1C;
+  color: #F8F5F0;
+  border-radius: 12px;
+  padding: 10px 14px;
+  box-shadow: 0 12px 28px -6px rgba(0, 0, 0, 0.42);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.profile-snackbar-action {
+  color: #81C995;
+  font-weight: 800;
+  font-size: 13px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: rgba(129, 201, 149, 0.14);
+  min-height: 36px;
+  flex-shrink: 0;
+}
+.profile-snackbar-action:hover {
+  background: rgba(129, 201, 149, 0.25);
+}
+
 @keyframes toastSlideDown {
   from {
     transform: translateY(-12px);
