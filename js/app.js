@@ -3585,7 +3585,29 @@
     return `<span class="history-sync-slot px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#E6F4EA] text-[#1B6B3A] shrink-0">Synced</span>`;
   }
 
-  function renderSalesHistoryList(filteredMemos, ddMmYyyy, query) {
+  let rollForwardAcrossCache = { key: '', targets: {} };
+
+  function getAcrossRollForwardTargets(cashMemos, customers) {
+    const RF = window.CashmemoRollForward;
+    if (!RF) return {};
+    const memosArr = Array.isArray(cashMemos) ? cashMemos : [];
+    const custArr = Array.isArray(customers) ? customers : [];
+    const memoKey = memosArr
+      .map(m => `${m.id || ''}:${m.memoNumber || ''}:${m.createdAt || 0}:${m.previousDues || 0}:${m.balanceDue || 0}:${m.laterPaid || 0}:${m.customerName || ''}:${m.customerMobile || ''}`)
+      .join('|');
+    const custKey = custArr
+      .map(c => `${c.id || ''}:${c.name || ''}:${c.phoneNumber || ''}`)
+      .join('|');
+    const key = `${memoKey}##${custKey}`;
+    if (rollForwardAcrossCache.key === key) {
+      return rollForwardAcrossCache.targets;
+    }
+    const targets = RF.computeAcrossMemos(memosArr, custArr);
+    rollForwardAcrossCache = { key, targets };
+    return targets;
+  }
+
+  function renderSalesHistoryList(filteredMemos, ddMmYyyy, query, rollForwardTargets = {}) {
     const container = $('#historyListContainer');
     if (!container) return;
     container.innerHTML = '';
@@ -3596,7 +3618,7 @@
     }
 
     const groups = HistoryLogic
-      ? HistoryLogic.groupMemosByDate(filteredMemos)
+      ? HistoryLogic.groupMemosByDate(filteredMemos, rollForwardTargets)
       : [];
     const defaultExpanded = Boolean(ddMmYyyy || String(query || '').trim());
 
@@ -3639,7 +3661,17 @@
         group.bills.forEach(m => {
           const eff = Domain.withEffectiveAmounts(m);
           const totalPayable = Domain.round2((Number(eff.grandTotal) || 0) + (Number(eff.previousDues) || 0));
-          const hasDue = Domain.hasEffectivePendingDue(eff);
+          const CU = window.CashmemoCustomerUtils;
+          const badge = CU
+            ? CU.historyBadge(m, rollForwardTargets, (amt) => formatInr(amt, false))
+            : (Domain.hasEffectivePendingDue(eff)
+              ? { kind: 'due', label: `Due ${formatInr(eff.balanceDue, false)}` }
+              : { kind: 'paid', label: 'Paid' });
+          const badgeCls = badge.kind === 'carried'
+            ? 'bg-[#F8F5F0] text-[#6B5F63] border border-[#E2D9D0]'
+            : (badge.kind === 'due'
+              ? 'bg-[#FFF1F2] text-[#C62828]'
+              : 'bg-[#E6F4EA] text-[#1B6B3A]');
           const itemsSummary = (Array.isArray(m.items) ? m.items : [])
             .map(it => `${it.description || ''} (${it.quantity !== undefined ? it.quantity : it.qty})`)
             .filter(Boolean)
@@ -3653,8 +3685,8 @@
               <div class="flex items-center gap-1.5 min-w-0 flex-wrap">
                 <span class="font-mono font-extrabold text-[13px] text-[#8B1527]">#${escapeHtml(m.memoNumber)}</span>
                 <span class="text-[11px] text-[#6B5F63]">${escapeHtml(m.date || '')}</span>
-                <span class="px-2 py-0.5 text-[10px] font-bold rounded-full ${hasDue ? 'bg-[#FFF1F2] text-[#C62828]' : 'bg-[#E6F4EA] text-[#1B6B3A]'}">
-                  ${hasDue ? `Due ${escapeHtml(formatInr(eff.balanceDue, false))}` : 'Paid'}
+                <span class="px-2 py-0.5 text-[10px] font-bold rounded-full ${badgeCls}">
+                  ${escapeHtml(badge.label)}
                 </span>
               </div>
               <span class="font-mono font-extrabold text-sm text-[#1F1A1C] shrink-0">${escapeHtml(formatInr(totalPayable, false))}</span>
@@ -3803,9 +3835,11 @@
     const cashMemos = DB.getAllCashMemos ? DB.getAllCashMemos() : [];
     const orders = DB.getAllOrders ? DB.getAllOrders() : [];
     const payments = DB.getAllPayments ? DB.getAllPayments() : [];
+    const customers = DB.getAllCustomers ? DB.getAllCustomers() : [];
+    const rollForwardTargets = getAcrossRollForwardTargets(cashMemos, customers);
 
     const stats = HistoryLogic
-      ? HistoryLogic.computeDashboardStats(cashMemos, payments)
+      ? HistoryLogic.computeDashboardStats(cashMemos, payments, rollForwardTargets)
       : { totalMemos: cashMemos.length, totalSales: 0, totalCollected: 0, totalPendingDues: 0 };
     const orderStats = HistoryLogic
       ? HistoryLogic.computeOrderStats(orders)
@@ -3823,13 +3857,13 @@
     if ($('#ordersKpiBalanceDue')) $('#ordersKpiBalanceDue').textContent = formatInr(orderStats.pendingBalance, false);
 
     const filteredMemos = HistoryLogic
-      ? HistoryLogic.filterMemos(cashMemos, q, ddMmYyyy, filter)
+      ? HistoryLogic.filterMemos(cashMemos, q, ddMmYyyy, filter, rollForwardTargets)
       : cashMemos;
     const filteredOrders = HistoryLogic
       ? HistoryLogic.filterOrders(orders, q, ddMmYyyy, orderFilter)
       : orders;
 
-    renderSalesHistoryList(filteredMemos, ddMmYyyy, q);
+    renderSalesHistoryList(filteredMemos, ddMmYyyy, q, rollForwardTargets);
     renderOrdersHistoryList(filteredOrders);
   }
 
@@ -6750,7 +6784,9 @@
     });
     $('#btnExportHistoryCsv')?.addEventListener('click', () => {
       const cashOnly = DB.getAllCashMemos ? DB.getAllCashMemos() : DB.getAllMemos().filter(m => Domain.parseMemoType(m.memoType) !== 'ORDER');
-      const csv = window.CashmemoAiParser.exportMemosCsv(cashOnly);
+      const customers = DB.getAllCustomers ? DB.getAllCustomers() : [];
+      const targets = getAcrossRollForwardTargets(cashOnly, customers);
+      const csv = window.CashmemoAiParser.exportMemosCsv(cashOnly, targets);
       const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');

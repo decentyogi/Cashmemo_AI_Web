@@ -552,12 +552,15 @@
 
   function searchMemos(query = '', filter = 'ALL', selectedDate = '') {
     const memos = getAllCashMemos();
+    const RF = window.CashmemoRollForward;
+    const targets = RF ? RF.computeAcrossMemos(memos, cachedCustomers) : {};
     const q = query.trim().toLowerCase();
     const d = selectedDate.trim();
 
     return memos.filter(m => {
-      if (filter === 'PENDING_DUE' && !Domain.hasEffectivePendingDue(m)) return false;
-      if (filter === 'PAID' && Domain.hasEffectivePendingDue(m)) return false;
+      const pending = RF ? RF.isBillPendingDue(m, targets) : Domain.hasEffectivePendingDue(m);
+      if (filter === 'PENDING_DUE' && !pending) return false;
+      if (filter === 'PAID' && pending) return false;
       if (d && String(m.date || '').trim() !== d) return false;
       if (!q) return true;
 

@@ -6,17 +6,32 @@
   'use strict';
 
   const Domain = root.CashmemoDomain || (typeof require === 'function' ? require('./domain.js') : null);
+  const RF = root.CashmemoRollForward || (typeof require === 'function' ? require('./rollForward.js') : null);
 
-  function computeDashboardStats(cashMemos, payments) {
+  function resolveTargets(memos, targetsOrOpts) {
+    if (!targetsOrOpts) return {};
+    if (Array.isArray(targetsOrOpts.customers)) {
+      return RF ? RF.computeAcrossMemos(memos, targetsOrOpts.customers) : {};
+    }
+    if (targetsOrOpts.targets && typeof targetsOrOpts.targets === 'object') {
+      return targetsOrOpts.targets;
+    }
+    return typeof targetsOrOpts === 'object' ? targetsOrOpts : {};
+  }
+
+  function computeDashboardStats(cashMemos, payments, rollForwardTargets = {}) {
     const memos = (Array.isArray(cashMemos) ? cashMemos : []).filter(
       m => Domain.parseMemoType(m?.memoType) !== 'ORDER'
     );
+    const targets = resolveTargets(memos, rollForwardTargets);
     const payList = Array.isArray(payments) ? payments : [];
     const totalSales = Domain.round2(memos.reduce((sum, m) => sum + (Number(m?.grandTotal) || 0), 0));
     const directPaid = memos.reduce((sum, m) => sum + (Number(m?.paidAmount) || 0), 0);
     const laterPaidSum = payList.reduce((sum, p) => sum + (Number(p?.amount) || 0), 0);
     const totalCollected = Domain.round2(directPaid + laterPaidSum);
-    const totalPendingDues = Domain.round2(memos.reduce((sum, m) => sum + Domain.effectiveDue(m), 0));
+    const totalPendingDues = Domain.round2(
+      memos.reduce((sum, m) => sum + (RF ? RF.effectiveDueOf(m, targets) : Domain.effectiveDue(m)), 0)
+    );
     return {
       totalMemos: memos.length,
       totalSales,
@@ -57,15 +72,17 @@
     return items.some(it => String(it?.description || '').toLowerCase().includes(q));
   }
 
-  function filterMemos(cashMemos, query = '', selectedDate = '', filter = 'ALL') {
+  function filterMemos(cashMemos, query = '', selectedDate = '', filter = 'ALL', rollForwardTargets = {}) {
     const f = String(filter || 'ALL').toUpperCase();
-    return (Array.isArray(cashMemos) ? cashMemos : [])
-      .filter(m => Domain.parseMemoType(m?.memoType) !== 'ORDER')
-      .filter(m => {
-        if (f === 'PENDING_DUE' && !Domain.hasEffectivePendingDue(m)) return false;
-        if (f === 'PAID' && Domain.hasEffectivePendingDue(m)) return false;
-        return matchesQueryAndDate(m, query, selectedDate);
-      });
+    const memos = (Array.isArray(cashMemos) ? cashMemos : [])
+      .filter(m => Domain.parseMemoType(m?.memoType) !== 'ORDER');
+    const targets = resolveTargets(memos, rollForwardTargets);
+    return memos.filter(m => {
+      const pending = RF ? RF.isBillPendingDue(m, targets) : Domain.hasEffectivePendingDue(m);
+      if (f === 'PENDING_DUE' && !pending) return false;
+      if (f === 'PAID' && pending) return false;
+      return matchesQueryAndDate(m, query, selectedDate);
+    });
   }
 
   function orderStatusSortRank(order) {
@@ -98,9 +115,11 @@
       });
   }
 
-  function groupMemosByDate(filteredMemos) {
+  function groupMemosByDate(filteredMemos, rollForwardTargets = {}) {
+    const list = Array.isArray(filteredMemos) ? filteredMemos : [];
+    const targets = resolveTargets(list, rollForwardTargets);
     const map = new Map();
-    for (const m of (Array.isArray(filteredMemos) ? filteredMemos : [])) {
+    for (const m of list) {
       const key = String(m?.date || '').trim() || 'Undated';
       if (!map.has(key)) map.set(key, []);
       map.get(key).push(m);
@@ -110,7 +129,9 @@
     for (const [dateKey, dayMemos] of map.entries()) {
       const daySales = Domain.round2(dayMemos.reduce((s, m) => s + (Number(m?.grandTotal) || 0), 0));
       const dayCollected = Domain.round2(dayMemos.reduce((s, m) => s + Domain.effectivePaid(m), 0));
-      const dayDue = Domain.round2(dayMemos.reduce((s, m) => s + Domain.effectiveDue(m), 0));
+      const dayDue = Domain.round2(
+        dayMemos.reduce((s, m) => s + (RF ? RF.effectiveDueOf(m, targets) : Domain.effectiveDue(m)), 0)
+      );
       const maxCreated = dayMemos.reduce((mx, m) => Math.max(mx, Number(m?.createdAt) || 0), 0);
       const epochDay = Domain.DateUtils.parseDdMmYyyyEpochDay(dateKey);
       groups.push({

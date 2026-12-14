@@ -286,16 +286,27 @@
     return '\uFEFF' + [header, ...rows].join('\n') + '\n';
   }
 
-  function exportMemosCsv(memos) {
+  function exportMemosCsv(memos, rollForwardTargets = null, customers = null) {
     const Domain = root.CashmemoDomain || (typeof require === 'function' ? require('./domain.js') : null);
+    const RF = root.CashmemoRollForward || (typeof require === 'function' ? require('./rollForward.js') : null);
     const cashOnly = (memos || []).filter(m =>
       Domain ? Domain.parseMemoType(m?.memoType) !== 'ORDER' : String(m?.memoType || 'CASH').toUpperCase() !== 'ORDER'
     );
+    let targets = {};
+    if (rollForwardTargets && typeof rollForwardTargets === 'object' && !Array.isArray(rollForwardTargets)) {
+      targets = rollForwardTargets;
+    } else if (Array.isArray(customers) && RF) {
+      targets = RF.computeAcrossMemos(cashOnly, customers);
+    }
     const header = 'MemoNumber,Date,CustomerName,Mobile,Address,Subtotal,Discount,Tax,PreviousDues,GrandTotal,PaidAmount,BalanceDue,PaymentMethod,Status';
     const rows = cashOnly.map(raw => {
       const m = Domain ? Domain.withEffectiveAmounts(raw) : raw;
-      const hasDue = Domain ? Domain.hasEffectivePendingDue(m) : (Number(m?.balanceDue) || 0) > 0.009;
-      const statusNote = hasDue ? (String(m?.paymentStatusNote || '').trim() || 'Carry Forward') : 'Fully Paid';
+      const carriedTarget = raw && raw.id ? targets[raw.id] : null;
+      const dueAmt = carriedTarget ? 0 : (Number(m?.balanceDue) || 0);
+      const hasDue = !carriedTarget && (Domain ? Domain.hasEffectivePendingDue(m) : dueAmt > 0.009);
+      const statusNote = carriedTarget
+        ? `Carried To #${carriedTarget.carriedByMemoNumber}`
+        : (hasDue ? (String(m?.paymentStatusNote || '').trim() || 'Carry Forward') : 'Fully Paid');
       return [
         escapeCsvCell(m?.memoNumber || ''),
         escapeCsvCell(m?.date || ''),
@@ -308,7 +319,7 @@
         formatCsvNumber(m?.previousDues),
         formatCsvNumber(m?.grandTotal),
         formatCsvNumber(m?.paidAmount),
-        formatCsvNumber(m?.balanceDue),
+        formatCsvNumber(dueAmt),
         escapeCsvCell(m?.paymentMethod || ''),
         escapeCsvCell(statusNote)
       ].join(',');
