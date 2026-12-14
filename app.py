@@ -19,6 +19,7 @@ mimetypes.add_type('font/woff2', '.woff2')
 from cashmemo_domain import (
     DEFAULT_SETTINGS,
     normalize_settings,
+    new_hex8,
     new_id,
     new_item_id,
     new_alloc_id,
@@ -39,6 +40,7 @@ from cashmemo_domain import (
     reconcile_all_customers,
     plant_names_match,
 )
+import cashmemo_ledger
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_DATA_DIR = os.path.join(BASE_DIR, 'data')
@@ -75,22 +77,48 @@ def data_path(filename):
     return os.path.join(get_data_dir(), filename)
 
 
+def repair_inconsistent_customers_once():
+    """Recompute only inconsistent customer summaries from bills + payments (no-op when consistent)."""
+    with file_lock:
+        customers_file = data_path('customers.json')
+        customers = read_json(customers_file, [])
+        if not customers or not any(cashmemo_ledger.customer_needs_repair(c) for c in customers):
+            return []
+        bills = read_json(data_path('bills.json'), [])
+        payments = read_json(data_path('payments.json'), [])
+        repaired, changed_ids = cashmemo_ledger.reconcile_inconsistent_customers(customers, bills, payments)
+        if changed_ids:
+            write_json(customers_file, repaired)
+            print(f"[repair] {len(changed_ids)} customers")
+        return changed_ids
+
+
 def ensure_data_files():
     """Ensure data directory and JSON files exist with clean initial states."""
-    data_dir = get_data_dir()
-    os.makedirs(data_dir, exist_ok=True)
-    defaults = [
-        (data_path('bills.json'), []),
-        (data_path('customers.json'), []),
-        (data_path('rates.json'), []),
-        (data_path('payments.json'), []),
-        (data_path('notes.json'), []),
-        (data_path('todos.json'), []),
-        (data_path('settings.json'), dict(DEFAULT_SETTINGS)),
-    ]
-    for filepath, initial_content in defaults:
-        if not os.path.exists(filepath):
-            write_json(filepath, initial_content)
+    with file_lock:
+        data_dir = get_data_dir()
+        os.makedirs(data_dir, exist_ok=True)
+        defaults = [
+            (data_path('bills.json'), []),
+            (data_path('customers.json'), []),
+            (data_path('rates.json'), []),
+            (data_path('payments.json'), []),
+            (data_path('notes.json'), []),
+            (data_path('todos.json'), []),
+            (data_path('settings.json'), dict(DEFAULT_SETTINGS)),
+        ]
+        for filepath, initial_content in defaults:
+            if not os.path.exists(filepath):
+                write_json(filepath, initial_content)
+        repair_inconsistent_customers_once()
+
+
+def create_app(data_dir=None):
+    """Initialize data directory (including startup self-repair) and return Flask app."""
+    if data_dir is not None:
+        app.config['DATA_DIR'] = str(data_dir)
+    ensure_data_files()
+    return app
 
 
 def read_json(filepath, default_val=None):
@@ -814,28 +842,24 @@ def delete_payment(pay_id):
         bills_file = data_path('bills.json')
         payments = read_json(payments_file, [])
         existing = next((p for p in payments if str(p.get('id')) == str(pay_id)), None)
+        if existing is None:
+            return jsonify({"success": True, "deleted": False, "deletedId": pay_id})
+
         new_payments = [p for p in payments if str(p.get('id')) != str(pay_id)]
         write_json(payments_file, new_payments)
 
-        if existing is not None:
-            customers = read_json(customers_file, [])
-            bills = read_json(bills_file, [])
-            if _reconcile_payment_customer(customers, bills, new_payments, existing, now_ms=now_ms) is not None:
-                write_json(customers_file, customers)
-    return jsonify({"success": True, "deletedId": pay_id})
+        customers = read_json(customers_file, [])
+        bills = read_json(bills_file, [])
+        reconciled = _reconcile_payment_customer(customers, bills, new_payments, existing, now_ms=now_ms)
+        if reconciled is not None:
+            write_json(customers_file, customers)
+    return jsonify({"success": True, "deleted": True, "deletedId": pay_id, "customer": reconciled})
 
 
-@app.route('/api/customers/<cust_id>/pay', methods=['POST'])
-def record_customer_payment(cust_id):
-    data = request.get_json(silent=True) or {}
-    amount_paid = round2(max(0.0, float(data.get('amount') or 0.0)))
-    if amount_paid <= 0.009:
-        return jsonify({"error": "Payment amount must be greater than zero"}), 400
-    promise_note = str(data.get('promiseNote') or data.get('note') or '').strip()
-    method = str(data.get('method') or 'Cash').strip() or 'Cash'
-    pay_date = str(data.get('date') or '').strip() or today_dd_mm_yyyy()
-    selected_ids = set(str(x) for x in data['selectedMemoIds']) if isinstance(data.get('selectedMemoIds'), list) else None
+def _receive_payment_internal(cust_id, data):
     now_ms = int(time.time() * 1000)
+    raw_pid = str(data.get('paymentId') or '').strip()
+    pay_id = raw_pid or f"pay_{now_ms}_{new_hex8()[:6]}"
 
     with file_lock:
         customers_file = data_path('customers.json')
@@ -849,18 +873,43 @@ def record_customer_payment(cust_id):
         if cust is None:
             return jsonify({"error": "Customer not found"}), 404
 
-        later_paid = _later_paid_map(payments)
-        customer_memos = [
-            {**b, "laterPaid": later_paid.get(str(b.get('id') or ''), 0.0)}
-            for b in bills
-            if parse_memo_type(b.get('memoType')) != 'ORDER'
-            and matches_customer_record(b.get('customerName', ''), b.get('customerMobile', ''), cust)
-        ]
-        open_bills = find_open_bills(customer_memos)
-        target_bills = [b for b in open_bills if str(b.get('id')) in selected_ids] if selected_ids is not None else open_bills
-        alloc_result = allocate_payment(target_bills, amount_paid)
+        existing_payment = next((p for p in payments if str(p.get('id')) == pay_id), None)
+        if existing_payment is not None:
+            return jsonify({
+                "success": True,
+                "payment": existing_payment,
+                "customer": cust,
+                "alreadyApplied": True,
+            }), 200
 
-        pay_id = new_id('pay')
+        try:
+            raw_amt = float(data.get('amount') if data.get('amount') is not None else 0.0)
+        except (TypeError, ValueError):
+            raw_amt = 0.0
+        amount_paid = round2(max(0.0, raw_amt))
+        if amount_paid <= 0.009:
+            return jsonify({"error": "Payment amount must be greater than zero"}), 400
+
+        note = str(data['note'] if 'note' in data else (data.get('promiseNote') or '')).strip()
+        method = str(data.get('method') or 'Cash').strip() or 'Cash'
+        pay_date = str(data.get('date') or '').strip() or today_dd_mm_yyyy()
+        selected_ids = (
+            set(str(x) for x in data['selectedMemoIds'])
+            if isinstance(data.get('selectedMemoIds'), list)
+            else None
+        )
+
+        cash_bills = [b for b in bills if parse_memo_type(b.get('memoType')) != 'ORDER']
+        bills_with_lp = cashmemo_ledger.attach_later_paid(cash_bills, payments)
+        customer_memos = cashmemo_ledger.filter_bills_for_customer(cust, bills_with_lp)
+        open_bills = cashmemo_ledger.find_open_bills(customer_memos)
+        target_bills = (
+            [b for b in open_bills if str(b.get('id')) in selected_ids]
+            if selected_ids is not None
+            else open_bills
+        )
+        alloc_result = cashmemo_ledger.allocate(target_bills, amount_paid)
+
         new_payment = {
             "id": pay_id,
             "customerId": cust['id'],
@@ -868,12 +917,12 @@ def record_customer_payment(cust_id):
             "customerMobile": cust.get('phoneNumber', ''),
             "amount": amount_paid,
             "method": method,
-            "note": promise_note,
+            "note": note,
             "date": pay_date,
             "createdAt": now_ms,
             "allocations": [
                 {
-                    "id": new_alloc_id(),
+                    "id": f"alloc_{now_ms}_{idx}_{new_hex8()[:6]}",
                     "paymentId": pay_id,
                     "memoId": share['memoId'],
                     "amount": share['amount'],
@@ -889,7 +938,21 @@ def record_customer_payment(cust_id):
             now_ms=now_ms, payments=payments,
         )
         write_json(customers_file, customers)
-        return jsonify({"success": True, "customer": cust, "payment": new_payment})
+        return jsonify({"success": True, "customer": cust, "payment": new_payment}), 200
+
+
+@app.route('/api/customers/<cust_id>/receive-payment', methods=['POST'])
+def receive_customer_payment(cust_id):
+    data = request.get_json(silent=True) or {}
+    return _receive_payment_internal(cust_id, data)
+
+
+@app.route('/api/customers/<cust_id>/pay', methods=['POST'])
+def record_customer_payment(cust_id):
+    data = dict(request.get_json(silent=True) or {})
+    if 'method' not in data:
+        data['method'] = 'Cash'
+    return _receive_payment_internal(cust_id, data)
 
 
 @app.route('/api/customers/<cust_id>', methods=['DELETE'])
@@ -1552,6 +1615,11 @@ def restore_backup():
         )
 
         reconcile_all_customers(customers_final, bills_final, now_ms=now_ms, payments=payments_final)
+        customers_final, _repaired_ids = cashmemo_ledger.reconcile_inconsistent_customers(
+            customers_final, bills_final, payments_final
+        )
+        if _repaired_ids:
+            print(f"[repair] {len(_repaired_ids)} customers")
 
         if mode == 'replace':
             create_data_snapshot(max_keep=10)

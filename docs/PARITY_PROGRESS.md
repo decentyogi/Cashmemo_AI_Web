@@ -15,7 +15,7 @@
 ### Phase Checklist
 - [x] **Phase 28:** Pre-flight & baseline audit (`127b825`)
 - [x] **Phase 29:** Install verified domain modules (`rollForward`, `ledger`, `customerPhoto`, `customerUtils`), shared vectors (`ledger_vectors.json`, `photo_vectors.json`), Kotlin-exact `round2` parity (`300k` seeded tests in JS & Python) & supersede old ledger (`js/domain.js`, `cashmemo_domain.py`, `js/billRenderer.js`, updated v2 `ledger_vectors.jsonl` lines 11/15 for `Billed - Paid == Outstanding`). Verified: `node --test` `117` total (`115 passed, 0 failed, 2 skipped` in `customerPhoto.test.mjs` due to optional `canvas` devDependency absent); `pytest -q` `98 passed`.
-- [ ] **Phase 30:** Ledger rules on server & client, start-up self-repair, idempotent `/api/customers/<id>/receive-payment`
+- [x] **Phase 30:** Ledger rules on server & client (`app.py`, `js/db.js`): `create_app()` + `ensure_data_files()` startup self-repair (`repair_inconsistent_customers_once()`, no-op mtime when consistent), post-restore repair check, `POST /api/customers/<id>/receive-payment` & `DB.receivePayment` (idempotent `paymentId`, `laterPaid` attached, carried-bill 0 allocations preserved, legacy `/pay` delegation), `DELETE /api/payments/<id>` returning `deleted: True|False`. Verified: `node --test` `119` total (`117 passed, 0 failed, 2 skipped`); `pytest -q` `101 passed`.
 - [ ] **Phase 31:** History, Dashboard, CSV unified `RollForward.computeAcrossMemos`
 - [ ] **Phase 32:** Customer photos storage (`data/customer_photos.json`), API, backup, cleanup, LRU cache & Central Sync rules
 - [ ] **Phase 33:** Customer card & Customer Profile redesign, per-bill payment with Undo, photo flows + browser E2E checks

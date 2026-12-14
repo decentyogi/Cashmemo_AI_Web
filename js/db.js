@@ -7,6 +7,22 @@
   'use strict';
 
   const Domain = window.CashmemoDomain;
+  let startupRepairLogged = false;
+
+  function repairInconsistentLocal({ logOnce = false } = {}) {
+    const L = window.CashmemoLedger;
+    if (!L || typeof L.reconcileInconsistentCustomers !== 'function') return [];
+    const { customers, changedIds } = L.reconcileInconsistentCustomers(cachedCustomers, cachedBills, cachedPayments);
+    if (changedIds.length > 0) {
+      cachedCustomers = customers;
+      setLocal(STORAGE_KEYS.CUSTOMERS, cachedCustomers);
+      if (!logOnce || !startupRepairLogged) {
+        startupRepairLogged = true;
+        console.log(`[repair] ${changedIds.length} customers`, changedIds);
+      }
+    }
+    return changedIds;
+  }
 
   let cachedSettings = null;
   let cachedBills = [];
@@ -187,6 +203,7 @@
     cachedPayments = getLocal(STORAGE_KEYS.PAYMENTS, []) || [];
     cachedNotes = getLocal(STORAGE_KEYS.NOTES, []) || [];
     cachedTodos = getLocal(STORAGE_KEYS.TODOS, []) || [];
+    repairInconsistentLocal({ logOnce: true });
     setConnectionStatus(false, lastBackendError);
     return { isBackendOnline: false };
   }
@@ -650,35 +667,41 @@
     return entity;
   }
 
-  async function recordCustomerPayment(
+  async function receivePayment(
     customerId,
-    amountReceived,
-    promiseNote = '',
-    method = 'Cash',
-    date = Domain.DateUtils.todayDdMmYyyy(),
-    selectedMemoIds = null
+    {
+      amount,
+      method = 'Cash',
+      date = '',
+      note = '',
+      selectedMemoIds = null,
+      paymentId = ''
+    } = {}
   ) {
     const cust = cachedCustomers.find(c => String(c.id) === String(customerId));
     if (!cust) throw new Error('Customer not found');
 
-    const amt = Domain.round2(Math.max(0, Number(amountReceived) || 0));
-    if (amt <= 0.009) throw new Error('Payment amount must be greater than zero');
-    const cleanNote = String(promiseNote || '').trim();
+    const now = Date.now();
+    const utils = window.CashmemoCustomerUtils;
+    const rawPid = String(paymentId || '').trim();
+    const resolvedId = rawPid || (utils ? utils.newPaymentId(now) : `pay_${now}_${Domain.hex8().slice(0, 6)}`);
+    const cleanNote = String(note || '').trim();
     const cleanMethod = String(method || '').trim() || 'Cash';
     const cleanDate = String(date || '').trim() || Domain.DateUtils.todayDdMmYyyy();
-    const now = Date.now();
+    const amt = Domain.round2(Math.max(0, Number(amount) || 0));
 
     if (isBackendOnline) {
       try {
-        const res = await fetch(`/api/customers/${encodeURIComponent(customerId)}/pay`, {
+        const res = await fetch(`/api/customers/${encodeURIComponent(customerId)}/receive-payment`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             amount: amt,
-            promiseNote: cleanNote,
             method: cleanMethod,
             date: cleanDate,
-            selectedMemoIds: Array.isArray(selectedMemoIds) ? selectedMemoIds : null
+            note: cleanNote,
+            selectedMemoIds: Array.isArray(selectedMemoIds) ? selectedMemoIds : null,
+            paymentId: resolvedId
           })
         });
         if (!res.ok) {
@@ -697,29 +720,38 @@
           setLocal(STORAGE_KEYS.CUSTOMERS, cachedCustomers);
         }
         setConnectionStatus(true, null);
-        emitHook('onPaymentSaved', json.payment?.id, now);
+        if (!json.alreadyApplied) {
+          emitHook('onPaymentSaved', json.payment?.id, now);
+        }
         return json;
       } catch (e) {
-        if (e.message && !e.message.startsWith('HTTP 5') && !e.message.includes('fetch')) {
+        if (e.message && !e.message.startsWith('HTTP 5') && !e.message.includes('fetch') && !e.message.includes('Network')) {
           throw e;
         }
         setConnectionStatus(false, e.message);
       }
     }
 
-    // Offline local allocation + payment creation
-    const laterMap = getLaterPaidMap();
-    const custMemos = (cachedBills || [])
-      .filter(b => Domain.parseMemoType(b.memoType) !== 'ORDER' && Domain.matchesCustomerRecord(b.customerName, b.customerMobile, cust))
-      .map(b => attachLaterPaid(b, laterMap));
-    const openBills = Domain.PaymentAllocator.findOpenBills(custMemos);
+    const existing = cachedPayments.find(p => String(p.id) === resolvedId);
+    if (existing) {
+      return { success: true, payment: existing, customer: cust, alreadyApplied: true };
+    }
+    if (amt <= 0.009) throw new Error('Payment amount must be greater than zero');
+
+    const L = window.CashmemoLedger;
+    const cashBills = (cachedBills || []).filter(b => Domain.parseMemoType(b.memoType) !== 'ORDER');
+    const billsWithLp = L
+      ? L.filterBillsForCustomer(cust, L.attachLaterPaid(cashBills, cachedPayments))
+      : cashBills
+          .filter(b => Domain.matchesCustomerRecord(b.customerName, b.customerMobile, cust))
+          .map(b => attachLaterPaid(b, getLaterPaidMap()));
+    const openBills = Domain.PaymentAllocator.findOpenBills(billsWithLp);
     const selectedSet = Array.isArray(selectedMemoIds) ? new Set(selectedMemoIds.map(String)) : null;
     const targetBills = selectedSet ? openBills.filter(b => selectedSet.has(String(b.id))) : openBills;
     const allocRes = Domain.PaymentAllocator.allocate(targetBills, amt);
 
-    const payId = Domain.newId('pay');
     const payment = {
-      id: payId,
+      id: resolvedId,
       customerId: cust.id,
       customerName: cust.name || '',
       customerMobile: cust.phoneNumber || '',
@@ -729,8 +761,8 @@
       date: cleanDate,
       createdAt: now,
       allocations: allocRes.allocations.map((share, idx) => ({
-        id: Domain.newAllocId(),
-        paymentId: payId,
+        id: utils ? utils.newAllocationId(idx, now) : `alloc_${now}_${idx}_${Domain.hex8().slice(0, 6)}`,
+        paymentId: resolvedId,
         memoId: share.memoId,
         amount: share.amount
       }))
@@ -740,20 +772,42 @@
     setLocal(STORAGE_KEYS.PAYMENTS, cachedPayments);
     Domain.reconcileMatchedCustomer(cust, cachedBills, cust.name, cust.phoneNumber, cust.address, now, cachedPayments);
     setLocal(STORAGE_KEYS.CUSTOMERS, cachedCustomers);
-    emitHook('onPaymentSaved', payId, now);
+    emitHook('onPaymentSaved', resolvedId, now);
     return { success: true, customer: cust, payment };
+  }
+
+  async function recordCustomerPayment(
+    customerId,
+    amountReceived,
+    promiseNote = '',
+    method = 'Cash',
+    date = Domain.DateUtils.todayDdMmYyyy(),
+    selectedMemoIds = null
+  ) {
+    return receivePayment(customerId, {
+      amount: amountReceived,
+      note: promiseNote,
+      method,
+      date,
+      selectedMemoIds
+    });
   }
 
   async function deletePayment(paymentId) {
     const now = Date.now();
     const existing = cachedPayments.find(p => String(p.id) === String(paymentId));
-    cachedPayments = cachedPayments.filter(p => String(p.id) !== String(paymentId));
-    setLocal(STORAGE_KEYS.PAYMENTS, cachedPayments);
 
     if (isBackendOnline) {
       try {
         const res = await fetch(`/api/payments/${encodeURIComponent(paymentId)}`, { method: 'DELETE' });
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        if (!res.ok) {
+          let errMsg = `HTTP ${res.status}`;
+          try { errMsg = (await res.json()).error || errMsg; } catch (_) {}
+          throw new Error(errMsg);
+        }
+        const json = await res.json().catch(() => ({}));
+        cachedPayments = cachedPayments.filter(p => String(p.id) !== String(paymentId));
+        setLocal(STORAGE_KEYS.PAYMENTS, cachedPayments);
         const custRes = await fetch('/api/customers', { cache: 'no-cache' });
         if (custRes.ok) {
           cachedCustomers = await custRes.json();
@@ -761,12 +815,17 @@
         }
         setConnectionStatus(true, null);
         emitHook('onPaymentDeleted', paymentId, now);
-        return true;
+        return { success: true, deleted: json.deleted !== undefined ? Boolean(json.deleted) : Boolean(existing) };
       } catch (e) {
+        if (e.message && !e.message.startsWith('HTTP 5') && !e.message.includes('fetch') && !e.message.includes('Network')) {
+          throw e;
+        }
         setConnectionStatus(false, e.message);
       }
     }
 
+    cachedPayments = cachedPayments.filter(p => String(p.id) !== String(paymentId));
+    setLocal(STORAGE_KEYS.PAYMENTS, cachedPayments);
     if (existing) {
       const cust = cachedCustomers.find(c => String(c.id) === String(existing.customerId)) ||
         Domain.CustomerMatcher.findMatch(cachedCustomers, existing.customerName, existing.customerMobile);
@@ -776,7 +835,7 @@
       }
     }
     emitHook('onPaymentDeleted', paymentId, now);
-    return true;
+    return { success: true, deleted: Boolean(existing) };
   }
 
   async function recalculateCustomerFromBills(custId) {
@@ -1458,6 +1517,7 @@
         cachedPayments = nextPayments;
         cachedNotes = nextNotes;
         cachedTodos = nextTodos;
+        repairInconsistentLocal({ logOnce: false });
 
         setLocal(STORAGE_KEYS.BUSINESS_PROFILE, cachedSettings);
         persistAllLocal();
@@ -1633,6 +1693,7 @@
     getPaymentsForCustomer,
     addRegularCustomer,
     saveCustomer,
+    receivePayment,
     recordCustomerPayment,
     deletePayment,
     recalculateCustomerFromBills,
