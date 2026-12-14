@@ -55,12 +55,33 @@
     return `alloc_${hex8()}`;
   }
 
+  function getLedger() {
+    if (root.CashmemoLedger) return root.CashmemoLedger;
+    if (typeof require === 'function') {
+      try { return require('./ledger.js'); } catch (_) {}
+    }
+    return null;
+  }
+
+  /** Kotlin-exact round2: BigDecimal.valueOf(x).setScale(2, HALF_UP). Shortest-repr decimal, half away from zero. */
   function round2(value) {
-    const n = Number(value);
-    if (!Number.isFinite(n) || n === 0) return 0;
-    const abs = Math.abs(n), s = String(abs);
-    const r = /e/i.test(s) ? Math.round(abs * 100) / 100 : Number(Math.round(Number(s + 'e2')) + 'e-2');
-    return r === 0 ? 0 : (n < 0 ? -r : r);
+    const v = Number(value);
+    if (!Number.isFinite(v) || v === 0) return 0;
+    const s = String(Math.abs(v));
+    if (/e/i.test(s)) return Math.abs(v) >= 1 ? v : 0; // 1e21+ is already an integer; <1e-6 rounds to 0
+    const dot = s.indexOf('.');
+    const intPart = dot === -1 ? s : s.slice(0, dot);
+    const frac = dot === -1 ? '' : s.slice(dot + 1);
+    if (frac.length <= 2) {
+      const out = Number(intPart + '.' + frac.padEnd(2, '0'));
+      return v < 0 ? (out === 0 ? 0 : -out) : out;
+    }
+    const roundUp = frac.charCodeAt(2) >= 53; // digit >= 5 -> HALF_UP
+    let scaled = BigInt(intPart + frac.slice(0, 2));
+    if (roundUp) scaled += 1n;
+    const str = scaled.toString().padStart(3, '0');
+    const out = Number(str.slice(0, -2) + '.' + str.slice(-2));
+    return v < 0 ? (out === 0 ? 0 : -out) : out;
   }
 
   function parseMemoType(value) {
@@ -385,123 +406,21 @@
     return ma < mb ? -1 : ma > mb ? 1 : 0;
   }
 
-  // --- PaymentAllocator ---
+  // --- PaymentAllocator (delegates to CashmemoLedger) ---
   const PaymentAllocator = {
     findOpenBills(customerMemos) {
-      const sorted = (customerMemos || [])
-        .filter(m => parseMemoType(m?.memoType) !== 'ORDER')
-        .slice()
-        .sort(compareMemoSort);
-      const open = [];
-      for (let i = 0; i < sorted.length; i++) {
-        const current = sorted[i];
-        if (effectiveDue(current) <= 0.009) continue;
-        let rolledForward = false;
-        for (let j = i + 1; j < sorted.length; j++) {
-          if ((Number(sorted[j].previousDues) || 0) > 0.009) {
-            rolledForward = true;
-            break;
-          }
-        }
-        if (!rolledForward) open.push(current);
-      }
-      return open;
+      return getLedger().findOpenBills(customerMemos);
     },
 
     allocate(openBills, amount) {
-      const sorted = (openBills || []).slice().sort(compareMemoSort);
-      const cleanAmount = round2(Math.max(0, Number(amount) || 0));
-      let remaining = cleanAmount;
-      const allocations = [];
-      const shareByMemoId = {};
-
-      for (const bill of sorted) {
-        const due = round2(Math.max(0, effectiveDue(bill)));
-        const share = (remaining > 0.009 && due > 0.009)
-          ? round2(Math.min(remaining, due))
-          : 0;
-        const memoId = String(bill.id || '');
-        shareByMemoId[memoId] = share;
-        if (share > 0.009) {
-          allocations.push({ memoId, amount: share });
-          remaining = round2(Math.max(0, remaining - share));
-        }
-      }
-
-      const totalAllocated = round2(allocations.reduce((sum, a) => sum + a.amount, 0));
-      return {
-        allocations,
-        shareByMemoId,
-        totalAllocated,
-        remainingUnallocated: remaining
-      };
+      return getLedger().allocate(openBills, amount);
     }
   };
 
-  // --- CustomerLedgerCalculator ---
+  // --- CustomerLedgerCalculator (delegates to CashmemoLedger: Billed - Paid == Outstanding) ---
   const CustomerLedgerCalculator = {
     calculate(memos, payments = []) {
-      const cashMemos = (memos || []).filter(m => parseMemoType(m?.memoType) !== 'ORDER');
-      const cleanPayments = Array.isArray(payments) ? payments : [];
-      if (cashMemos.length === 0 && cleanPayments.length === 0) {
-        return {
-          outstanding: 0,
-          totalPurchased: 0,
-          totalPaid: 0,
-          lastStatusNote: 'Fully Paid',
-          lastTransactionAt: 0
-        };
-      }
-
-      const events = [];
-      for (const m of cashMemos) {
-        events.push({ ts: Number(m.createdAt) || 0, sortOrder: 0, kind: 'memo', obj: m });
-      }
-      for (const p of cleanPayments) {
-        events.push({ ts: Number(p.createdAt) || 0, sortOrder: 1, kind: 'payment', obj: p });
-      }
-      events.sort((a, b) => (a.ts - b.ts) || (a.sortOrder - b.sortOrder));
-
-      let balance = 0;
-      let totalPurchased = 0;
-      let totalPaid = 0;
-      let lastNote = 'Fully Paid';
-      let lastTxAt = 0;
-
-      for (const ev of events) {
-        if (ev.kind === 'memo') {
-          const m = ev.obj;
-          const gt = Number(m.grandTotal) || 0;
-          const paid = Number(m.paidAmount) || 0;
-          const prev = Number(m.previousDues) || 0;
-          const due = Number(m.balanceDue) || 0;
-          totalPurchased += gt;
-          totalPaid += paid;
-          balance = prev > 0.009
-            ? round2(Math.max(0, due))
-            : round2(Math.max(0, balance + gt - paid));
-          lastTxAt = Math.max(lastTxAt, Number(m.createdAt) || 0, Number(m.updatedAt) || 0);
-          const note = String(m.paymentStatusNote || '').trim();
-          lastNote = balance > 0.009 ? (note || 'Carry Forward') : 'Fully Paid';
-        } else {
-          const p = ev.obj;
-          const amt = Number(p.amount) || 0;
-          totalPaid += amt;
-          balance = round2(Math.max(0, balance - amt));
-          lastTxAt = Math.max(lastTxAt, Number(p.createdAt) || 0);
-          const pNote = String(p.note || '').trim();
-          lastNote = balance <= 0.009 ? 'Fully Paid' : (pNote || 'Carry Forward');
-        }
-      }
-
-      const cleanBalance = round2(Math.max(0, balance));
-      return {
-        outstanding: cleanBalance,
-        totalPurchased: round2(totalPurchased),
-        totalPaid: round2(totalPaid),
-        lastStatusNote: cleanBalance <= 0.009 ? 'Fully Paid' : lastNote,
-        lastTransactionAt: lastTxAt
-      };
+      return getLedger().calculate(memos, payments);
     }
   };
 
@@ -509,16 +428,11 @@
     const name = String(rawName || '').trim();
     const phone = String(rawPhone || '').trim();
     const addr = String(rawAddress || '').trim();
-    const custId = String(matched?.id || '');
+    const L = getLedger();
 
-    const customerMemos = (bills || []).filter(m =>
-      parseMemoType(m?.memoType) !== 'ORDER' &&
-      matchesCustomerRecord(m.customerName, m.customerMobile, matched)
-    );
-    const customerPayments = (payments || []).filter(p =>
-      (custId && String(p?.customerId || '') === custId) ||
-      matchesCustomerRecord(p.customerName, p.customerMobile, matched)
-    );
+    const cashBills = (bills || []).filter(m => parseMemoType(m?.memoType) !== 'ORDER');
+    const customerMemos = L.filterBillsForCustomer(matched, cashBills);
+    const customerPayments = L.filterPaymentsForCustomer(matched, payments || []);
 
     matched.name = name || matched.name || '';
     matched.phoneNumber = phone || matched.phoneNumber || '';
@@ -533,7 +447,7 @@
       return matched;
     }
 
-    const summary = CustomerLedgerCalculator.calculate(customerMemos, customerPayments);
+    const summary = L.calculate(customerMemos, customerPayments);
     matched.outstandingBalance = summary.outstanding;
     matched.totalPurchased = summary.totalPurchased;
     matched.totalPaid = summary.totalPaid;

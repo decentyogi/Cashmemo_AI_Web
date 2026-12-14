@@ -107,21 +107,28 @@
   // ---------------------------------------------------------------------------
   // Number / text formatting (IndianCurrencyFormatter.kt + renderer helpers)
   // ---------------------------------------------------------------------------
-  /** Symmetric half-away-from-zero rounding on the shortest decimal representation (app's round2). */
+  /** Symmetric half-away-from-zero rounding on the shortest decimal representation (delegates to CashmemoDomain.round2 when loaded). */
   function round2(value) {
-    const v = Number(value);
-    if (!Number.isFinite(v)) return 0;
-    const neg = v < 0;
-    const abs = Math.abs(v);
-    const s = String(abs);
-    let r;
-    if (s.indexOf('e') === -1) {
-      r = Number(Math.round(Number(s + 'e2')) + 'e-2');
-    } else {
-      r = Math.round(abs * 100) / 100;
+    if (root && root.CashmemoDomain && typeof root.CashmemoDomain.round2 === 'function') {
+      return root.CashmemoDomain.round2(value);
     }
-    if (r === 0) return 0;
-    return neg ? -r : r;
+    const v = Number(value);
+    if (!Number.isFinite(v) || v === 0) return 0;
+    const s = String(Math.abs(v));
+    if (/e/i.test(s)) return Math.abs(v) >= 1 ? v : 0;
+    const dot = s.indexOf('.');
+    const intPart = dot === -1 ? s : s.slice(0, dot);
+    const frac = dot === -1 ? '' : s.slice(dot + 1);
+    if (frac.length <= 2) {
+      const out = Number(intPart + '.' + frac.padEnd(2, '0'));
+      return v < 0 ? (out === 0 ? 0 : -out) : out;
+    }
+    const roundUp = frac.charCodeAt(2) >= 53;
+    let scaled = BigInt(intPart + frac.slice(0, 2));
+    if (roundUp) scaled += 1n;
+    const str = scaled.toString().padStart(3, '0');
+    const out = Number(str.slice(0, -2) + '.' + str.slice(-2));
+    return v < 0 ? (out === 0 ? 0 : -out) : out;
   }
 
   /** "##,##,##0" style grouping (Indian: last 3 digits, then pairs). */

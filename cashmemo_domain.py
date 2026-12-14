@@ -11,6 +11,9 @@ import re
 import threading
 import time
 
+import cashmemo_ledger as _ledger
+import cashmemo_rollforward as _rf
+
 _ID_LOCK = threading.Lock()
 _WEYL_STEP = 0x9E3779B9
 _weyl_state = int.from_bytes(os.urandom(4), "big")
@@ -372,143 +375,32 @@ def find_matching_customer(customers, name, phone):
 
 
 def find_open_bills(customer_memos):
-    """Port of PaymentAllocator.findOpenBills."""
-    sorted_memos = sorted(
-        (m for m in (customer_memos or []) if parse_memo_type(m.get("memoType")) != MEMO_TYPE_ORDER),
-        key=lambda m: (int(m.get("createdAt") or 0), str(m.get("memoNumber") or "")),
-    )
-    open_bills = []
-    n = len(sorted_memos)
-    for i, current in enumerate(sorted_memos):
-        if effective_due(current) <= 0.009:
-            continue
-        rolled_forward = any(
-            float(sorted_memos[j].get("previousDues") or 0.0) > 0.009
-            for j in range(i + 1, n)
-        )
-        if not rolled_forward:
-            open_bills.append(current)
-    return open_bills
+    """Port of PaymentAllocator.findOpenBills (delegates to cashmemo_ledger)."""
+    return _ledger.find_open_bills(customer_memos)
 
 
 def allocate_payment(open_bills, amount):
-    """Port of PaymentAllocator.allocate."""
-    sorted_bills = sorted(
-        (b for b in (open_bills or [])),
-        key=lambda m: (int(m.get("createdAt") or 0), str(m.get("memoNumber") or "")),
-    )
-    clean_amount = round2(max(0.0, float(amount or 0.0)))
-    remaining = clean_amount
-    allocations = []
-    share_by_memo_id = {}
-
-    for bill in sorted_bills:
-        due = round2(max(0.0, effective_due(bill)))
-        if remaining > 0.009 and due > 0.009:
-            share = round2(min(remaining, due))
-        else:
-            share = 0.0
-        memo_id = str(bill.get("id") or "")
-        share_by_memo_id[memo_id] = share
-        if share > 0.009:
-            allocations.append({"memoId": memo_id, "amount": share})
-            remaining = round2(max(0.0, remaining - share))
-
-    total_allocated = round2(sum(a["amount"] for a in allocations))
-    return {
-        "allocations": allocations,
-        "shareByMemoId": share_by_memo_id,
-        "totalAllocated": total_allocated,
-        "remainingUnallocated": remaining,
-    }
+    """Port of PaymentAllocator.allocate (delegates to cashmemo_ledger)."""
+    return _ledger.allocate(open_bills, amount)
 
 
 def calculate_customer_ledger(memos, payments=None):
-    """Port of CustomerLedgerCalculator.calculate (expects raw memos without laterPaid + payments)."""
-    cash_memos = [
-        m for m in (memos or [])
-        if parse_memo_type(m.get("memoType")) != MEMO_TYPE_ORDER
-    ]
-    clean_payments = list(payments or [])
-    if not cash_memos and not clean_payments:
-        return {
-            "outstanding": 0.0,
-            "totalPurchased": 0.0,
-            "totalPaid": 0.0,
-            "lastStatusNote": "Fully Paid",
-            "lastTransactionAt": 0,
-        }
-
-    events = []
-    for m in cash_memos:
-        events.append((int(m.get("createdAt") or 0), 0, "memo", m))
-    for p in clean_payments:
-        events.append((int(p.get("createdAt") or 0), 1, "payment", p))
-    events.sort(key=lambda e: (e[0], e[1]))
-
-    balance = 0.0
-    total_purchased = 0.0
-    total_paid = 0.0
-    last_note = "Fully Paid"
-    last_tx_at = 0
-
-    for _ts, _order, kind, obj in events:
-        if kind == "memo":
-            gt = float(obj.get("grandTotal") or 0.0)
-            paid = float(obj.get("paidAmount") or 0.0)
-            prev = float(obj.get("previousDues") or 0.0)
-            due = float(obj.get("balanceDue") or 0.0)
-            total_purchased += gt
-            total_paid += paid
-            if prev > 0.009:
-                balance = round2(max(0.0, due))
-            else:
-                balance = round2(max(0.0, balance + gt - paid))
-            last_tx_at = max(
-                last_tx_at,
-                int(obj.get("createdAt") or 0),
-                int(obj.get("updatedAt") or 0),
-            )
-            note = str(obj.get("paymentStatusNote") or "").strip()
-            last_note = (note or "Carry Forward") if balance > 0.009 else "Fully Paid"
-        else:
-            amt = float(obj.get("amount") or 0.0)
-            total_paid += amt
-            balance = round2(max(0.0, balance - amt))
-            last_tx_at = max(last_tx_at, int(obj.get("createdAt") or 0))
-            p_note = str(obj.get("note") or "").strip()
-            last_note = "Fully Paid" if balance <= 0.009 else (p_note or "Carry Forward")
-
-    clean_balance = round2(max(0.0, balance))
-    return {
-        "outstanding": clean_balance,
-        "totalPurchased": round2(total_purchased),
-        "totalPaid": round2(total_paid),
-        "lastStatusNote": "Fully Paid" if clean_balance <= 0.009 else last_note,
-        "lastTransactionAt": last_tx_at,
-    }
+    """Port of CustomerLedgerCalculator.calculate (delegates to cashmemo_ledger: Billed - Paid == Outstanding)."""
+    return _ledger.calculate(memos, payments)
 
 
 def reconcile_matched_customer(matched, bills, raw_name="", raw_phone="", raw_address="", now_ms=None, payments=None):
-    """Port of CashmemoRepository.reconcileMatchedCustomer using CustomerLedgerCalculator."""
+    """Port of CashmemoRepository.reconcileMatchedCustomer using cashmemo_ledger."""
     if now_ms is None:
         now_ms = int(time.time() * 1000)
 
     name = str(raw_name or "").strip()
     phone = str(raw_phone or "").strip()
     addr = str(raw_address or "").strip()
-    cust_id = str(matched.get("id") or "")
 
-    customer_memos = [
-        m for m in (bills or [])
-        if parse_memo_type(m.get("memoType")) != MEMO_TYPE_ORDER
-        and matches_customer_record(m.get("customerName", ""), m.get("customerMobile", ""), matched)
-    ]
-    customer_payments = [
-        p for p in (payments or [])
-        if (cust_id and str(p.get("customerId") or "") == cust_id)
-        or matches_customer_record(p.get("customerName", ""), p.get("customerMobile", ""), matched)
-    ]
+    cash_bills = [m for m in (bills or []) if parse_memo_type(m.get("memoType")) != MEMO_TYPE_ORDER]
+    customer_memos = _ledger.filter_bills_for_customer(matched, cash_bills)
+    customer_payments = _ledger.filter_payments_for_customer(matched, payments or [])
 
     matched["name"] = name or matched.get("name", "")
     matched["phoneNumber"] = phone or matched.get("phoneNumber", "")
@@ -522,7 +414,7 @@ def reconcile_matched_customer(matched, bills, raw_name="", raw_phone="", raw_ad
         matched["lastTransactionAt"] = int(matched.get("lastTransactionAt") or 0)
         return matched
 
-    summary = calculate_customer_ledger(customer_memos, customer_payments)
+    summary = _ledger.calculate(customer_memos, customer_payments)
     matched["outstandingBalance"] = summary["outstanding"]
     matched["totalPurchased"] = summary["totalPurchased"]
     matched["totalPaid"] = summary["totalPaid"]
