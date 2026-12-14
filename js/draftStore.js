@@ -17,6 +17,8 @@
     CUSTOMER_FORM: 'customer_form',
     PLANT_RATE_FORM: 'plant_rate_form',
     SETTLE_DUE: 'settle_due',
+    CUSTOMER_PHOTO_PENDING: 'customer_photo_pending',
+    BILL_PAYMENT_CONFIRM: 'bill_payment_confirm',
     NOTE_FORM: 'note_form',
     TODO_FORM: 'todo_form',
     SCANNER_DIALOG: 'scanner_dialog',
@@ -98,8 +100,31 @@
 
     function writeSync(key, payload, expectedEpoch = null) {
       if (expectedEpoch !== null && getEpoch(key) !== expectedEpoch) return false;
+      if (key === KEYS.SETTLE_DUE || key === 'settle_due') {
+        if (storage) {
+          try { storage.removeItem(storageKey(KEYS.SETTLE_DUE)); } catch (_e) {}
+        }
+        return false;
+      }
       if (!storage) return false;
       try {
+        if (key === KEYS.CUSTOMER_PHOTO_PENDING) {
+          const cid = String(payload?.customerId || '').trim();
+          const b64 = String(payload?.previewBase64 || '').trim();
+          const rem = Boolean(payload?.showRemoveConfirm);
+          if (!cid || (!b64 && !rem)) {
+            storage.removeItem(storageKey(key));
+            return false;
+          }
+          const cleanPhoto = {
+            customerId: cid,
+            previewBase64: b64,
+            showRemoveConfirm: rem,
+            savedAtMs: clockMs()
+          };
+          storage.setItem(storageKey(key), JSON.stringify(cleanPhoto));
+          return true;
+        }
         const cleanPayload = key === KEYS.SETTINGS_FORM
           ? sanitizeSettingsDraft(payload)
           : { ...(payload || {}) };
@@ -159,6 +184,12 @@
     }
 
     function read(key) {
+      if (key === KEYS.SETTLE_DUE || key === 'settle_due') {
+        if (storage) {
+          try { storage.removeItem(storageKey(KEYS.SETTLE_DUE)); } catch (_rem) {}
+        }
+        return null;
+      }
       if (!storage) return null;
       let raw;
       try {
@@ -184,7 +215,44 @@
         try { storage.removeItem(storageKey(key)); } catch (_rem) {}
         return null;
       }
+      if (key === KEYS.CUSTOMER_PHOTO_PENDING) {
+        const cid = String(parsed.customerId || '').trim();
+        const b64 = String(parsed.previewBase64 || '').trim();
+        const rem = Boolean(parsed.showRemoveConfirm);
+        if (!cid || (!b64 && !rem)) {
+          try { storage.removeItem(storageKey(key)); } catch (_rem) {}
+          return null;
+        }
+        return {
+          customerId: cid,
+          previewBase64: b64,
+          showRemoveConfirm: rem,
+          savedAtMs
+        };
+      }
+      if (key === KEYS.BILL_PAYMENT_CONFIRM) {
+        const cid = String(parsed.customerId || '').trim();
+        const bid = String(parsed.billId || '').trim();
+        const pid = String(parsed.pendingPaymentId || '').trim();
+        if (!cid || !bid || !pid) {
+          try { storage.removeItem(storageKey(key)); } catch (_rem) {}
+          return null;
+        }
+        return {
+          customerId: cid,
+          billId: bid,
+          billNumber: String(parsed.billNumber || ''),
+          amountText: parsed.amountText !== undefined && parsed.amountText !== null ? String(parsed.amountText) : '',
+          pendingPaymentId: pid,
+          savedAtMs
+        };
+      }
       return parsed;
+    }
+
+    function readSettleDue() {
+      clear(KEYS.SETTLE_DUE);
+      return null;
     }
 
     function flushAll() {
@@ -201,7 +269,11 @@
 
     function purgeExpiredAndCorrupt() {
       for (const key of Object.values(KEYS)) {
-        read(key);
+        if (key === KEYS.SETTLE_DUE) {
+          clear(key);
+        } else {
+          read(key);
+        }
       }
     }
 
@@ -214,6 +286,7 @@
       scheduleSave,
       saveNow,
       read,
+      readSettleDue,
       clear,
       flushAll,
       purgeExpiredAndCorrupt
@@ -234,6 +307,7 @@
     scheduleSave: (...args) => defaultInstance.scheduleSave(...args),
     saveNow: (...args) => defaultInstance.saveNow(...args),
     read: (...args) => defaultInstance.read(...args),
+    readSettleDue: () => defaultInstance.readSettleDue(),
     clear: (...args) => defaultInstance.clear(...args),
     flushAll: (...args) => defaultInstance.flushAll(...args),
     purgeExpiredAndCorrupt: (...args) => defaultInstance.purgeExpiredAndCorrupt(...args)

@@ -2808,6 +2808,11 @@
         await DB.deleteCustomer(cust.id);
         if (String(state.activeProfileCustomerId || '') === String(cust.id)) {
           closeCustomerProfileAndClearDrafts();
+        } else if (DraftStore) {
+          const bp = DraftStore.read(getBillPaymentDraftKey());
+          if (bp && String(bp.customerId) === String(cust.id)) clearBillPaymentDraft();
+          const pp = DraftStore.read(getPendingPhotoDraftKey());
+          if (pp && String(pp.customerId) === String(cust.id)) clearPendingPhotoDraft();
         }
         renderCustomerList();
         refreshCustomerLedgerIndicator();
@@ -2964,6 +2969,45 @@
     });
   }
 
+  function restoreCustomerProfileOverlaysFromDrafts(cust, custBills, targets) {
+    if (!DraftStore || !cust) return;
+    const billPayDraft = DraftStore.read(getBillPaymentDraftKey());
+    if (billPayDraft && String(billPayDraft.customerId) === String(cust.id)) {
+      const targetBill = (custBills || []).find(b => String(b.id) === String(billPayDraft.billId));
+      const isActivelyDue = Boolean(
+        targetBill &&
+        !(targets && targets[targetBill.id]) &&
+        Domain.hasEffectivePendingDue(Domain.withEffectiveAmounts(targetBill))
+      );
+      if (isActivelyDue) {
+        openBillPaymentDialog(cust, targetBill, billPayDraft);
+        return;
+      }
+      clearBillPaymentDraft();
+    }
+
+    const pendingPhotoDraft = DraftStore.read(getPendingPhotoDraftKey());
+    if (pendingPhotoDraft && String(pendingPhotoDraft.customerId) === String(cust.id)) {
+      if (pendingPhotoDraft.showRemoveConfirm) {
+        const hasPhoto = DB.getCustomerPhotoUpdatedAt ? DB.getCustomerPhotoUpdatedAt(cust.id) > 0 : false;
+        if (hasPhoto) {
+          openRemoveCustomerPhotoConfirm(cust);
+        } else {
+          clearPendingPhotoDraft();
+        }
+      } else if (pendingPhotoDraft.previewBase64) {
+        const valid = PhotoCodec && PhotoCodec.decodeValidSyncedPhotoBytes
+          ? PhotoCodec.decodeValidSyncedPhotoBytes(pendingPhotoDraft.previewBase64)
+          : null;
+        if (valid) {
+          openCustomerPhotoPreviewModal(cust.id, pendingPhotoDraft.previewBase64);
+        } else {
+          clearPendingPhotoDraft();
+        }
+      }
+    }
+  }
+
   function openCustomerProfileModal(customerId, resetPaymentsAccordion = null) {
     const cust = DB.getAllCustomers().find(c => String(c.id) === String(customerId));
     if (!cust) {
@@ -2972,6 +3016,8 @@
       }
       return;
     }
+    const profileModalEl = $('#customerProfileModal');
+    const wasProfileOpen = Boolean(profileModalEl && !profileModalEl.classList.contains('hidden'));
     const isDifferentCustomer = String(state.activeProfileCustomerId || '') !== String(cust.id);
     if (resetPaymentsAccordion === true || (resetPaymentsAccordion === null && isDifferentCustomer)) {
       state.profilePaymentsExpanded = false;
@@ -3126,6 +3172,9 @@
     }
 
     openModal('customerProfileModal');
+    if (!wasProfileOpen) {
+      restoreCustomerProfileOverlaysFromDrafts(cust, custBills, targets);
+    }
   }
 
   function refreshOpenCustomerProfileIfAny() {
@@ -7880,9 +7929,19 @@
     const rt = DraftStore.read(DraftStore.KEYS.RATE_IMPORT_DIALOG);
     const custForm = DraftStore.read(DraftStore.KEYS.CUSTOMER_FORM);
     const rateForm = DraftStore.read(DraftStore.KEYS.PLANT_RATE_FORM);
-    DraftStore.clear('settle_due');
+    if (typeof DraftStore.readSettleDue === 'function') {
+      DraftStore.readSettleDue();
+    } else {
+      DraftStore.clear('settle_due');
+    }
     const billPayDraft = DraftStore.read(getBillPaymentDraftKey());
+    if (billPayDraft && !DB.getAllCustomers().find(c => String(c.id) === String(billPayDraft.customerId))) {
+      clearBillPaymentDraft();
+    }
     const pendingPhotoDraft = DraftStore.read(getPendingPhotoDraftKey());
+    if (pendingPhotoDraft && !DB.getAllCustomers().find(c => String(c.id) === String(pendingPhotoDraft.customerId))) {
+      clearPendingPhotoDraft();
+    }
     const noteForm = DraftStore.read(DraftStore.KEYS.NOTE_FORM);
     const todoForm = DraftStore.read(DraftStore.KEYS.TODO_FORM);
 
